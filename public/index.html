@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fff9ed">
+  <title>星星数独</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./game.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <span class="brand"><span class="brand-star" aria-hidden="true">✦</span> 星星数独</span>
+    <div class="rewards">
+      <span class="total"><span aria-hidden="true">★</span> <strong id="score">0</strong> 积分</span>
+      <button id="collection" type="button">贴纸册</button>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <h1>给星星找座位</h1>
+      <p id="instruction">先点格子，再选数字。每行、每列、每个小宫里的数字都只出现一次。</p>
+    </div>
+    <div class="game">
+      <section class="puzzle" aria-label="数独题目">
+        <div id="levels" class="levels" role="group" aria-label="选择难度"></div>
+        <div id="board" class="board" role="group" aria-label="数独棋盘" aria-describedby="instruction"></div>
+        <div class="progress">
+          <progress id="progress" aria-label="填格进度"></progress>
+          <span id="progress-text"></span>
+        </div>
+      </section>
+      <section class="controls" aria-label="填数和操作">
+        <div class="toolbox">
+          <div class="tools">
+            <button id="undo" type="button">↶ 撤销</button>
+            <button id="erase" type="button">擦除</button>
+            <button id="notes" type="button" aria-pressed="false">笔记</button>
+            <button id="hint" type="button">提示 <span id="hints-left"></span></button>
+          </div>
+          <div id="keypad" class="keypad" role="group" aria-label="数字键"></div>
+          <div class="actions">
+            <button id="check" class="primary" type="button">检查</button>
+            <button id="new" type="button">换一题</button>
+            <button id="help" type="button">怎么玩</button>
+          </div>
+        </div>
+        <div class="orbit-card">
+          <div class="art" aria-hidden="true">
+            <span class="orbit"></span><span class="planet"></span>
+            <span class="spark spark-one">✦</span><span class="spark spark-two">✧</span>
+            <span class="mascot"><span class="face"></span></span>
+          </div>
+          <div class="feedback">
+            <p id="status" role="status" aria-atomic="true"></p>
+            <p id="save-warning" role="status" hidden>这台浏览器暂时无法保存，刷新后可能丢失进度。</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="modal" aria-labelledby="modal-title">
+    <h2 id="modal-title"></h2>
+    <div id="modal-content"></div>
+    <div class="modal-actions">
+      <button type="button" id="close">关闭</button>
+      <button type="button" class="primary" id="confirm" hidden>确定</button>
+    </div>
+  </dialog>
+</body>
+</html>
