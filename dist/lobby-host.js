@@ -21,6 +21,7 @@ const saveError = '存档暂时无法保存，请稍后再试。';
 
 export function startMessage(family, game, now, mode) {
   if (gameSetting(family, game).paused) return '这款游戏已由家长暂停。';
+  if (globalThis.syntheticGame?.offline()) return '请联网后开新局。';
   if (!remainingStarts(family, game, now, mode)) return '今天的开局次数已用完。';
   return null;
 }
@@ -41,6 +42,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
 
   function quota(game) {
     return gameSetting(getFamily(), game).paused ? '家长已暂停'
+      : privateGame?.offline() ? '请联网后开新局'
       : `今日剩余 ${remainingStarts(getFamily(), game, now())} 次开局`;
   }
 
@@ -122,7 +124,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   }));
 
   const openRound = (family, game) => family.protection.rounds.findLast(row =>
-    row.game === game && row.plan && !row.end_reason);
+    row.game === game && row.plan && !row.end_reason && (!privateGame || privateGame.canResume(row.round_id)));
 
   function closeController(active) {
     if (current !== active) return;
@@ -324,7 +326,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         if (typeof plan === 'string') return plan;
         const round = reserveStart(family, game, selection.mode, at, roundId, {
           difficulty: selection.difficulty, condition: plan.condition, plan,
-          item_ids: newGames[game].items(plan), deadline: at + NEW_ROUND_MS,
+          item_ids: newGames[game].items(plan), deadline: privateGame?.deadline(roundId) ?? at + NEW_ROUND_MS,
           events: [], resume_owner: owner,
         });
         if (!round) return '本局未能保留，请重新开始。';

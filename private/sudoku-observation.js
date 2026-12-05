@@ -21,6 +21,8 @@ export function setupSudokuObservation(getLevel) {
   document.getElementById('sudoku-start').after(start, notice, dialog);
   let round;
   let starting = false;
+  const saveKey = game.observationSaveKey;
+  const persist = () => sessionStorage.setItem(saveKey, JSON.stringify(round));
   const refresh = () => {
     const quota = game.quota('sudoku', 'observation');
     start.disabled = starting || quota.paused || !quota.available;
@@ -35,6 +37,7 @@ export function setupSudokuObservation(getLevel) {
       game.emit(round.id, { event_type: 'end', end_reason: reason,
         ...(reason === 'completed' ? {} : { outcome: 'interrupted' }) });
       round = undefined;
+      sessionStorage.removeItem(saveKey);
     }
     if (dialog.open && reason !== 'completed') dialog.close();
   }
@@ -52,62 +55,114 @@ export function setupSudokuObservation(getLevel) {
       if (error) return;
       game.consumeReservation(id);
       const plan = game.roundPlan(id);
-      const { clues, solution } = puzzleFor(level, plan.serial);
-      const values = [...clues];
-      const { size, boxRows, boxCols } = LEVELS[level];
-      board.dataset.size = size;
-      board.style.setProperty('--size', size);
-      round = { id, deadline: Date.now() + duration };
-      let selected = -1;
-      const cells = clues.map((value, index) => {
-        const cell = document.createElement('button');
-        const row = Math.floor(index / size);
-        const column = index % size;
-        cell.className = value ? 'cell fixed' : 'cell';
-        cell.textContent = value || '';
-        cell.disabled = Boolean(value);
-        cell.setAttribute('aria-label', `第 ${row + 1} 行第 ${column + 1} 列`);
-        if ((column + 1) % boxCols === 0 && column < size - 1) cell.classList.add('box-right');
-        if ((row + 1) % boxRows === 0 && row < size - 1) cell.classList.add('box-bottom');
-        cell.onclick = () => {
-          if (selected >= 0) cells[selected].setAttribute('aria-pressed', 'false');
-          selected = index;
-          cell.setAttribute('aria-pressed', 'true');
-        };
-        return cell;
-      });
-      board.replaceChildren(...cells);
-      keypad.replaceChildren(...Array.from({ length: size + 1 }, (_, digit) => {
-        const button = document.createElement('button');
-        button.textContent = digit || '擦除';
-        button.onclick = () => {
-          if (!round || selected < 0 || digit === values[selected]) return;
-          values[selected] = digit;
-          cells[selected].textContent = digit || '';
-          game.emit(id, { event_type: digit ? 'edit' : 'erase', details: { board: plan.item_id, cell: selected, digit } });
-          if (values.every((value, index) => value === solution[index])) {
-            status.textContent = '观察完成 · 0 分';
-            finish('completed');
-          }
-        };
-        return button;
-      }));
-      status.textContent = '每行、每列和每个宫内数字各出现一次。观察不计分。';
+      round = { id, deadline: game.deadline(id), values: [...puzzleFor(level, plan.serial).clues], selected: -1 };
       if (location.hash !== '#sudoku' || document.hidden) {
         finish('hidden');
         return;
       }
-      dialog.showModal();
+      persist();
+      mount(plan);
       game.emit(id, { event_type: 'present', details: { board: plan.item_id } });
     } finally {
       starting = false;
       refresh();
     }
   };
+
+  function mount(plan) {
+    const { id, values } = round;
+    const level = plan.difficulty;
+    const { clues, solution } = puzzleFor(level, plan.serial);
+    const { size, boxRows, boxCols } = LEVELS[level];
+    board.dataset.size = size;
+    board.style.setProperty('--size', size);
+    const cells = clues.map((value, index) => {
+      const cell = document.createElement('button');
+      const row = Math.floor(index / size);
+      const column = index % size;
+      cell.className = value ? 'cell fixed' : 'cell';
+      cell.textContent = values[index] || '';
+      cell.disabled = Boolean(value);
+      cell.setAttribute('aria-pressed', String(round.selected === index));
+      cell.setAttribute('aria-label', `第 ${row + 1} 行第 ${column + 1} 列`);
+      if ((column + 1) % boxCols === 0 && column < size - 1) cell.classList.add('box-right');
+      if ((row + 1) % boxRows === 0 && row < size - 1) cell.classList.add('box-bottom');
+      cell.onclick = () => {
+        if (!round || game.closed() || Date.now() >= round.deadline) return;
+        if (round.selected >= 0) cells[round.selected].setAttribute('aria-pressed', 'false');
+        round.selected = index;
+        cell.setAttribute('aria-pressed', 'true');
+        persist();
+      };
+      return cell;
+    });
+    board.replaceChildren(...cells);
+    keypad.replaceChildren(...Array.from({ length: size + 1 }, (_, digit) => {
+      const button = document.createElement('button');
+      button.textContent = digit || '擦除';
+      button.onclick = () => {
+        if (!round || game.closed() || Date.now() >= round.deadline) return;
+        const { selected } = round;
+        if (selected < 0 || digit === values[selected]) return;
+        values[selected] = digit;
+        cells[selected].textContent = digit || '';
+        persist();
+        game.emit(id, { event_type: digit ? 'edit' : 'erase', details: { board: plan.item_id, cell: selected, digit } });
+        if (values.every((value, index) => value === solution[index])) {
+          status.textContent = '观察完成 · 0 分';
+          finish('completed');
+        }
+      };
+      return button;
+    }));
+    status.textContent = '每行、每列和每个宫内数字各出现一次。观察不计分。';
+    dialog.showModal();
+  }
+
+  function recover() {
+    if (round || location.hash !== '#sudoku' || document.hidden) return;
+    let saved;
+    try { saved = JSON.parse(sessionStorage.getItem(saveKey) ?? 'null'); }
+    catch {
+      sessionStorage.removeItem(saveKey);
+      notice.textContent = '上一局存档无法读取，请联网后刷新。';
+      return;
+    }
+    if (!saved) return;
+    const plan = game.roundPlan(saved.id);
+    if (!game.canResume(saved.id) || plan?.bank_version !== 'sudoku-observation-v1' ||
+        !Object.hasOwn(LEVELS, plan.difficulty)) {
+      sessionStorage.removeItem(saveKey);
+      notice.textContent = '上一局会话无法确认，请联网后刷新。';
+      return;
+    }
+    const { clues } = puzzleFor(plan.difficulty, plan.serial);
+    const { size } = LEVELS[plan.difficulty];
+    round = saved;
+    if (saved.deadline !== game.deadline(saved.id) || !Array.isArray(saved.values) ||
+        saved.values.length !== clues.length || !clues.every((clue, i) =>
+          Number.isInteger(saved.values[i]) && saved.values[i] >= 0 && saved.values[i] <= size &&
+          (!clue || clue === saved.values[i])) ||
+        !Number.isInteger(saved.selected) || saved.selected < -1 || saved.selected >= clues.length || clues[saved.selected]) {
+      finish('recovered');
+      notice.textContent = '上一局无法安全恢复，已中断。';
+      return;
+    }
+    if (Date.now() >= round.deadline || game.quota('sudoku', 'observation').paused) {
+      const expired = Date.now() >= round.deadline;
+      finish(expired ? 'timeout' : 'manual');
+      notice.textContent = expired ? '上一局已超时。' : '这款游戏已由家长暂停。';
+      return;
+    }
+    mount(plan);
+    notice.textContent = '已继续上一局。';
+  }
+
   end.onclick = () => finish('manual');
   dialog.addEventListener('close', () => finish('manual'));
-  window.addEventListener('hashchange', () => { if (round) finish('manual'); });
-  window.addEventListener('pagehide', () => finish('hidden'));
+  window.addEventListener('hashchange', () => { if (round) finish('manual'); else recover(); });
+  document.addEventListener('visibilitychange', recover);
   setInterval(refresh, 500);
   refresh();
+  recover();
 }

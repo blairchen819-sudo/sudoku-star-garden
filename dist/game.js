@@ -162,7 +162,7 @@ function makeButton(label) {
 
 function save() {
   try {
-    if (privateGame?.deleted()) throw new Error('Profile deleted');
+    if (privateGame?.closed()) throw new Error('Private game grant closed');
     if (!serializedWrite) throw new Error('Cross-tab storage unavailable');
     const current = saveStorage.getItem(saveKey);
     if ((current !== null || familySaved) && current !== rawSave) throw new Error('Current family save could not be read');
@@ -464,7 +464,8 @@ function enterNumber(number) {
 }
 
 function sudokuReservation(id) {
-  return game.protection.rounds.find(row => row.game === "sudoku" && row.round_id === id);
+  return game.protection.rounds.find(row => row.game === "sudoku" && row.round_id === id &&
+    (!privateGame || privateGame.canResume(id)));
 }
 
 function syncSudokuStart() {
@@ -825,21 +826,29 @@ function tracePrivateDino(before, after) {
 async function updatePrivateDino(change, options) {
   const before = game.dino;
   const original = before.run;
+  if (original && !privateGame.canResume(original.id)) return '游戏会话未确认，请联网后刷新。';
   if ((original && !dinoObservationPlan(original)) || options?.checkpoint === false) return updateDino(change, options);
-  const staged = { ...game, dino: structuredClone(before) };
+  const { now, rollback } = familyClock(game.clockFloor, game.wallFloor);
+  function stage(seen = []) {
+    const staged = { ...game, rewards: structuredClone(game.rewards), dino: structuredClone(before) };
+    staged.dino.seenWide = [...new Set([...staged.dino.seenWide, ...seen])];
+    // Private starts use the family rule on the server.
+    staged.dino.observationDay = null;
+    if (staged.dino.usage) staged.dino.usage.completes = 0;
+    return { staged, result: change(staged, now, rollback) };
+  }
+  let { staged, result } = stage();
+  if (original && (!staged.dino.run || staged.dino.run.questions.length === original.questions.length)) {
+    return updateDino(change, options);
+  }
   const observing = original || get('dino-variant').value === 'observation';
   if (observing) {
     try {
-      staged.dino.seenWide = [...new Set([...staged.dino.seenWide, ...await privateGame.dinoSeen()])];
+      ({ staged, result } = stage(await privateGame.dinoSeen()));
     } catch {
       return '请联网后继续分配未见观察题。';
     }
   }
-  const { now, rollback } = familyClock(game.clockFloor, game.wallFloor);
-  // Private starts use the family rule on the server.
-  staged.dino.observationDay = null;
-  if (staged.dino.usage) staged.dino.usage.completes = 0;
-  const result = change(staged, now, rollback);
   const run = staged.dino.run;
   if (!original && !run) return updateDino(change, options);
   const plan = dinoObservationPlan(run);
@@ -852,6 +861,7 @@ async function updatePrivateDino(change, options) {
       bankVersion: 'dino-v10', duration: run.settings.seconds * 1000, plan, item: plan?.item, signature,
     });
     if (error) return error;
+    run.deadline = privateGame.deadline(run.id) ?? run.deadline;
   } else if (signature && run.questions.length > original.questions.length) {
     try { await privateGame.claimDino(run.id, signature); }
     catch { return '暂时无法确认这道题仍未见，请联网后重试。'; }
@@ -894,8 +904,10 @@ function updateDino(change, options) {
 }
 
 const dinoView = setupDino({
-  getDino: () => privateGame && game.dino.usage ? {
-    ...game.dino, usage: { ...game.dino.usage, completes: 0 },
+  getDino: () => privateGame ? {
+    ...game.dino,
+    ...(game.dino.usage ? { usage: { ...game.dino.usage, completes: 0 } } : {}),
+    ...(game.dino.run && !privateGame.canResume(game.dino.run.id) ? { run: null } : {}),
   } : game.dino,
   now: effectiveNow,
   update: privateGame ? updatePrivateDino : updateDino,

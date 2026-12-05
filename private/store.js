@@ -332,7 +332,13 @@ export function openStore(filename, clock = Date.now) {
       const occupied = get('SELECT 1 FROM events WHERE profile_id = ? AND round_id = ? AND seq = ?',
         row.profile_id, row.round_id, row.seq);
       requireThat(!occupied, 'sequence_conflict', 409);
-      if (round.deadline_utc && !['end', 'pause', 'resume'].includes(row.event_type)) {
+      // A timeout can be recorded after the deadline. Preserve the actual
+      // interruption timestamp while keeping ordinary responses time-gated.
+      const interruption = row.event_type === 'answer' && row.outcome === 'interrupted' && (
+        (round.game === 'number-detective' && row.response === null) ||
+        (round.game === 'insect-light' && event.details?.opportunity === false)
+      );
+      if (round.deadline_utc && !interruption && !['end', 'pause', 'resume'].includes(row.event_type)) {
         const actionTime = row.time_source === 'client' ? row.occurred_at_utc : received;
         requireThat(actionTime <= round.deadline_utc, 'round_expired', 409);
       }

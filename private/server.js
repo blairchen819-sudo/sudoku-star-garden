@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { readFileSync, readFile } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { RequestError, requireThat } from './events.js';
 
 const contentTypes = {
@@ -9,6 +10,45 @@ const files = { '/portal.js': './portal.js', '/game-link.js': './game-link.js', 
 const playPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const client = readFileSync(new URL('./client.js', import.meta.url));
 const eventContract = readFileSync(new URL('./events.js', import.meta.url));
+const playAssets = [
+  'style.css', 'game.js', 'games-common.js', 'lobby-host.js', 'family.js', 'progress.js', 'puzzles.js',
+  'library.js', 'rewards.js', 'reward-view.js', 'dino.js', 'dino-view.js', 'dino-album.js',
+  'egg-delivery.js', 'egg-delivery-view.js', 'insect-light.js', 'insect-light-view.js',
+  'number-detective.js', 'number-detective-view.js',
+  ...[
+    'manifest', 'membership', 'membership6-new', 'warmup', 'easy', 'medium', 'hard', 'easy6', 'medium6', 'hard6',
+    'easy6-new', 'medium6-new', 'hard6-new', 'dino-two', 'dino-three', 'dino-wide', 'dino-two-ext', 'dino-three-ext',
+    'dino-two-observe', 'dino-three-observe', 'egg-routes', 'insect-sequences', 'detective-questions',
+  ].map(name => 'library/' + name + '.js'),
+];
+
+function offlineShell() {
+  const dist = new URL('../dist/', import.meta.url);
+  const html = readFileSync(new URL('index.html', dist), 'utf8')
+    .replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, '')
+    .replace('./game.js', '/game-link.js')
+    .replace('<body>', '<body><p><a href="/">家长私库</a> · <span id="private-status" role="status">正在检查游戏会话。若无法载入，请联网后刷新。</span></p><div id="private-shell" hidden inert>')
+    .replace('</body>', '</div></body>');
+  const assets = new Map([
+    ['/play/', { type: 'text/html', data: html }],
+    ['/client.js', { type: contentTypes.js, data: client }],
+    ['/events.js', { type: contentTypes.js, data: eventContract }],
+  ]);
+  for (const path of ['/game-link.js', '/sudoku-observation.js']) {
+    assets.set(path, { type: contentTypes.js, data: readFileSync(new URL(files[path], import.meta.url)) });
+  }
+  // The bundle and its puzzle libraries are static. Optional exhibit media and
+  // every parent route stay outside this manifest.
+  for (const name of playAssets) {
+    const type = contentTypes[name.split('.').at(-1)];
+    assets.set('/play/' + name, { type, data: readFileSync(new URL(name, dist)) });
+  }
+  const worker = readFileSync(new URL('./offline-worker.js', import.meta.url), 'utf8');
+  const hash = createHash('sha256').update(worker);
+  for (const [path, { data }] of assets) hash.update(path).update('\0').update(data).update('\0');
+  const manifest = { version: hash.digest('hex'), paths: [...assets.keys()] };
+  return { assets, version: manifest.version, worker: 'const OFFLINE_MANIFEST = ' + JSON.stringify(manifest) + ';\n' + worker };
+}
 const routes = [
   ['POST', /^\/api\/login$/, null, (store, _, __, body) => store.login(body)],
   ['GET', /^\/api\/profiles$/, 'parent', (store, session) => store.profiles(session)],
@@ -51,6 +91,7 @@ async function readBody(req) {
 }
 
 export function privateServer(store) {
+  const shell = offlineShell();
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -61,6 +102,19 @@ export function privateServer(store) {
       requireThat(req.headers.host === host && (!req.headers.origin || req.headers.origin === 'http://' + host),
         'loopback_origin_required', 403);
       const url = new URL(req.url, 'http://' + host);
+      if (req.method === 'GET' && url.pathname === '/play/offline-worker.js') {
+        res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+        res.end(shell.worker);
+        return;
+      }
+      if (req.method === 'GET' && shell.assets.has(url.pathname)) {
+        const { type, data } = shell.assets.get(url.pathname);
+        res.setHeader('Content-Type', type + '; charset=utf-8');
+        res.setHeader('X-Private-Shell-Version', shell.version);
+        if (url.pathname === '/play/') res.setHeader('Content-Security-Policy', playPolicy);
+        res.end(data);
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/') {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end(readFileSync(new URL('./portal.html', import.meta.url)));
@@ -69,15 +123,6 @@ export function privateServer(store) {
       if (req.method === 'GET' && Object.hasOwn(files, url.pathname)) {
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
         res.end(readFileSync(new URL(files[url.pathname], import.meta.url)));
-        return;
-      }
-      if (req.method === 'GET' && url.pathname === '/play/') {
-        const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8');
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.setHeader('Content-Security-Policy', playPolicy);
-        res.end(html.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, '')
-          .replace('./game.js', '/game-link.js')
-          .replace('<body>', '<body><p><a href="/">家长私库</a> · <span id="private-status" role="status">检查游戏会话…</span></p>'));
         return;
       }
       const asset = /^\/play\/((?:[\w-]+\/)*[\w.-]+\.(js|css|json|webp|mp3))$/.exec(url.pathname);

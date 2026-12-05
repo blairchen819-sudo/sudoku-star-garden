@@ -7,7 +7,7 @@ export class PrivateStoreError extends Error {
   }
 }
 
-export function privateApi({ base = '', token, fetcher = globalThis.fetch } = {}) {
+export function privateApi({ base = '', token, fetcher = globalThis.fetch, timeout } = {}) {
   return async function request(path, method = 'GET', body) {
     const headers = {};
     if (token) headers.Authorization = 'Bearer ' + token;
@@ -15,6 +15,7 @@ export function privateApi({ base = '', token, fetcher = globalThis.fetch } = {}
     const result = await fetcher(base + '/api' + path, {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'omit', cache: 'no-store', redirect: 'error',
+      ...(timeout ? { signal: AbortSignal.timeout(timeout) } : {}),
     });
     const payload = await result.json();
     if (!result.ok) throw new PrivateStoreError(result.status, payload.error);
