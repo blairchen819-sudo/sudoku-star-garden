@@ -1,44 +1,63 @@
 import { LEVELS } from './puzzles.js';
 import counts from './library/manifest.js';
 import membership from './library/membership.js';
+import sixMembership from './library/membership6-new.js';
 
 export const LIBRARY_TOTALS = Object.freeze(counts);
 
 const loading = new Map();
 const libraries = new Map();
-const levelsById = new Map(membership.flatMap(([level, ids]) => ids.map(id => [id, level])));
+const idLevels = groups => new Map(groups.flatMap(([level, ids]) => ids.map(id => [id, level])));
+const previousLevels = idLevels(membership);
+const currentLevels = idLevels([
+  ...membership.filter(([level]) => LEVELS[level].size !== 6),
+  ...sixMembership,
+]);
 
 export function catalogLevelForId(id) {
-  return levelsById.get(id);
+  return currentLevels.get(id) ?? previousLevels.get(id);
+}
+
+function loadFile(name) {
+  if (!loading.has(name)) {
+    const pending = import(`./library/${name}.js`).then(({ default: entries }) => {
+      libraries.set(name, { entries, byId: new Map(entries.map(entry => [entry[0], entry])) });
+      return entries;
+    }).catch(error => {
+      loading.delete(name);
+      throw error;
+    });
+    loading.set(name, pending);
+  }
+  return loading.get(name);
+}
+
+function currentFile(level) {
+  return LEVELS[level].size === 6 ? `${level}-new` : level;
 }
 
 export function loadLibrary(level) {
   if (!Object.hasOwn(LEVELS, level)) throw new RangeError('Invalid puzzle level');
-  if (!loading.has(level)) {
-    const pending = import(`./library/${level}.js`).then(({ default: entries }) => {
-      libraries.set(level, { entries, byId: new Map(entries.map(entry => [entry[0], entry])) });
-      return entries;
-    }).catch(error => {
-      loading.delete(level);
-      throw error;
-    });
-    loading.set(level, pending);
-  }
-  return loading.get(level);
+  return loadFile(currentFile(level));
+}
+
+export function loadSavedPuzzle(level, id) {
+  if (previousLevels.get(id) === level && !currentLevels.has(id)) return loadFile(level);
 }
 
 export function libraryEntries(level) {
-  const library = libraries.get(level);
+  const library = libraries.get(currentFile(level));
   if (!library) throw new Error(`Puzzle library not loaded: ${level}`);
   return library.entries;
 }
 
 export function hasCatalogPuzzle(level, id) {
-  return catalogLevelForId(id) === level;
+  return currentLevels.get(id) === level;
 }
 
 export function catalogPuzzle(level, id) {
-  const puzzle = libraries.get(level)?.byId.get(id);
+  const file = hasCatalogPuzzle(level, id) ? currentFile(level) : level;
+  const puzzle = libraries.get(file)?.byId.get(id);
   if (!puzzle) return undefined;
   const [, clues, solution] = puzzle;
   return { id, clues: Array.from(clues, Number), solution: Array.from(solution, Number) };

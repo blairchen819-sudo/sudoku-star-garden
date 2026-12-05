@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
 import { catalogLevelForId, loadLibrary, LIBRARY_TOTALS } from '../dist/library.js';
+import legacyEasy6 from '../dist/library/easy6.js';
+import legacyMedium6 from '../dist/library/medium6.js';
+import legacyHard6 from '../dist/library/hard6.js';
 
 function geometry({ size, boxRows, boxCols }) {
   const line = Array.from({ length: size }, (_, index) => index);
@@ -114,13 +117,14 @@ function logicalTier(grid, { boxes, columns, rows, units, peers, digits }) {
 }
 
 const expectedTiers = { warmup: 1, easy: 1, medium: 2, hard: 3, easy6: 1, medium6: 2, hard6: 3 };
+const legacySixLibraries = { easy6: legacyEasy6, medium6: legacyMedium6, hard6: legacyHard6 };
 const largeSerials = [0x100000000, 0x100000001, Number.MAX_SAFE_INTEGER];
 
-test('every library puzzle retains its historical technique band and belongs to its new tier', async () => {
+test('legacy 6×6 and unchanged 4×4 and 9×9 retain their technique bands and saved tier membership', async () => {
   const ids = new Set();
   for (const [level, rules] of Object.entries(LEVELS)) {
     const layout = geometry(rules);
-    const entries = await loadLibrary(level);
+    const entries = legacySixLibraries[level] ?? await loadLibrary(level);
     assert.equal(entries.length, LIBRARY_TOTALS[level], level);
     for (const [id, clues] of entries) {
       assert.equal(logicalTier(Array.from(clues, Number), layout), expectedTiers[id.split('-')[1]], id);
@@ -132,14 +136,14 @@ test('every library puzzle retains its historical technique band and belongs to 
   assert.equal(ids.size, 7000);
 });
 
-test('the 6×6 and 9×9 tiers cut the sorted pool at 1500 and 2400', async () => {
+test('legacy 6×6 and unchanged 9×9 tiers preserve their historical sorting and cutoffs', async () => {
   for (const [levels, ranges] of [
     [['easy6', 'medium6', 'hard6'], [[10, 20], [9, 10], [8, 9]]],
     [['easy', 'medium', 'hard'], [[26, 48], [24, 26], [21, 24]]],
   ]) {
     let last;
     for (const [index, level] of levels.entries()) {
-      const entries = await loadLibrary(level);
+      const entries = legacySixLibraries[level] ?? await loadLibrary(level);
       assert.equal(entries.length, [1500, 900, 600][index]);
       const counts = entries.map(([id, clues]) => {
         const givens = clues.replaceAll('0', '').length;
@@ -152,6 +156,32 @@ test('the 6×6 and 9×9 tiers cut the sorted pool at 1500 and 2400', async () =>
         return givens;
       });
       assert.deepEqual([Math.min(...counts), Math.max(...counts)], ranges[index]);
+    }
+  }
+});
+
+test('new 6×6 tiers use exact clue quotas and every board has a logical solution', async () => {
+  const cases = [['easy6', [17, 18, 19], 500], ['medium6', [14, 15, 16], 300], ['hard6', [11, 12, 13], 200]];
+  const layout = geometry(LEVELS.easy6);
+  const ids = new Set(Object.values(legacySixLibraries).flatMap(entries => entries.map(([id]) => id)));
+  for (const [level, allowed, quota] of cases) {
+    const entries = await loadLibrary(level);
+    const counts = new Map(allowed.map(givens => [givens, 0]));
+    assert.equal(entries.length, 3 * quota, level);
+    for (const [id, clues] of entries) {
+      assert.ok(!ids.has(id), id);
+      ids.add(id);
+      assert.equal(catalogLevelForId(id), level, id);
+      const grid = Array.from(clues, Number);
+      const givens = grid.filter(Boolean).length;
+      assert.ok(counts.has(givens), id);
+      counts.set(givens, counts.get(givens) + 1);
+      const technique = logicalTier(grid, layout);
+      assert.ok(technique && (level !== 'easy6' || technique === 1), id);
+    }
+    assert.deepEqual([...counts.values()], allowed.map(() => quota));
+    if (level === 'easy6') {
+      assert.ok(entries.slice(0, 5).every(([, clues]) => clues.replaceAll('0', '').length === 19));
     }
   }
 });

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
-import { catalogLevelForId, loadLibrary } from '../dist/library.js';
+import { catalogLevelForId, loadLibrary, loadSavedPuzzle } from '../dist/library.js';
+import oldEasy from '../dist/library/easy6.js';
 import {
   advanceRound, awardCompletion, editCell, ensureRound, libraryUsage, newGame, newRound,
   puzzleForRound, readSave, resumeSavedRound,
@@ -20,10 +21,11 @@ function finish(game, level, at) {
 }
 
 test('v3 rehomes colliding boards, preserves awarded rounds and excludes historical wins across bands', async () => {
-  const [oldEasy, oldMedium, oldHard] = await Promise.all(['easy6', 'medium6', 'hard6'].map(loadLibrary));
+  const [easy, medium, hard] = await Promise.all(['easy6', 'medium6', 'hard6'].map(loadLibrary));
   const [activeRow, completedRow, rewardRow] = oldEasy.filter(([id]) => id.startsWith('lib-hard6-'));
   const parkedRow = oldEasy.find(([id]) => id.startsWith('lib-easy6-'));
   const finishedRow = oldEasy.find(([id]) => id.startsWith('lib-medium6-'));
+  await loadSavedPuzzle('easy6', activeRow[0]);
   const roundsFrom = ([id, clues]) => ({
     id, values: Array.from(clues, Number), marks: Array.from(clues, () => 0),
     hints: 0, undo: [], award: 0, unlocked: [],
@@ -60,16 +62,16 @@ test('v3 rehomes colliding boards, preserves awarded rounds and excludes histori
   assert.deepEqual([game.score, game.wins, game.hardWins], [129, 3, 2]);
   assert.deepEqual(game.completed, [finished.id, completedRow[0], rewardRow[0]]);
   assert.equal(catalogLevelForId(active.id), 'easy6');
-  assert.deepEqual(libraryUsage(game, 'easy6'), { total: 1500, solved: 3, remaining: 1497 });
-  assert.deepEqual(libraryUsage(game, 'medium6'), { total: oldMedium.length, solved: 0, remaining: oldMedium.length });
-  assert.deepEqual(libraryUsage(game, 'hard6'), { total: oldHard.length, solved: 0, remaining: oldHard.length });
+  assert.deepEqual(libraryUsage(game, 'easy6'), { total: 1500, solved: 0, remaining: 1500 });
+  assert.deepEqual(libraryUsage(game, 'medium6'), { total: medium.length, solved: 0, remaining: medium.length });
+  assert.deepEqual(libraryUsage(game, 'hard6'), { total: hard.length, solved: 0, remaining: hard.length });
 
   assert.ok(resumeSavedRound(game, 'easy6'));
   assert.deepEqual(game.rounds.easy6, parked);
   game = reload(game);
-  assert.ok(advanceRound(game, 'easy6'));
+  assert.ok(resumeSavedRound(game, 'easy6'));
   assert.deepEqual(game.rounds.easy6, active);
-  assert.equal(game.queuedRounds.easy6, undefined);
+  assert.deepEqual(game.queuedRounds.easy6, [parked]);
   const stale = structuredClone(game.rounds.easy6);
   assert.ok(finish(game, 'easy6', january));
   assert.equal(game.rounds.easy6.award, 10);
@@ -78,18 +80,24 @@ test('v3 rehomes colliding boards, preserves awarded rounds and excludes histori
   assert.equal(monthlyProgress(game.rewards, january).earned, 54);
   game = reload(game);
   assert.equal(ensureRound(game, 'easy6').id, active.id);
-  assert.equal(libraryUsage(game, 'easy6').solved, 4);
+  assert.equal(libraryUsage(game, 'easy6').solved, 0);
   game.rounds.easy6 = stale;
   assert.equal(finish(game, 'easy6', january), false);
+  assert.ok(advanceRound(game, 'easy6'));
+  assert.equal(game.rounds.easy6.id, easy[0][0]);
+  assert.deepEqual(game.queuedRounds.easy6, [parked]);
+  assert.ok(finish(game, 'easy6', january));
+  assert.equal(libraryUsage(game, 'easy6').solved, 1);
 
   v3.level = 'medium6';
   const showingVictory = reload(v3);
   assert.deepEqual(ensureRound(showingVictory, 'easy6'), finished);
   assert.equal(finish(showingVictory, 'easy6', january), false);
   assert.ok(advanceRound(showingVictory, 'easy6'));
-  assert.deepEqual(showingVictory.rounds.easy6, parked);
+  assert.equal(showingVictory.rounds.easy6.id, easy[0][0]);
   assert.ok(advanceRound(showingVictory, 'easy6'));
-  assert.deepEqual(showingVictory.rounds.easy6, active);
+  assert.equal(showingVictory.rounds.easy6.id, easy[1][0]);
+  assert.deepEqual(showingVictory.queuedRounds.easy6, [parked, active]);
 });
 
 test('every regrouped catalog tier awards fixed points with zero, one and two hints', async () => {

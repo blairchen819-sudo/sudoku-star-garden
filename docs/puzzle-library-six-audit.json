@@ -1,0 +1,102 @@
+{
+  "baseline": "8d2ca3729c87be785798a6549c12516375b38070",
+  "generationSeed": 1000934009,
+  "easyReplacementSeed": 1554915595,
+  "boxRows": 2,
+  "boxCols": 3,
+  "historicalRowsCompared": 3000,
+  "historicalStableEntriesSha256": "ad5a6bf98118b2ec2f87539259e7ed12a1cb1412e645767ce244b7c6088a3e56",
+  "historicalDataSourcesSha256": "b0136f5f3abbf4e40111ded09d6b9a4ef677dbe08e23855facb6e96527013783",
+  "legacySeedsCompared": 12,
+  "legacyVariantInvarianceChecks": 372,
+  "legacySeedsAndVariantsSha256": "c9e5c4a42c623fb1b3ee3e211eafb541b763e3e177c2ffcf7cfef31027e3d46f",
+  "easyOpening": {
+    "count": 10,
+    "givens": 19
+  },
+  "easyRequiredTechnique": "nakedSingle",
+  "levels": {
+    "easy6": {
+      "count": 1500,
+      "countByGivens": {
+        "17": 500,
+        "18": 500,
+        "19": 500
+      },
+      "hardestTechniqueByGivens": {
+        "17": {
+          "nakedSingle": 500,
+          "hiddenSingle": 0,
+          "boxPointing": 0
+        },
+        "18": {
+          "nakedSingle": 500,
+          "hiddenSingle": 0,
+          "boxPointing": 0
+        },
+        "19": {
+          "nakedSingle": 500,
+          "hiddenSingle": 0,
+          "boxPointing": 0
+        }
+      },
+      "dataSha256": "6e0491429dd2340a47607fbbdcb21d4a914a1fd65292c11cff9238ae25c6b088"
+    },
+    "medium6": {
+      "count": 900,
+      "countByGivens": {
+        "14": 300,
+        "15": 300,
+        "16": 300
+      },
+      "hardestTechniqueByGivens": {
+        "14": {
+          "nakedSingle": 289,
+          "hiddenSingle": 11,
+          "boxPointing": 0
+        },
+        "15": {
+          "nakedSingle": 297,
+          "hiddenSingle": 3,
+          "boxPointing": 0
+        },
+        "16": {
+          "nakedSingle": 300,
+          "hiddenSingle": 0,
+          "boxPointing": 0
+        }
+      },
+      "dataSha256": "d1a1552faed7e27e7706b0194575c4b3e91f30d845774916292679dcd545c5b4"
+    },
+    "hard6": {
+      "count": 600,
+      "countByGivens": {
+        "11": 200,
+        "12": 200,
+        "13": 200
+      },
+      "hardestTechniqueByGivens": {
+        "11": {
+          "nakedSingle": 152,
+          "hiddenSingle": 48,
+          "boxPointing": 0
+        },
+        "12": {
+          "nakedSingle": 175,
+          "hiddenSingle": 25,
+          "boxPointing": 0
+        },
+        "13": {
+          "nakedSingle": 193,
+          "hiddenSingle": 7,
+          "boxPointing": 0
+        }
+      },
+      "dataSha256": "7bce417e2b6c33f674c615c81f008bc95a54c24e0fc7b8b9e5dabad5fede4944"
+    }
+  },
+  "uniqueSolutionsVerified": 3000,
+  "logicPathsVerified": 3000,
+  "symmetryDedupVerified": 3000,
+  "membershipSha256": "4ea75d7b752ae65789a215724c022210ffcf8faee639525d6b569b482d559953"
+}

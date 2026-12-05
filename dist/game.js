@@ -1,7 +1,7 @@
 import { LEVELS } from './puzzles.js';
-import { loadLibrary } from './library.js';
+import { loadLibrary, loadSavedPuzzle } from './library.js';
 import {
-  LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, SAVE_KEY, HINT_LIMIT, STICKERS, newGame, readSave,
+  LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, V4_SAVE_KEY, SAVE_KEY, HINT_LIMIT, STICKERS, newGame, readSave,
   puzzleForRound, ensureRound, advanceRound, resumeSavedRound, libraryUsage, editCell, undoEdit, awardCompletion,
 } from './progress.js';
 import { setupRewards } from './reward-view.js';
@@ -16,9 +16,14 @@ const status = get('status');
 
 let game;
 let rawSave = null;
-const loadSnapshot = () =>
-  localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(V3_SAVE_KEY) ??
-  localStorage.getItem(V2_SAVE_KEY) ?? localStorage.getItem(LEGACY_SAVE_KEY);
+const saveKeys = [SAVE_KEY, V4_SAVE_KEY, V3_SAVE_KEY, V2_SAVE_KEY, LEGACY_SAVE_KEY];
+function loadSnapshot() {
+  for (const key of saveKeys) {
+    const snapshot = localStorage.getItem(key);
+    if (snapshot !== null) return snapshot;
+  }
+  return null;
+}
 try {
   rawSave = loadSnapshot();
   game = readSave(rawSave);
@@ -82,9 +87,9 @@ async function write(action) {
   });
 }
 
-async function prepareLevel(key) {
+async function prepareLevel(key, saved = []) {
   try {
-    await loadLibrary(key);
+    await Promise.all([loadLibrary(key), ...saved.map(({ id }) => loadSavedPuzzle(key, id))]);
     return true;
   } catch {
     say('题库暂时无法加载，请稍后再试。');
@@ -96,7 +101,7 @@ async function switchLevel(key) {
   refreshFromStorage();
   const request = ++levelRequest;
   const round = game.rounds[key];
-  if ((!round || !puzzleForRound(key, round)) && !(await prepareLevel(key))) return;
+  if (!(await prepareLevel(key, round ? [round] : []))) return;
   await write(() => {
     if (request !== levelRequest || !refreshFromStorage()) return;
     if (key === game.level && ready) return;
@@ -176,7 +181,7 @@ function refreshFromStorage() {
 }
 
 window.addEventListener('storage', ({ key }) => {
-  if ([SAVE_KEY, V3_SAVE_KEY, V2_SAVE_KEY, LEGACY_SAVE_KEY, null].includes(key)) {
+  if (key === null || saveKeys.includes(key)) {
     refreshFromStorage();
     refreshRewards();
   }
@@ -221,10 +226,10 @@ function renderNoRound(message) {
 
 async function showActiveRound({ synced = false } = {}) {
   const key = game.level;
-  const id = activeRound()?.id;
-  const needsLibrary = !activePuzzle();
-  if (synced || needsLibrary) renderNoRound('题库加载中…');
-  if (needsLibrary && !(await prepareLevel(key))) return;
+  const round = activeRound();
+  const id = round?.id;
+  if (synced || !activePuzzle()) renderNoRound('题库加载中…');
+  if (!(await prepareLevel(key, round ? [round] : []))) return;
   await write(() => {
     if (!refreshFromStorage() || game.level !== key || activeRound()?.id !== id) return;
     const previous = activeRound();
@@ -249,6 +254,11 @@ function setupRound({ synced = false } = {}) {
   board.dataset.puzzleId = puzzle.id;
   board.dataset.level = game.level;
   get('progress').parentElement.hidden = false;
+  const givens = clues.filter(Boolean).length;
+  const givenCount = get('given-count');
+  givenCount.hidden = size !== 6;
+  givenCount.textContent = game.level === 'easy6' && givens === 19
+    ? '给定 19 个数字 · 容易上手' : `给定 ${givens} 个数字`;
   selected = synced ? clues.findIndex(Boolean) : round.values.indexOf(0);
   if (selected < 0) selected = Math.max(0, clues.indexOf(0));
   pencil = false;
@@ -477,7 +487,8 @@ modal.addEventListener('close', () => {
 });
 
 async function replaceRound(level, id, replace = advanceRound) {
-  if (!(await prepareLevel(level))) return;
+  const queued = replace === resumeSavedRound ? game.queuedRounds[level] : [];
+  if (!(await prepareLevel(level, queued))) return;
   await write(() => {
     if (!refreshFromStorage() || game.level !== level || activeRound()?.id !== id) return;
     if (replace(game, level)) {
@@ -495,6 +506,22 @@ get('new').addEventListener('click', () => {
   const level = game.level;
   const id = activeRound()?.id;
   const replace = () => replaceRound(level, id);
+  const hasSavedRound = Boolean(game.queuedRounds[level]?.length);
+  const six = LEVELS[level].size === 6;
+  if (hasSavedRound && (six || (ready && !activeRound().award))) {
+    const hasUnfinishedBoard = ready && !activeRound().award;
+    const content = openModal('继续哪道题？', hasUnfinishedBoard
+      ? '换一题会清掉当前进度。继续存档题会保留当前进度。' : '这一档还有其他存档题，你也可以换一题。',
+      six ? '换新题' : '放弃这题并换题', replace);
+    const resume = makeButton(hasUnfinishedBoard ? '保留这题并继续另一题' : '继续存档题');
+    resume.id = 'resume-saved';
+    resume.addEventListener('click', () => {
+      modal.close();
+      replaceRound(level, id, resumeSavedRound);
+    });
+    content.append(resume);
+    return;
+  }
   if (!ready) {
     replace();
     return;
@@ -503,18 +530,7 @@ get('new').addEventListener('click', () => {
   const { clues } = activePuzzle();
   const hasWork = hints || activeRound().undo.length ||
     values.some((value, i) => !clues[i] && value) || marks.some(Boolean);
-  const hasSavedRound = Boolean(game.queuedRounds[level]?.length);
-  if (hasSavedRound && !award) {
-    const content = openModal('继续哪道题？', '这一档还有其他存档题。你可以保留当前进度，继续另一题。',
-      '放弃这题并换题', replace);
-    const resume = makeButton('保留这题并继续另一题');
-    resume.id = 'resume-saved';
-    resume.addEventListener('click', () => {
-      modal.close();
-      replaceRound(level, id, resumeSavedRound);
-    });
-    content.append(resume);
-  } else if (hasWork && !award) {
+  if (hasWork && !award) {
     openModal('要换一题吗？', '这道题还没做完，换题会清掉这题的进度。', '换新题', replace);
   } else replace();
 });
@@ -526,13 +542,14 @@ function renderLibrary() {
   get('library-history').hidden = !game.legacyHistoryIncomplete;
   const tiers = ['warmup', 'easy6', 'medium6', 'hard6', 'easy', 'medium', 'hard'];
   const rows = tiers.map(level => {
-    const { size, label } = LEVELS[level];
+    const { size, label, givenRange } = LEVELS[level];
     const { total, solved, remaining } = libraryUsage(game, level);
     const row = document.createElement('tr');
     row.dataset.level = level;
     const heading = document.createElement('th');
     heading.scope = 'row';
     heading.textContent = `${size}×${size} ${label}`;
+    if (givenRange) heading.append(`（给定 ${givenRange}）`);
     row.append(heading);
     for (const number of [total, solved, remaining]) {
       const count = document.createElement('td');
