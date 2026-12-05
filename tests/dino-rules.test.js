@@ -64,31 +64,17 @@ function completeRound(game, id, count = 2, now = at, rolls) {
   assert.ok(game.dino.last.draw?.id);
 }
 
-test('voice files exist for every card id and match the staging manifest when present', () => {
+test('voice files exist for every card id and match the archived in-repo SHA list', () => {
   assert.equal(DINO_CARDS.length, 30);
   const voiceDir = join(root, 'dist/media/dino/voice');
+  const archived = JSON.parse(readFileSync(join(root, 'docs/dino-voice-sha256.json'), 'utf8'));
+  const byId = Object.fromEntries(archived.tracks.map(track => [track.id, track]));
+  assert.equal(archived.tracks.length, 30);
   for (const card of DINO_CARDS) {
     assert.equal(cardVoice(card.id), `media/dino/voice/${card.id}.mp3`);
     const file = join(voiceDir, `${card.id}.mp3`);
-    const bytes = readFileSync(file);
-    assert.ok(bytes.length > 1000, card.id);
-  }
-  const manifestPath = join(root, 'outputs/恐龙凑十-英文配音/卡片英文音频/manifest.json');
-  try {
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-    const byId = Object.fromEntries(manifest.tracks.map(track => [track.id, track]));
-    assert.equal(manifest.tracks.length, 30);
-    for (const card of DINO_CARDS) {
-      const digest = createHash('sha256').update(readFileSync(join(voiceDir, `${card.id}.mp3`))).digest('hex');
-      assert.equal(digest, byId[card.id].sha256, card.id);
-    }
-    const approved = createHash('sha256')
-      .update(readFileSync(join(root, 'outputs/恐龙凑十-英文配音/三角龙-英文配音-千问云合成.mp3')))
-      .digest('hex');
-    assert.equal(byId.triceratops.sha256, approved);
-  } catch (error) {
-    if (error && error.code === 'ENOENT') return;
-    throw error;
+    const digest = createHash('sha256').update(readFileSync(file)).digest('hex');
+    assert.equal(digest, byId[card.id].sha256, card.id);
   }
 });
 
