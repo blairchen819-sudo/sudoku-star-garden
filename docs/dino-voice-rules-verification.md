@@ -26,4 +26,4 @@ PLAYWRIGHT_MODULE=$PWD/node_modules/playwright SUDOKU_URL=http://127.0.0.1:8875/
 
 浏览器脚本覆盖：30 素材 SHA、未完成不抽卡、第 10 题结算抽卡、刷新 / 跨标签、第三 / 第四局、跨日、真实点击播放 / 停止、未解锁无按钮、礼物与每月挑战家长入口、iPad 横竖屏截图。
 
-证据默认在 `output/playwright/`（本地，已 gitignore）。
+证据默认在 `output/playwright/`（本地，已 gitignore）。同源 SHA 清单入库于 `docs/dino-voice-sha256.json`，干净检出可复验 `dist/media/dino/voice/`。

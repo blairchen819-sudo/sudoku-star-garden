@@ -127,7 +127,7 @@ async function seedOwned(page, id = 'triceratops') {
 
 try {
   const voiceDir = new URL('../dist/media/dino/voice/', import.meta.url);
-  const manifest = JSON.parse(await readFile(new URL('../outputs/恐龙凑十-英文配音/卡片英文音频/manifest.json', import.meta.url), 'utf8'));
+  const manifest = JSON.parse(await readFile(new URL('../docs/dino-voice-sha256.json', import.meta.url), 'utf8'));
   const files = await readdir(voiceDir);
   assert.equal(files.filter(name => name.endsWith('.mp3')).length, 30);
   for (const card of DINO_CARDS) {
