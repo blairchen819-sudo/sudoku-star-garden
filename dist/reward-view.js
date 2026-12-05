@@ -2,7 +2,7 @@ import {
   NAME_LIMIT, beijingDay, monthKey, monthlyProgress, redeemGift, redemptionOffer, setGift, setGiftActive, weekKey,
 } from './rewards.js';
 
-import { beginPinAttempt, pinDigest, validPin, verifyPinAttempt } from './family.js';
+import { GAME_NAMES, beginPinAttempt, pinDigest, validPin, verifyPinAttempt } from './family.js';
 import {
   DINO_DAILY_COMPLETE_ROUNDS, DINO_FIELDS, DINO_LIMITS, DINO_QUESTIONS_PER_ROUND, DINO_RULE_COPY,
   normalizeSettings, validSettings,
@@ -96,7 +96,7 @@ export function setupRewards({ getFamily, synchronize, canRedeem, update, localI
           at, name: `兑换 · ${name}`, change: `−${cost} 分（使用 ${cost} 分）`,
         })),
         ...[...record.completions].reverse().map(({ at, points, source }) => ({
-          at, name: source === 'dino' ? '恐龙凑十' : '星星数独', change: `+${points} 分`,
+          at, name: GAME_NAMES[source === 'dino' ? 'dino-ten' : source] ?? GAME_NAMES.sudoku, change: `+${points} 分`,
         })),
       ].sort((a, b) => b.at - a.at);
       if (!entries.length) continue;

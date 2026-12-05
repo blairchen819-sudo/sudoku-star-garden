@@ -1,4 +1,5 @@
 import { newDino, normalizeDino } from './dino.js';
+import { DAILY_LIMIT, allowance, shanghaiDate } from "./games-common.js";
 import { readSave } from './progress.js';
 
 export const FAMILY_SAVE_KEY = 'sudoku-star-garden-v6';
@@ -15,14 +16,15 @@ export function readFamily(raw, legacy) {
         entry.id = `legacy-redeem:${month}:${index}`;
       });
     }
-    return { ...game, dino: newDino(), parent: { pin: null, failures: 0, retryAt: 0, attempt: null }, clockFloor: 0, wallFloor: 0 };
+    return { ...game, dino: newDino(), parent: { pin: null, failures: 0, retryAt: 0, attempt: null },
+      clockFloor: 0, wallFloor: 0, protection: newProtection(game) };
   }
   const dino = normalizeDino(game.dino);
   if (!dino || !game.parent ||
     !Number.isSafeInteger(game.clockFloor) || game.clockFloor < 0 ||
     !Number.isSafeInteger(game.wallFloor) || game.wallFloor < 0) throw new Error('Invalid family save');
   // Keep in-flight runs from older 9-card decks, but route later deals through the new banks.
-  return { ...game, dino };
+  return { ...game, dino, protection: game.protection ?? newProtection(game, dino) };
 }
 
 // performance.now remains monotonic within a document. Across documents the
@@ -91,4 +93,52 @@ export function verifyPinAttempt(parent, attempt, digest) {
   parent.failures = 0;
   parent.retryAt = 0;
   return null;
+}
+
+export const GAME_NAMES = Object.freeze({
+  sudoku: '星星数独',
+  'dino-ten': '恐龙凑十',
+  'egg-delivery': '恐龙送蛋',
+  'insect-light': '昆虫红绿灯',
+  'number-detective': '数字小侦探',
+});
+
+function newProtection(game, dino) {
+  const usage = dino?.usage;
+  const rounds = [];
+  const started = Math.max(usage?.starts || 0, usage?.completes || 0);
+  if (usage?.day) {
+    for (let index = 0; index < Math.min(started, DAILY_LIMIT); index++) {
+      const round_id = index === 0 && dino.run ? dino.run.id : `legacy-dino:${usage.day}:${index}`;
+      rounds.push({ game: 'dino-ten', mode: 'practice', started_shanghai_date: usage.day, round_id,
+        end_reason: round_id === dino.run?.id ? null : 'legacy' });
+    }
+  }
+  const sudoku = [...Object.values(game.rounds), ...Object.values(game.queuedRounds).flat()];
+  for (const round of sudoku) {
+    if (!round || round.award || !(round.undo.length || round.hints || round.marks.some(Boolean))) continue;
+    rounds.push({ game: 'sudoku', mode: 'practice', round_id: round.id,
+      started_shanghai_date: null, end_reason: null, migrated: true });
+  }
+  return { settings: {}, rounds };
+}
+
+export function gameSetting(family, game) {
+  return family.protection.settings[game] ?? { dailyLimit: DAILY_LIMIT, paused: false };
+}
+
+export function remainingStarts(family, game, at, mode = 'practice') {
+  return allowance(family.protection.rounds, {
+    game, mode, date: shanghaiDate(at), ...gameSetting(family, game),
+  });
+}
+
+export function reserveStart(family, game, mode, at, roundId, details = {}) {
+  const existing = family.protection.rounds.find(round => round.game === game && round.round_id === roundId);
+  if (existing) return existing;
+  if (!remainingStarts(family, game, at, mode)) return null;
+  const round = { ...details, game, mode, round_id: roundId, started_shanghai_date: shanghaiDate(at),
+    started_at: at, end_reason: null };
+  family.protection.rounds.push(round);
+  return round;
 }

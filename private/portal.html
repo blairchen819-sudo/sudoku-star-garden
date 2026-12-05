@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>家长私库 · 本机合成</title>
+<h1>家长私库 · 本机合成</h1>
+<form id="login" method="post">
+  <label>家长账号 <input name="username" autocomplete="username" required></label>
+  <label>密码 <input name="password" type="password" autocomplete="current-password" required></label>
+  <button>登录</button>
+</form>
+<section id="parent" hidden>
+  <p id="profile"></p>
+  <button id="consent">同意采集</button>
+  <button id="revoke">撤回同意</button>
+  <button id="launch">发游戏会话并进入大厅</button>
+  <form id="filters">
+    <label>上海日起 <input name="from" type="date" required></label>
+    <label>上海日止 <input name="to" type="date" required></label>
+    <label>游戏 <select name="game"><option value="">全部</option></select></label>
+    <label>类别 <select name="category"><option value="">全部</option></select></label>
+    <button>查询流水</button>
+    <button type="button" id="export">下载当前页 JSON</button>
+    <button type="button" id="next" disabled>下一页</button>
+  </form>
+  <button id="delete">删除合成档案</button>
+  <pre id="results"></pre>
+</section>
+<p id="status" role="status"></p>
+<script type="module" src="/portal.js"></script>
+</html>

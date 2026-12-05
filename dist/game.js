@@ -5,10 +5,14 @@ import {
   puzzleForRound, ensureRound, advanceRound, resumeSavedRound, libraryUsage, editCell, undoEdit, awardCompletion,
 } from './progress.js';
 import { setupRewards } from './reward-view.js';
-import { createFamilyClock, FAMILY_SAVE_KEY, localId, readFamily } from './family.js';
-import { settleExpired } from './dino.js';
+import { createFamilyClock, FAMILY_SAVE_KEY, gameSetting, localId, readFamily, reserveStart } from './family.js';
+import { finishDino, settleExpired } from './dino.js';
 import { setupDino } from './dino-view.js';
+import { setupLobby, startMessage } from './lobby-host.js';
 
+const privateGame = globalThis.syntheticGame;
+const saveStorage = privateGame ? sessionStorage : localStorage;
+const saveKey = (privateGame?.savePrefix ?? '') + FAMILY_SAVE_KEY;
 const familyClock = createFamilyClock();
 void preloadLibraries();
 
@@ -23,11 +27,11 @@ const status = get('status');
 let game;
 let rawSave = null;
 let familySaved = false;
-const saveKeys = [FAMILY_SAVE_KEY, SAVE_KEY, V4_SAVE_KEY, V3_SAVE_KEY, V2_SAVE_KEY, LEGACY_SAVE_KEY];
+const saveKeys = privateGame ? [saveKey] : [saveKey, SAVE_KEY, V4_SAVE_KEY, V3_SAVE_KEY, V2_SAVE_KEY, LEGACY_SAVE_KEY];
 function loadSnapshot() {
   for (const key of saveKeys) {
-    const snapshot = localStorage.getItem(key);
-    if (snapshot !== null) return { snapshot, legacy: key !== FAMILY_SAVE_KEY };
+    const snapshot = saveStorage.getItem(key);
+    if (snapshot !== null) return { snapshot, legacy: key !== saveKey };
   }
   return { snapshot: null, legacy: true };
 }
@@ -159,10 +163,10 @@ function makeButton(label) {
 function save() {
   try {
     if (!serializedWrite) throw new Error('Cross-tab storage unavailable');
-    const current = localStorage.getItem(FAMILY_SAVE_KEY);
+    const current = saveStorage.getItem(saveKey);
     if ((current !== null || familySaved) && current !== rawSave) throw new Error('Current family save could not be read');
     const snapshot = JSON.stringify(game);
-    localStorage.setItem(FAMILY_SAVE_KEY, snapshot);
+    saveStorage.setItem(saveKey, snapshot);
     familySaved = true;
     rawSave = snapshot;
     get('save-warning').hidden = true;
@@ -217,11 +221,12 @@ function refreshFromStorage() {
 }
 
 window.addEventListener('storage', ({ key }) => {
-  if (key === null || key === FAMILY_SAVE_KEY || (saveKeys.includes(key) && !localStorage.getItem(FAMILY_SAVE_KEY))) {
+  if (key === null || key === saveKey || (saveKeys.includes(key) && !saveStorage.getItem(saveKey))) {
     const previousRewards = JSON.stringify(game.rewards);
     refreshFromStorage();
     if (JSON.stringify(game.rewards) !== previousRewards) refreshRewards();
     dinoView.refresh();
+    lobbyView?.refresh();
   }
 });
 
@@ -331,6 +336,7 @@ function setupRound({ synced = false } = {}) {
     keypad.append(button);
   }
   render();
+  syncSudokuStart();
   say(round.award ? victoryMessage(round) : synced
     ? '题目已在另一个页面更新，请先选一个空格。' : '点一个空格，就可以填数字啦。');
 }
@@ -416,17 +422,27 @@ function victoryMessage(round) {
   return `过关啦！获得 ${round.award} 分。${stickers}`;
 }
 
-function applyMove(changed, message) {
+function applyMove(changed, message, eventType = "edit") {
   if (!changed) return;
   const round = activeRound();
   showCheck = false;
   const places = round.values.map((_, i) => place(i, LEVELS[game.level]));
   const won = awardCompletion(game, game.level, activePuzzle().solution);
   if (won) {
+    const reservation = sudokuReservation(round.id);
+    if (reservation) reservation.end_reason = "completed";
     pencil = false;
     document.body.classList.add('victory');
   }
-  save();
+  const saved = save();
+  if (saved && privateGame) {
+    privateGame.emit(round.id, {
+      event_type: eventType, item_id: round.id.replaceAll(':', '-'),
+      details: { cell: selected, digit: round.values[selected] },
+    });
+    if (won) privateGame.emit(round.id, { event_type: 'end', end_reason: 'completed' });
+  }
+  lobbyView?.refresh();
   render();
   if (won) renderLibrary();
   if (won) say(victoryMessage(round));
@@ -442,8 +458,74 @@ function enterNumber(number) {
     return;
   }
   const marks = pencil ? round.marks[selected] ^ (1 << (number - 1)) : 0;
-  applyMove(editCell(round, selected, pencil ? 0 : number, marks), pencil ? '笔记已更新。' : '数字填好了。');
+  applyMove(editCell(round, selected, pencil ? 0 : number, marks), pencil ? '笔记已更新。' : '数字填好了。',
+    pencil ? (marks & (1 << (number - 1)) ? 'note_add' : 'note_remove') : 'edit');
 }
+
+function sudokuReservation(id) {
+  return game.protection.rounds.find(row => row.game === "sudoku" && row.round_id === id);
+}
+
+function syncSudokuStart() {
+  const button = get('sudoku-start');
+  const round = activeRound();
+  const paused = gameSetting(game, 'sudoku').paused;
+  const waiting = ready && !round.award && !sudokuReservation(round.id);
+  button.hidden = !waiting;
+  button.disabled = paused || Boolean(startMessage(game, 'sudoku', effectiveNow()));
+  board.hidden = !ready || waiting;
+  get('progress').parentElement.hidden = !ready || waiting;
+  for (const id of ['board', 'keypad', 'undo', 'erase', 'notes', 'check']) get(id).inert = waiting || paused;
+}
+
+function allowSudoku(round) {
+  if (gameSetting(game, "sudoku").paused) {
+    say("这款游戏已由家长暂停。");
+    return false;
+  }
+  if (sudokuReservation(round.id)) return true;
+  const { now, wall, rollback } = familyClock(game.clockFloor, game.wallFloor);
+  const error = rollback ? "设备时间往回调了，请家长核对时间。" : startMessage(game, "sudoku", now);
+  if (error) {
+    say(error);
+    return false;
+  }
+  if (!serializedWrite) {
+    say("这台浏览器暂时无法安全保存。");
+    return false;
+  }
+  const previous = game;
+  game = { ...game, protection: structuredClone(game.protection), clockFloor: now, wallFloor: wall };
+  reserveStart(game, "sudoku", "practice", now, round.id, { level: game.level });
+  if (!save()) {
+    game = previous;
+    return false;
+  }
+  lobbyView?.refresh();
+  return true;
+}
+
+let privateSudokuStarting = false;
+get('sudoku-start').addEventListener('click', async () => {
+  if (!ready || privateSudokuStarting) return;
+  const id = activeRound().id;
+  if (privateGame) {
+    privateSudokuStarting = true;
+    try {
+      const error = await privateGame.reserve(id, 'sudoku', { bankVersion: 'sudoku-catalog' });
+      if (error) return say(error);
+    } finally {
+      privateSudokuStarting = false;
+    }
+  }
+  void write(() => {
+    if (!refreshFromStorage() || id !== activeRound()?.id || get('sudoku').hidden) return;
+    if (allowSudoku(activeRound())) {
+      syncSudokuStart();
+      cells[selected]?.focus();
+    }
+  });
+});
 
 function queueBoardAction(action) {
   if (!ready) return;
@@ -451,12 +533,13 @@ function queueBoardAction(action) {
   const index = selected;
   return write(() => {
     if (!refreshFromStorage() || activeRound().id !== roundId || selected !== index) return;
-    action();
+    if (!activeRound().award && !get('sudoku').hidden && sudokuReservation(roundId) &&
+      !gameSetting(game, 'sudoku').paused) action();
   });
 }
 
 function erase() {
-  if (refreshFromStorage() && editable()) applyMove(editCell(activeRound(), selected, 0), '这一格擦干净了。');
+  if (refreshFromStorage() && editable()) applyMove(editCell(activeRound(), selected, 0), '这一格擦干净了。', 'erase');
 }
 
 get('undo').addEventListener('click', () => queueBoardAction(() => {
@@ -464,7 +547,7 @@ get('undo').addEventListener('click', () => queueBoardAction(() => {
   const index = undoEdit(activeRound());
   if (index === null) return;
   selected = index;
-  applyMove(true, '已撤销刚才的操作。');
+  applyMove(true, '已撤销刚才的操作。', 'undo');
 }));
 get('erase').addEventListener('click', () => queueBoardAction(erase));
 get('notes').addEventListener('click', () => {
@@ -515,6 +598,10 @@ async function replaceRound(level, id, replace = advanceRound) {
   await write(() => {
     if (!refreshFromStorage() || game.level !== level || activeRound()?.id !== id) return;
     if (replace(game, level)) {
+      if (!game.queuedRounds[level]?.some(round => round.id === id)) {
+        const reservation = sudokuReservation(id);
+        if (reservation) reservation.end_reason ??= "replaced";
+      }
       save();
       setupRound();
     } else {
@@ -653,24 +740,36 @@ async function updateFamily(change, { checkpoint = true } = {}) {
       if (loadSnapshot().snapshot !== rawSave) return '存档暂时无法读取，请刷新后重试。';
       const previous = game;
       const next = { ...game, dino: structuredClone(game.dino), parent: structuredClone(game.parent),
-        rewards: structuredClone(game.rewards) };
+        rewards: structuredClone(game.rewards), protection: structuredClone(game.protection) };
       const { now, wall, rollback } = familyClock(next.clockFloor, next.wallFloor);
       if (checkpoint || next.dino.run) {
         next.clockFloor = now;
         next.wallFloor = wall;
       }
+      const priorDino = next.dino.run;
       settleExpired(next, now, rollback);
       const result = change(next, now, rollback);
+      if (next.dino.run && gameSetting(next, "dino-ten").paused) finishDino(next, now, "ended");
+      if (priorDino && !next.dino.run) {
+        const round = next.protection.rounds.find(row => row.game === "dino-ten" && row.round_id === priorDino.id);
+        if (round) {
+          round.end_reason = next.dino.last?.reason ?? "ended";
+          round.result = next.dino.last;
+          round.questions = priorDino.questions;
+        }
+      }
       if (next.clockFloor === previous.clockFloor && next.wallFloor === previous.wallFloor &&
         JSON.stringify(next.dino) === JSON.stringify(previous.dino) &&
         JSON.stringify(next.parent) === JSON.stringify(previous.parent) &&
+        JSON.stringify(next.protection) === JSON.stringify(previous.protection) &&
         JSON.stringify(next.rewards) === JSON.stringify(previous.rewards) &&
-        localStorage.getItem(FAMILY_SAVE_KEY) !== null) return result;
+        saveStorage.getItem(saveKey) !== null) return result;
       game = next;
       if (!save()) {
         game = previous;
         return '这台浏览器暂时无法保存，请稍后再试。';
       }
+      if (privateGame) tracePrivateDino(previous.dino, next.dino);
       if (JSON.stringify(next.rewards) !== JSON.stringify(previous.rewards)) refreshRewards();
       return result;
     } catch {
@@ -688,12 +787,119 @@ const rewardView = setupRewards({
   localId,
 });
 const refreshRewards = rewardView.refresh;
+let lobbyView;
+
+function tracePrivateDino(before, after) {
+  const prior = before.run;
+  const run = after.run;
+  const active = run ?? prior;
+  if (!active) return;
+  const emit = event => privateGame.emit(active.id, event);
+  const oldQuestion = prior?.questions.at(-1);
+  const question = run?.questions.at(-1);
+  const feedback = run?.feedback ?? after.last?.feedback;
+  if (oldQuestion?.selected.length === active.count && feedback &&
+    ((!run && after.last?.reason === 'completed') ||
+      (run?.questions.length === prior.questions.length && question?.puzzleId === oldQuestion.puzzleId && !question.selected.length))) {
+    const combination = oldQuestion.selected.map(index => oldQuestion.cards[index]);
+    emit({ event_type: 'answer', item_id: oldQuestion.puzzleId, presentation_order: prior.questions.length,
+      outcome: feedback.kind === 'correct' ? 'correct' : 'incorrect',
+      details: { cards: oldQuestion.cards, card_count: active.count, combination, duplicate: feedback.kind === 'repeat' } });
+  }
+  if (question && (!prior || run.questions.length > prior.questions.length)) {
+    emit({ event_type: 'present', item_id: question.puzzleId, presentation_order: run.questions.length,
+      details: { cards: question.cards, card_count: run.count } });
+  }
+  if (prior && !run) {
+    const reason = after.last?.reason;
+    emit({ event_type: 'end', end_reason: reason === 'completed' ? 'completed' : reason === 'time' ? 'timeout' : 'manual',
+      ...(reason === 'completed' ? {} : { outcome: 'interrupted' }) });
+  }
+}
+
+async function updatePrivateDino(change, options) {
+  if (game.dino.run || options?.checkpoint === false) return updateDino(change, options);
+  const before = game.dino;
+  const staged = { ...game, dino: structuredClone(before) };
+  const { now, rollback } = familyClock(game.clockFloor, game.wallFloor);
+  const result = change(staged, now, rollback);
+  if (!staged.dino.run) return updateDino(change, options);
+  const blocked = startMessage(game, 'dino-ten', now);
+  if (blocked) return blocked;
+  const run = staged.dino.run;
+  const error = await privateGame.reserve(run.id, 'dino-ten', {
+    bankVersion: 'dino-v10', duration: run.settings.seconds * 1000,
+  });
+  if (error) return error;
+  return updateDino(family => {
+    if (JSON.stringify(family.dino) !== JSON.stringify(before)) return '游戏已更新，请再试。';
+    family.dino = staged.dino;
+    return result;
+  }, options);
+}
+
+function updateDino(change, options) {
+  return updateFamily((family, at, rollback) => {
+    if (family.dino.run) {
+      if (gameSetting(family, "dino-ten").paused && !get("dino-album").open) return "这款游戏已由家长暂停。";
+      const result = change(family, at, rollback);
+      const run = family.dino.run;
+      const round = family.protection.rounds.find(row => row.game === "dino-ten" &&
+        row.round_id === (run ?? family.dino.last)?.id);
+      if (run && round) round.questions = run.questions;
+      return result;
+    }
+    if (options?.checkpoint === false) return null;
+    const before = structuredClone(family.dino);
+    const result = change(family, at, rollback);
+    const run = family.dino.run;
+    if (!run) return result;
+    const blocked = startMessage(family, "dino-ten", at);
+    if (blocked) {
+      family.dino = before;
+      return blocked;
+    }
+    reserveStart(family, "dino-ten", "practice", at, run.id, {
+      difficulty: run.count, deadline: run.deadline, questions: run.questions,
+    });
+    return result;
+  }, options).finally(() => lobbyView?.refresh());
+}
+
 const dinoView = setupDino({
   getDino: () => game.dino,
   now: effectiveNow,
-  update: updateFamily,
+  update: privateGame ? updatePrivateDino : updateDino,
   lockSettings: rewardView.dismiss,
+});
+lobbyView = setupLobby({
+  getFamily: () => game,
+  update: updateFamily,
+  now: effectiveNow,
+  dismiss: () => {
+    rewardView.dismiss();
+    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  },
+  exitDino: () => {
+    const id = game.dino.run?.id;
+    if (id) return updateFamily((family, at) => {
+      if (family.dino.run?.id === id) finishDino(family, at, "ended");
+    });
+  },
+  suspendSudoku: () => {
+    const id = activeRound()?.id;
+    if (id && sudokuReservation(id)) return updateFamily((family, at) => {
+      const round = family.protection.rounds.find(row => row.game === 'sudoku' && row.round_id === id);
+      if (round && !round.end_reason) round.last_suspended_at = at;
+      return null;
+    });
+  },
+  privateGame,
+  syncLegacy: dinoView.refresh,
+  syncSudoku: syncSudokuStart,
 });
 await updateFamily(() => null, { checkpoint: false });
 dinoView.refresh();
 await showActiveRound();
+
+lobbyView.refresh();

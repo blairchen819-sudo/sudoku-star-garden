@@ -14,18 +14,45 @@
 <body>
   <header class="masthead">
     <nav class="game-choice" aria-label="选择游戏">
-      <button id="choose-sudoku" type="button" aria-pressed="true"><span aria-hidden="true">✦</span> 星星数独</button>
-      <button id="choose-dino" type="button" aria-pressed="false"><span aria-hidden="true">🦕</span> 恐龙凑十</button>
+      <button id="choose-lobby" type="button">游戏大厅</button>
+      <button id="choose-sudoku" hidden type="button" aria-pressed="true"><span aria-hidden="true">✦</span> 星星数独</button>
+      <button id="choose-dino" hidden type="button" aria-pressed="false"><span aria-hidden="true">🦕</span> 恐龙凑十</button>
     </nav>
     <div class="rewards">
       <span id="sudoku-total" class="total"><span aria-hidden="true">★</span> 总积分 <strong id="score">0</strong></span>
       <button id="collection" type="button">贴纸册</button>
+      <button id="limits-open" type="button" aria-haspopup="dialog">每日限额</button>
       <button id="monthly" type="button" aria-haspopup="dialog">每月挑战</button>
       <button id="gifts" type="button" aria-haspopup="dialog">礼物</button>
       <button id="library" type="button">题库</button>
     </div>
   </header>
-  <main id="sudoku" aria-label="星星数独">
+  <main id="lobby" aria-labelledby="lobby-title">
+    <div class="intro"><h1 id="lobby-title">星星游戏园</h1></div>
+    <nav class="lobby-games" aria-label="五款游戏">
+      <a href="#sudoku"><strong>星星数独</strong><small data-quota="sudoku"></small></a>
+      <a href="#dino"><strong>恐龙凑十</strong><small data-quota="dino-ten"></small></a>
+      <a href="#egg-delivery"><strong>恐龙送蛋</strong><small data-quota="egg-delivery"></small></a>
+      <a href="#insect-light"><strong>昆虫红绿灯</strong><small data-quota="insect-light"></small></a>
+      <a href="#number-detective"><strong>数字小侦探</strong><small data-quota="number-detective"></small></a>
+    </nav>
+    <p class="lobby-note">每日次数按开局时的北京时间计算。</p>
+  </main>
+  <main id="new-game" hidden>
+    <div class="intro"><h1 id="new-game-title"></h1></div>
+    <section class="lobby-panel">
+      <form id="new-game-options">
+        <label>难度 <select id="new-game-difficulty"><option value="low">入门</option><option value="high">进阶</option></select></label>
+        <label>模式 <select id="new-game-mode"><option value="practice">普通玩法</option><option value="observation">观察</option></select></label>
+        <button type="submit" class="primary">开始</button>
+      </form>
+      <p id="new-game-quota" role="status"></p>
+      <p id="new-game-notice" role="status"></p>
+      <div id="new-game-play"></div>
+    </section>
+  </main>
+  <p id="protective-quota" role="status" hidden></p>
+  <main id="sudoku" aria-label="星星数独" hidden>
     <div class="intro">
       <h1>给星星找座位</h1>
       <p id="instruction">先点格子，再选数字。每行、每列、每个小宫里的数字都只出现一次。</p>
@@ -34,6 +61,7 @@
       <section class="puzzle" aria-label="数独题目">
         <div id="modes" class="modes" role="group" aria-label="选择棋盘"></div>
         <div id="levels" class="levels" role="group" aria-label="选择难度"></div>
+        <button id="sudoku-start" type="button" hidden>开始这题</button>
         <div id="board" class="board" role="group" aria-label="数独棋盘" aria-describedby="instruction"></div>
         <div class="progress">
           <span id="given-count" hidden></span>
@@ -152,6 +180,12 @@
     <div class="modal-actions">
       <button type="button" id="library-close">关闭</button>
     </div>
+  </dialog>
+  <dialog id="limits-dialog" aria-labelledby="limits-title">
+    <h2 id="limits-title">家长设置 · 每日限额</h2>
+    <p id="limits-message" role="status"></p>
+    <div id="limits-content"></div>
+    <form method="dialog"><button>关闭</button></form>
   </dialog>
   <dialog id="reward-dialog" aria-labelledby="reward-title">
     <h2 id="reward-title"></h2>

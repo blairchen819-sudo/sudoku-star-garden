@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "private:dev": "node scripts/private-dev.mjs",
+    "private:test": "node --test tests/private-store.test.js"
   },
   "dependencies": {
     "playwright": "^1.57.0"
