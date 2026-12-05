@@ -52,17 +52,19 @@ test('expiry beats queued submit and records the absolute Shanghai day/month onl
   };
   assert.equal(answer(pairs[0], at + 800), null);
   assert.equal(run.score, 15);
-  // Timeout is incomplete: score may still post, but no card and no complete-slot spend.
+  // Timeout is incomplete: session score is kept for feedback only; no ledger credit.
   assert.equal(allowance(game.dino, at + 800).completes, 3);
   assert.match(answer(pairs[1], run.deadline, [0]), /时间到.*0 分/);
   assert.equal(game.dino.run, null);
   assert.equal(game.dino.last.at, run.deadline);
   assert.equal(game.dino.last.draw, null);
   assert.equal(game.dino.last.reason, 'time');
+  assert.equal(game.dino.last.credited, false);
+  assert.equal(game.dino.last.score, 15);
   assert.equal(monthlyProgress(game.rewards, at).earned, 0);
-  assert.equal(monthlyProgress(game.rewards, run.deadline).earned, 15);
+  assert.equal(monthlyProgress(game.rewards, run.deadline).earned, 0);
   assert.equal(settleExpired(game, run.deadline + 8000), false);
-  assert.equal(Object.values(game.rewards.months).flatMap(month => month.completions).length, 1);
+  assert.equal(Object.values(game.rewards.months).flatMap(month => month.completions).length, 0);
   assert.equal(allowance(game.dino, run.deadline).completes, 3);
 });
 

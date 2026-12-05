@@ -376,7 +376,7 @@ export function setupDino({ getDino, now, update, lockSettings }) {
         : '今天的三局已经完成啦。明天再来玩，或去玩星星数独。';
       result.hidden = !dino.last;
       if (dino.last) {
-        const { score, base, bonus, reason, feedback, at: settledAt, draw, completed } = dino.last;
+        const { score, base, bonus, reason, feedback, at: settledAt, draw, completed, credited } = dino.last;
         const headline = {
           time: '时间到啦，这局未完成。',
           ended: '这局未完成。',
@@ -385,10 +385,14 @@ export function setupDino({ getDino, now, update, lockSettings }) {
         }[reason];
         const progress = reason === 'completed'
           ? `完成了 ${DINO_QUESTIONS_PER_ROUND} 题。`
-          : `只完成了 ${completed ?? 0} / ${DINO_QUESTIONS_PER_ROUND} 题，不抽卡、不计入今日三局。`;
-        const summary = score
-          ? `本局 ${score} 分（基础 ${base} + 速度 ${bonus}），已记入 ${Number(monthKey(settledAt).slice(-2))} 月积分。`
-          : '本局 0 分，下次再试试。';
+          : `只完成了 ${completed ?? 0} / ${DINO_QUESTIONS_PER_ROUND} 题，不抽卡、不计入今日三局，也不记入月积分。`;
+        const summary = reason === 'completed'
+          ? (credited
+            ? `本局 ${score} 分（基础 ${base} + 速度 ${bonus}），已记入 ${Number(monthKey(settledAt).slice(-2))} 月积分。`
+            : '本局 0 分，下次再试试。')
+          : (score
+            ? `这次答对可得 ${score} 分（基础 ${base} + 速度 ${bonus}），但未完成整局，不入账。`
+            : '这次没有得分入账，下次做满十题再结算。');
         const message = [headline, progress, reason === 'completed' ? feedback?.text : '', summary]
           .filter(Boolean).join(' ');
         get('dino-result-text').textContent = message;

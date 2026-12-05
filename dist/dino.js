@@ -245,7 +245,10 @@ export function finishDino(game, at, reason, rolls) {
     dino.run = null;
     return false;
   }
-  if (score) recordCompletion(rewards, id, score, at, 'dino');
+  // Atomic complete-only ledger: unfinished / timeout keep on-screen feedback but
+  // never post redeemable points or spend a daily complete slot.
+  const credited = reason === 'completed' && score > 0;
+  if (credited) recordCompletion(rewards, id, score, at, 'dino');
   dino.album = normalizeAlbum(dino.album);
   const draw = settleDraw(dino, id, count, reason, rolls);
   if (reason === 'completed') {
@@ -255,7 +258,7 @@ export function finishDino(game, at, reason, rolls) {
   }
   dino.last = {
     id, score, base, bonus, issued: questions.length, completed: completedQuestionCount(run),
-    at, reason, feedback, count, draw,
+    at, reason, feedback, count, draw, credited,
   };
   dino.run = null;
   return true;
