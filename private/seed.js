@@ -1,3 +1,4 @@
+import { flow } from './sql-flow.js';
 import { dayMs, eventRow, games, shanghaiDate } from './events.js';
 
 export const roles = [
@@ -6,12 +7,12 @@ export const roles = [
 ];
 
 export function seedSynthetic(store, now = Date.now()) {
-  store.transaction(() => {
-    if (store.db.prepare('SELECT 1 FROM families LIMIT 1').get()) return;
+  return store.transaction(flow(function* () {
+    if (yield store.sql.get('SELECT 1 FROM families LIMIT 1')) return;
     const todayShanghai = new Date(now + 8 * 3600000).toISOString().slice(0, 10);
     const noonShanghai = Date.parse(todayShanghai + 'T04:00:00.000Z');
     for (const [familyIndex, role] of roles.entries()) {
-      const { profile } = store.createFamily(role.username, role.password);
+      const { profile } = yield store.createFamily(role.username, role.password);
       // Insert fixture round starts while leaving both profiles at default consent off.
       // Historical rows represent simulated previously consented sessions.
       for (const day of [2, 1]) {
@@ -19,19 +20,17 @@ export function seedSynthetic(store, now = Date.now()) {
           const started = new Date(noonShanghai - day * dayMs + gameIndex * 60000).toISOString();
           const roundId = `fixture-${familyIndex}-${day}-${game}`;
           const round = { profile_id: profile, round_id: roundId, game, mode: 'observation', started_at_utc: started };
-          store.db.prepare('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, NULL, 0)')
-            .run(profile, roundId, game, round.mode, started, shanghaiDate(started));
+          yield store.sql.run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, NULL, 0)', profile, roundId, game, round.mode, started, shanghaiDate(started));
           const received = new Date(Date.parse(started) + 3000).toISOString();
-          for (const event of fixtureEvents(round)) store.insertEvent(eventRow(event, round, received));
+          for (const event of fixtureEvents(round)) yield store.insertEvent(eventRow(event, round, received));
         }
       }
       const started = new Date(noonShanghai - dayMs + 3600000).toISOString();
       for (const mode of ['play', 'teaching']) {
         const round = { profile_id: profile, round_id: 'fixture-extra-' + mode, game: 'dino-ten', mode };
-        store.db.prepare('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, NULL, 0)')
-          .run(profile, round.round_id, round.game, mode, started, shanghaiDate(started));
+        yield store.sql.run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, NULL, 0)', profile, round.round_id, round.game, mode, started, shanghaiDate(started));
         const teaching = mode === 'teaching';
-        store.insertEvent(eventRow({
+        yield store.insertEvent(eventRow({
           round_id: round.round_id, event_id: 'fixture-extra-event-' + mode, seq: 1,
           phase: teaching ? 'lesson' : 'settlement', category: teaching ? 'instruction' : 'reward',
           bank_version: 'fixture-v1', schema_version: 1, occurred_at_utc: started,
@@ -40,7 +39,7 @@ export function seedSynthetic(store, now = Date.now()) {
         }, round, started));
       }
     }
-  });
+  }));
 }
 
 function fixtureEvents(round) {

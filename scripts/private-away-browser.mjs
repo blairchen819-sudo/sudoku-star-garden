@@ -3,9 +3,10 @@ import { once } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { privateApi } from '../private/client.js';
 import { privateServer } from '../private/server.js';
-import { openStore } from '../private/store.js';
+import { openPostgresStore, openStore } from '../private/store.js';
 import { solutions } from '../dist/dino.js';
 
+const databaseUrl = process.env.PRIVATE_TEST_PG_URL;
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const output = new URL(process.env.PRIVATE_AWAY_OUTPUT ?? '../output/evidence/expiry-retention/', import.meta.url);
 await mkdir(output, { recursive: true });
@@ -14,8 +15,10 @@ async function verify(engine) {
   const date = Date.parse('2026-12-05T15:50:00Z');
   let dayOffset = 0;
   const started = Date.now();
-  const store = openStore(':memory:', () => date + Date.now() - started + dayOffset);
-  const { profile } = store.createFamily('synthetic-home', 'test-fixture');
+  const clock = () => date + Date.now() - started + dayOffset;
+  const store = databaseUrl ? await openPostgresStore({ databaseUrl, schema: 'family_private_browser' }, clock)
+    : openStore(':memory:', clock);
+  const { profile } = await store.createFamily('synthetic-home', 'test-fixture');
   const server = privateServer(store);
   async function listen(port) {
     server.listen(port, '127.0.0.1');
@@ -54,7 +57,7 @@ async function verify(engine) {
   const pending = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('private-synthetic-v1:'))
     .map(k => JSON.parse(localStorage.getItem(k)).event).sort((a, b) => a.event_id.localeCompare(b.event_id)));
   const save = () => page.evaluate(() => JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'sudoku-star-garden-v6')));
-  const dbRounds = () => store.db.prepare('SELECT * FROM rounds WHERE profile_id = ?').all(profile);
+  const dbRounds = () => store.sql.all('SELECT * FROM rounds WHERE profile_id = ?', profile);
   const query = () => parent(path + '/events?from=2026-12-05&to=2026-12-06&limit=200');
   const games = new Map();
   const start = () => page.locator('#new-game-options button').click();
@@ -98,8 +101,8 @@ async function verify(engine) {
     const grant = await page.evaluate(() => JSON.parse(localStorage.getItem('synthetic-paired-device')));
     const gameApi = privateApi({ base, token: grant.token });
     assert.deepEqual(await parent(path + '/paired-device', 'POST', { device_secret: grant.token }), grant);
-    assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM paired_devices').get().n, 1);
-    assert.deepEqual(dbRounds(), []);
+    assert.equal((await store.sql.get('SELECT COUNT(*) AS n FROM paired_devices')).n, 1);
+    assert.deepEqual((await dbRounds()), []);
     await stop();
     await assert.rejects(fetch(base));
     // Browser can still use an independent public origin during the LAN outage.
@@ -170,7 +173,7 @@ async function verify(engine) {
     await answer(0);
     await record('number-detective', 'answer');
     await status().getByText(/\d+ 条事件待送/).waitFor();
-    assert.deepEqual(dbRounds(), []);
+    assert.deepEqual((await dbRounds()), []);
     const before = await pending();
     const snapshot = await detective();
     await page.screenshot({ path: new URL(engine + '-queued.png', output).pathname });
@@ -190,6 +193,37 @@ async function verify(engine) {
     await button('结束本局').click();
     await page.locator('#new-game-quota').getByText('请联网后开新局。').waitFor();
     assert.ok(await page.locator('#new-game-options button').isDisabled());
+
+    if (databaseUrl) {
+      await listen(port);
+      await context.setOffline(false);
+      await page.evaluate(() => dispatchEvent(new Event('online')));
+      await online();
+      assert.deepEqual(await pending(), []);
+      const rows = (await query()).events;
+      assert.equal((await dbRounds()).length, 5);
+      for (const { id } of games.values()) assert.ok(rows.some(row => row.round_id === id));
+      for (const event of queued) {
+        const matching = rows.filter(row => row.event_id === event.event_id);
+        assert.equal(matching.length, 1);
+        assert.equal(matching[0].round_id, event.round_id);
+        assert.equal(matching[0].seq, event.seq);
+        assert.equal(matching[0].shanghai_date, '2026-12-05');
+      }
+      for (let index = 0; index < queued.length; index += 50) {
+        const duplicates = (await gameApi('/game/events', 'POST', queued.slice(index, index + 50))).receipts;
+        assert.ok(duplicates.every(row => row.duplicate));
+      }
+      const final = (await query()).events;
+      assert.deepEqual(final, rows);
+      await writeFile(new URL('postgres-' + engine + '.json', output), JSON.stringify({
+        engine, database: 'local synthetic PostgreSQL', parentLogin: true, consent: true, paired: true,
+        privateListenerStopped: true, publicGameOfflineFromPrivateServer: true,
+        reconnectedAndDrained: true, checkedIdempotentEvents: queued.length, games: [...games.keys()],
+      }, null, 2) + '\n');
+      console.log('PASS PostgreSQL ' + engine);
+      return;
+    }
 
     let loseRound = true;
     let lostRoundId;
@@ -216,7 +250,7 @@ async function verify(engine) {
     await page.evaluate(() => dispatchEvent(new Event('online')));
     await status().getByText(/同步失败/).waitFor();
     assert.ok(lostRoundId);
-    assert.equal(dbRounds().filter(row => row.round_id === lostRoundId).length, 1);
+    assert.equal((await dbRounds()).filter(row => row.round_id === lostRoundId).length, 1);
     loseRound = false;
     await page.evaluate(() => dispatchEvent(new Event('online')));
     for (let attempt = 0; attempt < 70 && !(await query()).events.length; attempt++) {
@@ -228,7 +262,7 @@ async function verify(engine) {
     await page.evaluate(() => dispatchEvent(new Event('online')));
     await online();
     const rows = (await query()).events;
-    assert.equal(dbRounds().length, 5);
+    assert.equal((await dbRounds()).length, 5);
     assert.ok(duplicateIds.size);
     for (const event of queued) {
       const matching = rows.filter(row => row.event_id === event.event_id);
@@ -304,8 +338,8 @@ async function verify(engine) {
     await status().getByText(/流水已同步.*1 局离家待送已过期，已丢弃/).waitFor();
     assert.equal(oldRedeemError, engine === 'webkit' ? 'away_window_expired' : undefined);
     assert.deepEqual(await pending(), []);
-    assert.ok(!dbRounds().some(row => row.round_id === late.round_id));
-    assert.equal(dbRounds().filter(row => row.round_id === newRoundId).length, 1);
+    assert.ok(!(await dbRounds()).some(row => row.round_id === late.round_id));
+    assert.equal((await dbRounds()).filter(row => row.round_id === newRoundId).length, 1);
     assert.equal(await page.evaluate(id => {
       const key = Object.keys(localStorage).find(name => name.includes(':synthetic-rounds:'));
       const [localId] = JSON.parse(localStorage.getItem(key)).find(([, state]) => state.round.round_id === id);
@@ -346,7 +380,7 @@ async function verify(engine) {
   } finally {
     await browser.close();
     await stop();
-    store.db.close();
+    await store.close();
   }
 }
 for (const engine of process.argv.slice(2).length ? process.argv.slice(2) : ['chromium', 'webkit']) await verify(engine);

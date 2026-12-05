@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { privateApi } from '../private/client.js';
+import { dayMs, games, shanghaiDate } from '../private/events.js';
+import { migratePostgres } from '../private/postgres-migrate.js';
+import { roles } from '../private/seed.js';
+import { privateServer } from '../private/server.js';
+import { openPostgresStore } from '../private/store.js';
+
+const databaseUrl = process.env.PRIVATE_TEST_PG_URL;
+const migrationUrl = process.env.PRIVATE_TEST_PG_OWNER_URL;
+const appRole = process.env.PRIVATE_TEST_PG_APP_ROLE;
+const skip = !databaseUrl && 'run npm run private:test:postgres for a disposable local cluster';
+const startTime = Date.parse('2026-12-05T15:58:00.000Z');
+const parentPath = profile => '/profiles/' + profile;
+const timeline = '?from=2026-12-05&to=2026-12-06';
+const migrate = schema => migratePostgres({ migrationUrl, appRole, schema });
+const secret = value => value.repeat(64);
+const event = (round_id, event_id, seq, occurred_at_utc, extra = {}) => ({
+  round_id, event_id, seq, occurred_at_utc, phase: 'practice', category: 'play',
+  bank_version: 'pg-synthetic', schema_version: 1, event_type: 'answer', outcome: 'correct', ...extra,
+});
+
+async function listen(t, store) {
+  const server = privateServer(store);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  return token => privateApi({ base, token });
+}
+
+test('PostgreSQL migration is repeatable and API roles have no private schema access', { skip }, async () => {
+  const { default: pg } = await import('pg');
+  const schema = 'family_private_acl';
+  await assert.rejects(migrate('public'), /dedicated private/);
+  await assert.rejects(migratePostgres({ migrationUrl, appRole: 'anon', schema }), /dedicated server-only role/);
+  await migrate(schema);
+  const config = { databaseUrl, schema };
+  await assert.rejects(openPostgresStore({ databaseUrl: migrationUrl, schema }), /dedicated restricted/);
+  const store = await openPostgresStore(config);
+  try {
+    const first = await store.createFamily(roles[0].username, roles[0].password);
+    await migrate(schema);
+    assert.equal((await store.sql.get('SELECT id FROM profiles')).id, first.profile);
+    await assert.rejects(store.sql.exec('CREATE TABLE ' + schema + '.disallowed (id integer)'), { code: '42501' });
+    await assert.rejects(store.sql.exec('DELETE FROM families'), { code: '42501' });
+  } finally { await store.close(); }
+
+  const owner = new pg.Client({ connectionString: migrationUrl });
+  await owner.connect();
+  try {
+    for (const role of ['anon', 'authenticated', 'authenticator', 'service_role']) {
+      await owner.query('SET ROLE ' + role);
+      const { rows: [rights] } = await owner.query('SELECT has_schema_privilege($1, $2) AS usage', [schema, 'USAGE']);
+      assert.equal(rights.usage, false);
+      await assert.rejects(owner.query('SELECT * FROM ' + schema + '.families'), { code: '42501' });
+      await assert.rejects(owner.query('INSERT INTO ' + schema + ".families VALUES ('x', 'x', 'x', 'x')"), { code: '42501' });
+      await owner.query('RESET ROLE');
+    }
+  } finally { await owner.end(); }
+});
+
+test('paired devices return original IDs for all five games on two Shanghai days', { skip }, async t => {
+  const schema = 'family_private_pairing';
+  await migrate(schema);
+  let now = startTime;
+  const store = await openPostgresStore({ databaseUrl, schema }, () => now);
+  t.after(() => store.close());
+  const [alpha, beta] = await Promise.all(roles.map(role => store.createFamily(role.username, role.password)));
+  const client = await listen(t, store);
+  const anonymous = client();
+  const [parentA, parentB] = await Promise.all(roles.map(async role => client((await anonymous('/login', 'POST', role)).token)));
+  const a = parentPath(alpha.profile);
+  const b = parentPath(beta.profile);
+  assert.deepEqual(await parentA('/profiles'), [{ id: alpha.profile, consent: 0 }]);
+  assert.deepEqual(await parentB('/profiles'), [{ id: beta.profile, consent: 0 }]);
+  const grantA = async profile => parentA(profile + '/paired-device', 'POST', { device_secret: secret('a') });
+  await assert.rejects(grantA(a), { message: 'consent_required' });
+  await assert.rejects(grantA(b), { message: 'profile_not_found' });
+  await parentA(a + '/consent', 'PUT', { enabled: true });
+  await parentB(b + '/consent', 'PUT', { enabled: true });
+  const grant = await grantA(a);
+  assert.deepEqual(await grantA(a), grant);
+  const gameA = client(grant.token);
+  const gameB = client((await parentB(b + '/paired-device', 'POST', { device_secret: secret('b') })).token);
+  const slots = await gameA('/game/away-slots', 'POST');
+  const expected = [];
+  for (const date of ['2026-12-05', '2026-12-06']) {
+    const at = new Date(now).toISOString();
+    assert.equal(shanghaiDate(at), date);
+    for (const game of games) {
+      const slot_id = slots.find(slot => slot.day === date && slot.game === game).slot_id;
+      const round_id = `ui-${date}-${game}`;
+      const ticket = { slot_id, round_id, started_at: at, duration_ms: 180000 };
+      const row = event(round_id, `event-${date}-${game}`, 1, at);
+      await assert.rejects(gameB('/game/away-rounds', 'POST', ticket), { message: 'away_slot_unknown' });
+      await assert.rejects(gameB('/game/events', 'POST', [row]), { message: 'round_not_found' });
+      const receipts = await Promise.all([gameA('/game/away-rounds', 'POST', ticket), gameA('/game/away-rounds', 'POST', ticket)]);
+      assert.deepEqual(receipts, [{ round_id }, { round_id }]);
+      const results = await Promise.all([gameA('/game/events', 'POST', [row]), gameA('/game/events', 'POST', [row])]);
+      assert.deepEqual(results.map(result => result.receipts[0].duplicate).sort(), [false, true]);
+      await assert.rejects(gameA('/game/events', 'POST', [{ ...row, event_id: row.event_id + '-conflict' }]), { message: 'sequence_conflict' });
+      expected.push([date, game, round_id, row.event_id]);
+    }
+    now += 3 * 60_000;
+  }
+  const exported = await parentA(a + '/export' + timeline);
+  assert.deepEqual(exported.events.map(r => [r.shanghai_date, r.game, r.round_id, r.event_id]).sort(), expected.sort());
+  assert.deepEqual((await parentB(b + '/export' + timeline)).events, []);
+  await assert.rejects(gameB(a + '/export' + timeline), { message: 'wrong_role' });
+  now = startTime + 7 * dayMs + 1;
+  await assert.rejects(gameA('/game/away-rounds', 'POST', {
+    slot_id: slots.find(slot => slot.day === '2026-12-05').slot_id, round_id: 'ui-expired',
+    started_at: new Date(startTime).toISOString(),
+  }), { message: 'away_window_expired' });
+  now = startTime + 90 * dayMs;
+  await assert.rejects(gameA('/game/check', 'POST'), { status: 401 });
+});
+
+test('independent pools serialize quotas and rollback event batches', { skip }, async t => {
+  const schema = 'family_private_concurrency';
+  await migrate(schema);
+  const config = { databaseUrl, schema };
+  const [left, right] = await Promise.all([openPostgresStore(config, () => startTime), openPostgresStore(config, () => startTime)]);
+  t.after(() => Promise.all([left.close(), right.close()]));
+  const a = await listen(t, left);
+  const b = await listen(t, right);
+  const { profile } = await left.createFamily(roles[0].username, roles[0].password);
+  const parent = a((await a()('/login', 'POST', roles[0])).token);
+  const path = parentPath(profile);
+  await parent(path + '/consent', 'PUT', { enabled: true });
+  await parent(path + '/limits/sudoku', 'PUT', { daily_limit: 1, observation_limit: 1, paused: false });
+  const { token } = await parent(path + '/game-session', 'POST');
+  const start = (client, round_id) => client(token)('/game/rounds', 'POST', { round_id, game: 'sudoku', mode: 'play' });
+  const results = await Promise.allSettled([start(a, 'left'), start(b, 'right')]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(results.find(result => result.status === 'rejected').reason.message, 'daily_limit');
+  const { round_id, ended } = results.find(result => result.status === 'fulfilled').value;
+  assert.equal(ended, 0);
+  const row = event(round_id, 'first', 1, new Date(startTime).toISOString());
+  await assert.rejects(a(token)('/game/events', 'POST', [row, { ...row, event_id: 'conflict' }]), { message: 'sequence_conflict' });
+  assert.deepEqual((await parent(path + '/events' + timeline)).events, []);
+  assert.equal((await b(token)('/game/events', 'POST', [row])).receipts[0].duplicate, false);
+});
+
+test('production flags persist approved retention across restarts and keep observation markers until deletion', { skip }, async t => {
+  const schema = 'family_private_policy';
+  await migrate(schema);
+  const config = { databaseUrl, schema };
+  let now = startTime;
+  let store = await openPostgresStore(config, () => now, { production: true, retentionDays: 8 });
+  t.after(() => store?.close());
+  const { profile } = await store.createFamily(roles[0].username, roles[0].password);
+  const parent = await store.auth((await store.login(roles[0])).token, 'parent');
+  await store.consent(parent, profile, { enabled: true });
+  const grant = await store.bindDevice(parent, profile, { device_secret: secret('c') });
+  const game = await store.auth(grant.token, 'game');
+  const round = await store.start(game, { round_id: 'ui-sudoku', game: 'sudoku', mode: 'observation', difficulty: 'easy' });
+  const { plan } = round;
+  const observation = event(round.round_id, 'observation-first', 1, round.started_at_utc, {
+    phase: 'formal', category: 'observation', event_type: 'present', item_id: plan.item_id,
+    difficulty: plan.difficulty, bank_version: plan.bank_version, condition: plan.condition,
+    presentation_order: plan.presentation_order, frozen_ref: plan.item_id,
+  });
+  await store.submit(game, [observation]);
+  const query = new URLSearchParams(timeline + '&bank_version=' + plan.bank_version);
+  assert.equal((await store.query(parent, profile, query)).assignments[0].presentation_order, 1);
+  assert.equal((await store.query(parent, profile, query)).assignments[0].evidence_state, 'missing_terminal');
+  await store.close();
+  store = null;
+  now += 9 * dayMs;
+  store = await openPostgresStore(config, () => now, { production: true });
+  assert.deepEqual(store.policy, { production: true, collectionEnabled: false, retentionDays: 8 });
+  await assert.rejects(store.auth(grant.token, 'game'), { message: 'collection_disabled' });
+  await store.prune();
+  const loggedIn = await store.auth((await store.login(roles[0])).token, 'parent');
+  const exported = await store.query(loggedIn, profile, query);
+  assert.deepEqual(exported.events, []);
+  assert.equal(exported.assignments[0].evidence_state, 'history_expired');
+  await store.deleteProfile(loggedIn, profile);
+  await assert.rejects(store.auth(grant.token, 'game'), { status: 401 });
+  assert.equal((await store.sql.get('SELECT COUNT(*) AS n FROM observation_assignments')).n, 0);
+});
+
+async function startPrivateDev(t, env) {
+  const child = spawn(process.execPath, ['scripts/private-dev.mjs'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  const done = once(child, 'exit');
+  t.after(async () => { child.kill(); await done; });
+  const lines = createInterface({ input: child.stdout });
+  const address = await Promise.race([
+    once(lines, 'line').then(([line]) => line.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]),
+    delay(15_000, undefined, { ref: false }),
+    done.then(() => undefined),
+  ]);
+  assert.ok(address, 'private:dev did not start its loopback server');
+  return new URL(address).origin;
+}
+
+test('private:dev migrates and seeds synthetic mode only', { skip }, async t => {
+  const env = { ...process.env, PRIVATE_STORE_DRIVER: 'postgres', PRIVATE_STORE_PG_SCHEMA: 'family_private_dev',
+    PRIVATE_STORE_HOST: '127.0.0.1', PRIVATE_STORE_PORT: '0', PRIVATE_STORE_DATABASE_URL: databaseUrl,
+    PRIVATE_STORE_PG_MIGRATION_URL: migrationUrl, PRIVATE_STORE_MODE: 'synthetic' };
+  delete env.PRIVATE_STORE_INIT_PARENT_FILE;
+  delete env.PRIVATE_STORE_APPROVED_RETENTION_DAYS;
+  delete env.PRIVATE_STORE_TLS_CERT;
+  delete env.PRIVATE_STORE_TLS_KEY;
+  const base = await startPrivateDev(t, env);
+  const grant = await privateApi({ base })('/login', 'POST', roles[0]);
+  const parent = privateApi({ base, token: grant.token });
+  assert.equal((await parent('/profiles'))[0].consent, 0);
+
+  const production = { ...env, PRIVATE_STORE_MODE: 'production', PRIVATE_STORE_PG_SCHEMA: 'family_private_dev_flags' };
+  delete production.PRIVATE_STORE_PG_MIGRATION_URL;
+  await migrate(production.PRIVATE_STORE_PG_SCHEMA);
+  const productionBase = await startPrivateDev(t, production);
+  const api = privateApi({ base: productionBase });
+  assert.deepEqual(await api('/policy'), { production: true, retentionDays: null, collectionEnabled: false });
+  await assert.rejects(api('/login', 'POST', roles[0]), { message: 'invalid_credentials' });
+});

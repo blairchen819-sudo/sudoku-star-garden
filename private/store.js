@@ -2,232 +2,231 @@ import { eggBank, EGG_BANK_VERSION } from '../dist/library/egg-routes.js';
 import { planEgg } from '../dist/egg-delivery.js';
 import { DAILY_LIMIT, OBSERVATION_LIMIT } from '../dist/games-common.js';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
-import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { flow } from './sql-flow.js';
+import { postgresSession, sqliteSession } from './sql-session.js';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { categories, dayMs, eventRow, games, id, int, isUtc, modes, requireThat, shape, shanghaiDate } from './events.js';
 
 const dinoSignature = value => typeof value === 'string' && /^[1-9](\+[1-9]){6,7}$/.test(value) &&
   value.split('+').sort().join('+') === value;
 const canonicalMode = mode => mode === 'practice' ? 'play' : mode;
-const schema = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
 const digest = token => createHash('sha256').update(token).digest('hex');
 const passwordHash = (password, salt) => scryptSync(password, salt, 64);
 const dummySalt = randomBytes(16).toString('hex');
 const dummyHash = passwordHash('', dummySalt);
 const iso = ms => new Date(ms).toISOString();
 const date = value => typeof value === 'string' && isUtc(value + 'T00:00:00.000Z');
+const assignmentInsert = `INSERT INTO observation_assignments
+  (profile_id, game, difficulty, round_id, item_id, started_shanghai_date, condition, plan) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
 const jsonColumns = ['response', 'hint', 'feedback', 'details'];
 
-export function openStore(filename, clock = Date.now, { production = false, retentionDays = production ? null : 14 } = {}) {
+export function openStore(filename, clock = Date.now, options) {
+  const sql = sqliteSession(filename);
+  try { return createStore(sql, clock, options); }
+  catch (error) { sql.close(); throw error; }
+}
+
+export async function openPostgresStore({ databaseUrl, schema = 'family_private' }, clock = Date.now, options) {
+  const sql = await postgresSession({ databaseUrl, schema });
+  try { return await createStore(sql, clock, options); }
+  catch (error) { await sql.close(); throw error; }
+}
+
+function createStore(sqlSession, clock, { production = false, retentionDays = production ? null : 14 } = {}) {
   if (retentionDays !== null && (!Number.isInteger(retentionDays) || retentionDays < 8 || retentionDays > 365)) {
     throw new Error("Retention must be an explicitly approved integer from 8 to 365 days");
   }
   const collectionEnabled = retentionDays !== null;
-  const db = new DatabaseSync(filename);
-  db.exec(schema);
-  const get = (sql, ...params) => db.prepare(sql).get(...params);
-  const all = (sql, ...params) => db.prepare(sql).all(...params);
-  const run = (sql, ...params) => db.prepare(sql).run(...params);
+  const { get, all, run, transaction } = sqlSession;
   const now = () => iso(clock());
+  const postgres = sqlSession.driver === 'postgres';
+  const assignmentOrder = postgres ? 'assignment_order' : 'rowid';
+  const jsonField = (column, field) => postgres ? `(${column}::jsonb ->> '${field}')` : `json_extract(${column}, '$.${field}')`;
+  const jsonFlag = (column, field) => postgres ?
+    `CASE ${column}::jsonb -> '${field}' WHEN 'true'::jsonb THEN 1 WHEN 'false'::jsonb THEN 0 END` :
+    jsonField(column, field);
 
-  function transaction(work) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const result = work();
-      db.exec('COMMIT');
-      return result;
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
-  }
+  const approvedDays = flow(function* approvedDays() {
+    return (yield get('SELECT approved_days FROM retention_policy WHERE singleton = 1'))?.approved_days ?? null;
+  });
+  const pruneRounds = flow(function* pruneRounds(days) {
+    if (days !== null) yield run('DELETE FROM rounds WHERE started_at_utc < ?', iso(clock() - days * dayMs));
+  });
 
-  const approvedDays = () => get('SELECT approved_days FROM retention_policy WHERE singleton = 1')?.approved_days ?? null;
-  const pruneRounds = days => {
-    if (days !== null) run('DELETE FROM rounds WHERE started_at_utc < ?', iso(clock() - days * dayMs));
-  };
-  if (production && collectionEnabled) {
-    transaction(() => {
-      pruneRounds(Math.min(approvedDays() ?? retentionDays, retentionDays));
-      run(`INSERT INTO retention_policy VALUES (1, ?)
-        ON CONFLICT(singleton) DO UPDATE SET approved_days = excluded.approved_days`, retentionDays);
-    });
-  }
-  if (production) retentionDays = approvedDays();
+  const prune = flow(function* prune() {
+    yield transaction(flow(function* () {
+      yield run('DELETE FROM sessions WHERE expires_at <= ?', now());
+      yield run('DELETE FROM revoked_devices WHERE expires_at <= ?', now());
+      yield run('DELETE FROM away_slots WHERE day < ?', shanghaiDate(iso(clock() - 8 * dayMs)));
+      yield pruneRounds(production ? (yield approvedDays()) : retentionDays);
+    }));
+  });
 
-  function prune() {
-    transaction(() => {
-      run('DELETE FROM sessions WHERE expires_at <= ?', now());
-      run('DELETE FROM revoked_devices WHERE expires_at <= ?', now());
-      run('DELETE FROM away_slots WHERE day < ?', shanghaiDate(iso(clock() - 8 * dayMs)));
-      pruneRounds(production ? approvedDays() : retentionDays);
-    });
-  }
-
-  function createFamily(username, password) {
+  const createFamily = flow(function* createFamily(username, password) {
     const salt = randomBytes(16).toString('hex');
     const family = randomUUID();
     const profile = randomUUID();
-    run('INSERT INTO families VALUES (?, ?, ?, ?)', family, username, salt, passwordHash(password, salt).toString('hex'));
-    run('INSERT INTO profiles (id, family_id) VALUES (?, ?)', profile, family);
+    yield run('INSERT INTO families VALUES (?, ?, ?, ?)', family, username, salt, passwordHash(password, salt).toString('hex'));
+    yield run('INSERT INTO profiles (id, family_id) VALUES (?, ?)', profile, family);
     return { family, profile };
-  }
+  });
 
-  function issue(family, profile = null) {
+  const issue = flow(function* issue(family, profile = null) {
     const token = randomBytes(32).toString('hex');
     const expires_at = iso(clock() + (profile ? dayMs : 8 * 3600000));
-    run('INSERT INTO sessions VALUES (?, ?, ?, ?, ?)', digest(token), family, profile?.id ?? null,
-      profile?.epoch ?? null, expires_at);
+    (yield run('INSERT INTO sessions VALUES (?, ?, ?, ?, ?)', digest(token), family, profile?.id ?? null,
+      profile?.epoch ?? null, expires_at));
     return { token, expires_at, ...(profile ? { queue_scope: digest(token), profile: profile.id, epoch: profile.epoch } : {}) };
-  }
+  });
 
-  function login(body) {
+  const login = flow(function* login(body) {
     shape(body, { username: id, password: v => typeof v === 'string' && v.length <= 128 });
     requireThat(body.username && body.password);
-    const row = get('SELECT * FROM families WHERE username = ?', body.username);
+    const row = yield get('SELECT * FROM families WHERE username = ?', body.username);
     const actual = passwordHash(body.password, row?.salt ?? dummySalt);
     const expected = row ? Buffer.from(row.password_hash, 'hex') : dummyHash;
     requireThat(timingSafeEqual(actual, expected) && row, 'invalid_credentials', 401);
-    return issue(row.id);
-  }
+    return yield issue(row.id);
+  });
 
-  function auth(token, role) {
+  const auth = flow(function* auth(token, role) {
     requireThat(typeof token === 'string' && /^[a-f0-9]{64}$/.test(token), 'unauthenticated', 401);
-    const session = get('SELECT * FROM sessions WHERE token_hash = ? AND expires_at > ?', digest(token), now());
+    const session = yield get('SELECT * FROM sessions WHERE token_hash = ? AND expires_at > ?', digest(token), now());
     requireThat(session, 'unauthenticated', 401);
     requireThat(Boolean(session.profile_id) === (role === 'game'), 'wrong_role', 403);
-    if (session.profile_id) checkGameConsent(session);
+    if (session.profile_id) yield checkGameConsent(session);
     return session;
-  }
+  });
 
-  function checkGameConsent(session) {
+  const checkGameConsent = flow(function* checkGameConsent(session) {
     requireThat(collectionEnabled, 'collection_disabled', 403);
-    const profile = get('SELECT consent, epoch FROM profiles WHERE id = ?', session.profile_id);
+    const profile = yield get('SELECT consent, epoch FROM profiles WHERE id = ?', session.profile_id);
     requireThat(profile?.consent && profile.epoch === session.epoch, 'consent_revoked', 403);
-  }
+  });
 
-  function profileFor(session, profileId) {
-    const profile = get('SELECT * FROM profiles WHERE family_id = ? AND id = ?', session.family_id, profileId);
+  const profileFor = flow(function* profileFor(session, profileId) {
+    const profile = yield get('SELECT * FROM profiles WHERE family_id = ? AND id = ?', session.family_id, profileId);
     requireThat(profile, 'profile_not_found', 404);
     return profile;
-  }
+  });
 
-  function consent(session, profileId, body) {
+  const consent = flow(function* consent(session, profileId, body) {
     shape(body, { enabled: value => typeof value === 'boolean' });
     requireThat(typeof body.enabled === 'boolean');
     requireThat(!body.enabled || collectionEnabled, 'collection_disabled', 403);
-    return transaction(() => {
-      const profile = profileFor(session, profileId);
+    return yield transaction(flow(function* () {
+      const profile = yield profileFor(session, profileId);
       if (Boolean(profile.consent) !== body.enabled) {
-        run('UPDATE profiles SET consent = ?, epoch = epoch + 1 WHERE id = ?', Number(body.enabled), profileId);
+        yield run('UPDATE profiles SET consent = ?, epoch = epoch + 1 WHERE id = ?', Number(body.enabled), profileId);
       }
       return { enabled: body.enabled, epoch: profile.epoch + Number(Boolean(profile.consent) !== body.enabled),
-        queue_scopes: body.enabled ? [] : queueScopes(profileId) };
-    });
-  }
+        queue_scopes: body.enabled ? [] : (yield queueScopes(profileId)) };
+    }));
+  });
 
-  function gameSession(session, profileId) {
-    return transaction(() => {
-      const profile = profileFor(session, profileId);
+  const gameSession = flow(function* gameSession(session, profileId) {
+    return yield transaction(flow(function* () {
+      const profile = yield profileFor(session, profileId);
       requireThat(collectionEnabled, 'collection_disabled', 403);
       requireThat(profile.consent, 'consent_required', 403);
-      return issue(session.family_id, profile);
-    });
-  }
+      return yield issue(session.family_id, profile);
+    }));
+  });
 
-  function quota(profile, game, day) {
-    const settings = get('SELECT daily_limit, observation_limit, paused FROM game_limits WHERE profile_id = ? AND game = ?',
-      profile, game) ?? { daily_limit: DAILY_LIMIT, observation_limit: OBSERVATION_LIMIT, paused: 0 };
-    const counts = get(`SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE mode = 'observation') AS observation
+  const quota = flow(function* quota(profile, game, day) {
+    const settings = (yield get('SELECT daily_limit, observation_limit, paused FROM game_limits WHERE profile_id = ? AND game = ?',
+      profile, game)) ?? { daily_limit: DAILY_LIMIT, observation_limit: OBSERVATION_LIMIT, paused: 0 };
+    const counts = (yield get(`SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE mode = 'observation') AS observation
       FROM rounds WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`,
-      profile, game, day);
-    const reserved = get(`SELECT COUNT(*) AS count FROM away_slots WHERE profile_id = ? AND game = ? AND day = ?
-      AND ticket IS NULL AND epoch = (SELECT epoch FROM profiles WHERE id = ?)`, profile, game, day, profile).count;
+      profile, game, day));
+    const reserved = (yield get(`SELECT COUNT(*) AS count FROM away_slots WHERE profile_id = ? AND game = ? AND day = ?
+      AND ticket IS NULL AND epoch = (SELECT epoch FROM profiles WHERE id = ?)`, profile, game, day, profile)).count;
     const total = Math.max(0, settings.daily_limit - counts.total - reserved);
     return { ...settings, paused: Boolean(settings.paused), remaining: {
       total, observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
     } };
-  }
+  });
 
-  function limits(profile, day = shanghaiDate(now())) {
-    return { shanghai_date: day, games: Object.fromEntries(games.map(game => [game, quota(profile, game, day)])) };
-  }
+  const limits = flow(function* limits(profile, day = shanghaiDate(now())) {
+    const entries = [];
+    for (const game of games) entries.push([game, (yield quota(profile, game, day))]);
+    return { shanghai_date: day, games: Object.fromEntries(entries) };
+  });
 
-  function setLimit(session, profile, game, body) {
+  const setLimit = flow(function* setLimit(session, profile, game, body) {
     const limit = value => Number.isInteger(value) && value >= 0 && value <= 100;
     shape(body, { daily_limit: limit, observation_limit: limit, paused: value => typeof value === 'boolean' });
     requireThat(games.includes(game) && Object.keys(body).length === 3 && body.observation_limit <= body.daily_limit);
-    return transaction(() => {
-      profileFor(session, profile);
-      const reservedDays = all(`SELECT day, COUNT(*) AS held FROM away_slots
+    return yield transaction(flow(function* () {
+      yield profileFor(session, profile);
+      const reservedDays = (yield all(`SELECT day, COUNT(*) AS held FROM away_slots
         WHERE profile_id = ? AND game = ? AND day >= ? AND ticket IS NULL
-          AND epoch = (SELECT epoch FROM profiles WHERE id = ?) GROUP BY day`, profile, game, shanghaiDate(now()), profile);
+          AND epoch = (SELECT epoch FROM profiles WHERE id = ?) GROUP BY day`, profile, game, shanghaiDate(now()), profile));
       for (const { day, held } of reservedDays) {
-        const used = get(`SELECT COUNT(*) AS count FROM rounds
-          WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`, profile, game, day).count;
+        const used = (yield get(`SELECT COUNT(*) AS count FROM rounds
+          WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`, profile, game, day)).count;
         requireThat(body.daily_limit >= held + used, 'away_quota_reserved', 409);
       }
-      run(`INSERT INTO game_limits VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile_id, game) DO UPDATE
+      (yield run(`INSERT INTO game_limits VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile_id, game) DO UPDATE
         SET daily_limit = excluded.daily_limit, observation_limit = excluded.observation_limit, paused = excluded.paused`,
-      profile, game, body.daily_limit, body.observation_limit, Number(body.paused));
-      return limits(profile);
-    });
-  }
+      profile, game, body.daily_limit, body.observation_limit, Number(body.paused)));
+      return yield limits(profile);
+    }));
+  });
 
   // The browser supplies a random bearer secret so repeating the same authenticated
   // binding after a lost receipt returns the same grant without storing plaintext.
-  function bindDevice(session, profileId, body) {
+  const bindDevice = flow(function* bindDevice(session, profileId, body) {
     const secret = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
     shape(body, { device_secret: secret });
     requireThat(secret(body.device_secret));
-    return transaction(() => {
-      const profile = profileFor(session, profileId);
+    return yield transaction(flow(function* () {
+      const profile = yield profileFor(session, profileId);
       requireThat(collectionEnabled, 'collection_disabled', 403);
       requireThat(profile.consent, 'consent_required', 403);
       const token = body.device_secret;
       const queue_scope = digest(token);
-      requireThat(!get('SELECT 1 FROM revoked_devices WHERE token_hash = ?', queue_scope), 'device_revoked', 409);
-      const previous = get('SELECT * FROM sessions WHERE token_hash = ?', queue_scope);
+      requireThat(!(yield get('SELECT 1 FROM revoked_devices WHERE token_hash = ?', queue_scope)), 'device_revoked', 409);
+      const previous = yield get('SELECT * FROM sessions WHERE token_hash = ?', queue_scope);
       requireThat(!previous || (previous.profile_id === profileId && previous.epoch === profile.epoch &&
-        previous.expires_at > now() && isPaired(previous)), 'binding_conflict', 409);
+        previous.expires_at > now() && (yield isPaired(previous))), 'binding_conflict', 409);
       const expires_at = previous?.expires_at ?? iso(clock() + 90 * dayMs);
       if (!previous) {
-        run('INSERT INTO sessions VALUES (?, ?, ?, ?, ?)', queue_scope, session.family_id, profileId, profile.epoch, expires_at);
-        run('INSERT INTO paired_devices VALUES (?)', queue_scope);
+        yield run('INSERT INTO sessions VALUES (?, ?, ?, ?, ?)', queue_scope, session.family_id, profileId, profile.epoch, expires_at);
+        yield run('INSERT INTO paired_devices VALUES (?)', queue_scope);
       }
       return { token, queue_scope, profile: profileId, epoch: profile.epoch, expires_at, paired: true };
-    });
-  }
+    }));
+  });
 
-  function pairedDevices(session, profileId) {
-    profileFor(session, profileId);
-    return all(`SELECT s.token_hash AS scope, s.expires_at FROM sessions s JOIN paired_devices USING (token_hash)
+  const pairedDevices = flow(function* pairedDevices(session, profileId) {
+    yield profileFor(session, profileId);
+    return (yield all(`SELECT s.token_hash AS scope, s.expires_at FROM sessions s JOIN paired_devices USING (token_hash)
       JOIN profiles p ON s.profile_id = p.id AND s.epoch = p.epoch
-      WHERE s.profile_id = ? AND s.expires_at > ? ORDER BY s.expires_at`, profileId, now());
-  }
+      WHERE s.profile_id = ? AND s.expires_at > ? ORDER BY s.expires_at`, profileId, now()));
+  });
 
-  function revokeDevice(session, profileId, scope) {
-    return transaction(() => {
-      profileFor(session, profileId);
-      const row = get(`SELECT s.expires_at FROM sessions s JOIN paired_devices USING (token_hash)
-        WHERE s.profile_id = ? AND s.token_hash = ?`, profileId, scope);
+  const revokeDevice = flow(function* revokeDevice(session, profileId, scope) {
+    return yield transaction(flow(function* () {
+      yield profileFor(session, profileId);
+      const row = (yield get(`SELECT s.expires_at FROM sessions s JOIN paired_devices USING (token_hash)
+        WHERE s.profile_id = ? AND s.token_hash = ?`, profileId, scope));
       if (row) {
-        run('INSERT INTO revoked_devices VALUES (?, ?, ?)', scope, profileId, row.expires_at);
-        run('DELETE FROM sessions WHERE token_hash = ?', scope);
+        yield run('INSERT INTO revoked_devices VALUES (?, ?, ?)', scope, profileId, row.expires_at);
+        yield run('DELETE FROM sessions WHERE token_hash = ?', scope);
       }
       return { revoked: true };
-    });
-  }
+    }));
+  });
 
-  function isPaired(session) {
-    return Boolean(get('SELECT 1 FROM paired_devices WHERE token_hash = ?', session.token_hash));
-  }
+  const isPaired = flow(function* isPaired(session) {
+    return Boolean((yield get('SELECT 1 FROM paired_devices WHERE token_hash = ?', session.token_hash)));
+  });
 
-  function awaySlots(session) {
-    return transaction(() => {
-      checkGameConsent(session);
-      requireThat(isPaired(session), 'device_not_paired', 403);
+  const awaySlots = flow(function* awaySlots(session) {
+    return yield transaction(flow(function* () {
+      yield checkGameConsent(session);
+      requireThat((yield isPaired(session)), 'device_not_paired', 403);
       const issued = now();
       const day = shanghaiDate(issued);
       for (let offset = 0; offset < 7; offset++) {
@@ -235,25 +234,25 @@ export function openStore(filename, clock = Date.now, { production = false, rete
         if (future >= session.expires_at) break;
         const slotDay = shanghaiDate(future);
         for (const game of games) {
-          const state = quota(session.profile_id, game, slotDay);
+          const state = yield quota(session.profile_id, game, slotDay);
           if (!state.paused && state.remaining.total > 0) {
-            run('INSERT OR IGNORE INTO away_slots VALUES (?, ?, ?, ?, ?, ?, ?, NULL)',
-              randomUUID(), session.token_hash, session.profile_id, session.epoch, game, slotDay, issued);
+            (yield run('INSERT INTO away_slots VALUES (?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT DO NOTHING',
+              randomUUID(), session.token_hash, session.profile_id, session.epoch, game, slotDay, issued));
           }
         }
       }
-      return all(`SELECT slot_id, game, day, issued_at FROM away_slots
-        WHERE token_hash = ? AND day >= ? AND ticket IS NULL ORDER BY day, game`, session.token_hash, day);
-    });
-  }
+      return (yield all(`SELECT slot_id, game, day, issued_at FROM away_slots
+        WHERE token_hash = ? AND day >= ? AND ticket IS NULL ORDER BY day, game`, session.token_hash, day));
+    }));
+  });
 
-  function redeemAway(session, body) {
+  const redeemAway = flow(function* redeemAway(session, body) {
     shape(body, { slot_id: id, round_id: id, started_at: isUtc, duration_ms: v => int(v) && v > 0 && v <= 600000 });
     requireThat(body.slot_id && body.round_id?.startsWith('ui-') && body.started_at);
-    return transaction(() => {
-      checkGameConsent(session);
-      const slot = get('SELECT * FROM away_slots WHERE token_hash = ? AND slot_id = ? AND epoch = ?',
-        session.token_hash, body.slot_id, session.epoch);
+    return yield transaction(flow(function* () {
+      yield checkGameConsent(session);
+      const slot = (yield get('SELECT * FROM away_slots WHERE token_hash = ? AND slot_id = ? AND epoch = ?',
+        session.token_hash, body.slot_id, session.epoch));
       requireThat(slot, 'away_slot_unknown', 409);
       const redeemedAt = clock();
       const startedAt = Date.parse(body.started_at);
@@ -266,47 +265,47 @@ export function openStore(filename, clock = Date.now, { production = false, rete
         return { round_id: body.round_id };
       }
       const profile = session.profile_id;
-      requireThat(!get('SELECT 1 FROM rounds WHERE profile_id = ? AND round_id = ?', profile, body.round_id),
+      requireThat(!(yield get('SELECT 1 FROM rounds WHERE profile_id = ? AND round_id = ?', profile, body.round_id)),
         'round_conflict', 409);
-      run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?)', profile, body.round_id, slot.game, 'play',
-        body.started_at, slot.day, body.duration_ms ? iso(Date.parse(body.started_at) + body.duration_ms) : null, session.epoch);
-      allowRound(session, body.round_id);
-      run('UPDATE away_slots SET ticket = ? WHERE slot_id = ?', ticket, slot.slot_id);
+      (yield run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?)', profile, body.round_id, slot.game, 'play',
+        body.started_at, slot.day, body.duration_ms ? iso(Date.parse(body.started_at) + body.duration_ms) : null, session.epoch));
+      yield allowRound(session, body.round_id);
+      yield run('UPDATE away_slots SET ticket = ? WHERE slot_id = ?', ticket, slot.slot_id);
       return { round_id: body.round_id };
-    });
-  }
+    }));
+  });
 
-  function exposures(profile, game, difficulty) {
-    return all(`SELECT item_id, started_shanghai_date, condition FROM observation_assignments
-      WHERE profile_id = ? AND game = ? AND difficulty = ? ORDER BY started_shanghai_date, rowid`, profile, game, difficulty);
-  }
+  const exposures = flow(function* exposures(profile, game, difficulty) {
+    return (yield all(`SELECT item_id, started_shanghai_date, condition FROM observation_assignments
+      WHERE profile_id = ? AND game = ? AND difficulty = ? ORDER BY started_shanghai_date, ${assignmentOrder}`, profile, game, difficulty));
+  });
 
-  function importEarlierEggRounds(profile, difficulty) {
-    const earlier = all(`SELECT e.round_id, e.item_id, e.condition, e.frozen_ref, e.presentation_order,
+  const importEarlierEggRounds = flow(function* importEarlierEggRounds(profile, difficulty) {
+    const earlier = (yield all(`SELECT e.round_id, e.item_id, e.condition, e.frozen_ref, e.presentation_order,
         r.start_shanghai_date FROM events e JOIN rounds r USING (profile_id, round_id)
         WHERE e.profile_id = ? AND e.game = 'egg-delivery' AND e.mode = 'observation' AND e.event_type = 'present'
-          AND e.bank_version = ? AND e.difficulty = ? AND e.round_id GLOB 'ui-*'
-        ORDER BY r.started_at_utc, e.seq`, profile, EGG_BANK_VERSION, difficulty);
+          AND e.bank_version = ? AND e.difficulty = ? AND substr(e.round_id, 1, 3) = 'ui-'
+        ORDER BY r.started_at_utc, e.seq`, profile, EGG_BANK_VERSION, difficulty));
     for (const row of earlier) {
       const pair = eggBank(difficulty).pairs.find(entry => entry.id === row.frozen_ref);
       const route = pair?.routes[row.presentation_order - 1];
       if (route?.id !== row.item_id || !['visible', 'preview-hidden'].includes(row.condition)) continue;
       const plan = { mode: 'observation', difficulty, bank_version: EGG_BANK_VERSION, route, pair_id: pair.id,
         condition: row.condition, presentation_order: row.presentation_order };
-      run('INSERT OR IGNORE INTO observation_assignments VALUES (?, ?, ?, ?, ?, ?, ?, ?)', profile, 'egg-delivery',
-        difficulty, row.round_id, row.item_id, row.start_shanghai_date, row.condition, JSON.stringify(plan));
+      yield run(`${assignmentInsert} ON CONFLICT DO NOTHING`, profile, 'egg-delivery', difficulty, row.round_id,
+        row.item_id, row.start_shanghai_date, row.condition, JSON.stringify(plan));
     }
-  }
+  });
 
-  function observationPlan(round, difficulty) {
+  const observationPlan = flow(function* observationPlan(round, difficulty) {
     const { profile_id: profile, game, start_shanghai_date: day } = round;
     if (!['egg-delivery', 'sudoku'].includes(game)) return null;
     if (game === 'egg-delivery') {
       requireThat(['low', 'high'].includes(difficulty));
-      importEarlierEggRounds(profile, difficulty);
-      return planEgg({ mode: 'observation', difficulty, seen: exposures(profile, game, difficulty), date: day });
+      yield importEarlierEggRounds(profile, difficulty);
+      return planEgg({ mode: 'observation', difficulty, seen: (yield exposures(profile, game, difficulty)), date: day });
     }
-    const seen = exposures(profile, game, difficulty);
+    const seen = yield exposures(profile, game, difficulty);
     requireThat(Object.hasOwn(LEVELS, difficulty));
     const exposed = new Set(seen.map(row => row.item_id));
     for (let serial = 0; serial < 128; serial++) {
@@ -316,84 +315,84 @@ export function openStore(filename, clock = Date.now, { production = false, rete
         bank_version: 'sudoku-observation-v1', presentation_order: 1 };
     }
     return null;
-  }
+  });
 
-  function roundState(round, resumed, plan) {
+  const roundState = flow(function* roundState(round, resumed, plan) {
     const day = shanghaiDate(now());
     const { epoch, ...fields } = round;
-    const stream = get(`SELECT COALESCE(MAX(seq), 0) AS last_seq,
-      COUNT(*) FILTER (WHERE event_type = 'end') > 0 AS ended FROM events WHERE profile_id = ? AND round_id = ?`,
-      round.profile_id, round.round_id);
-    return { ...fields, ...stream, mode: canonicalMode(round.mode), resumed, ...quota(round.profile_id, round.game, day),
+    const stream = (yield get(`SELECT COALESCE(MAX(seq), 0) AS last_seq,
+      CAST(COUNT(*) FILTER (WHERE event_type = 'end') > 0 AS INTEGER) AS ended FROM events WHERE profile_id = ? AND round_id = ?`,
+      round.profile_id, round.round_id));
+    return { ...fields, ...stream, mode: canonicalMode(round.mode), resumed, ...(yield quota(round.profile_id, round.game, day)),
       shanghai_date: day, ...(plan ? { plan } : {}) };
-  }
+  });
 
-  function allowRound(session, roundId) {
-    run('INSERT OR IGNORE INTO session_rounds VALUES (?, ?, ?)', session.token_hash, session.profile_id, roundId);
-  }
+  const allowRound = flow(function* allowRound(session, roundId) {
+    yield run('INSERT INTO session_rounds VALUES (?, ?, ?) ON CONFLICT DO NOTHING', session.token_hash, session.profile_id, roundId);
+  });
 
-  function claimSignature(profile, roundId, signature) {
-    const result = run('INSERT OR IGNORE INTO dino_observation_seen VALUES (?, ?, ?)', profile, signature, roundId);
-    requireThat(result.changes || get('SELECT round_id FROM dino_observation_seen WHERE profile_id = ? AND signature = ?',
-      profile, signature)?.round_id === roundId, 'observation_seen', 409);
-  }
+  const claimSignature = flow(function* claimSignature(profile, roundId, signature) {
+    const result = yield run('INSERT INTO dino_observation_seen VALUES (?, ?, ?) ON CONFLICT DO NOTHING', profile, signature, roundId);
+    requireThat(result.changes || (yield get('SELECT round_id FROM dino_observation_seen WHERE profile_id = ? AND signature = ?',
+      profile, signature))?.round_id === roundId, 'observation_seen', 409);
+  });
 
-  function claimDino(session, roundId, body) {
+  const claimDino = flow(function* claimDino(session, roundId, body) {
     shape(body, { signature: dinoSignature });
     requireThat(body.signature);
-    return transaction(() => {
-      checkGameConsent(session);
-      const row = get(`SELECT r.* FROM rounds r JOIN session_rounds s USING (profile_id, round_id)
+    return yield transaction(flow(function* () {
+      yield checkGameConsent(session);
+      const row = (yield get(`SELECT r.* FROM rounds r JOIN session_rounds s USING (profile_id, round_id)
         WHERE s.token_hash = ? AND r.round_id = ? AND r.epoch = ? AND game = 'dino-ten' AND mode = 'observation'`,
-      session.token_hash, roundId, session.epoch);
+      session.token_hash, roundId, session.epoch));
       requireThat(row, 'round_not_found', 404);
-      requireThat(!quota(session.profile_id, row.game, shanghaiDate(now())).paused, 'game_paused', 409);
+      requireThat(!(yield quota(session.profile_id, row.game, shanghaiDate(now()))).paused, 'game_paused', 409);
       requireThat(!row.deadline_utc || row.deadline_utc >= now(), 'round_expired', 409);
-      claimSignature(session.profile_id, roundId, body.signature);
+      yield claimSignature(session.profile_id, roundId, body.signature);
       return { assigned: true };
-    });
-  }
+    }));
+  });
 
-  function dinoSeen(session) {
-    return all('SELECT signature FROM dino_observation_seen WHERE profile_id = ? ORDER BY signature',
-      session.profile_id).map(row => row.signature);
-  }
+  const dinoSeen = flow(function* dinoSeen(session) {
+    return (yield all('SELECT signature FROM dino_observation_seen WHERE profile_id = ? ORDER BY signature',
+      session.profile_id)).map(row => row.signature);
+  });
 
-  function attach(session, roundId) {
-    return transaction(() => {
-      checkGameConsent(session);
-      const round = get('SELECT * FROM rounds WHERE profile_id = ? AND round_id = ? AND epoch = ?',
-        session.profile_id, roundId, session.epoch);
+  const attach = flow(function* attach(session, roundId) {
+    return yield transaction(flow(function* () {
+      yield checkGameConsent(session);
+      const round = (yield get('SELECT * FROM rounds WHERE profile_id = ? AND round_id = ? AND epoch = ?',
+        session.profile_id, roundId, session.epoch));
       requireThat(round, 'round_not_found', 404);
-      const assignment = get('SELECT plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?',
-        session.profile_id, roundId);
-      allowRound(session, roundId);
-      return roundState(round, true, assignment && JSON.parse(assignment.plan));
-    });
-  }
+      const assignment = (yield get('SELECT plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?',
+        session.profile_id, roundId));
+      yield allowRound(session, roundId);
+      return yield roundState(round, true, assignment && JSON.parse(assignment.plan));
+    }));
+  });
 
-  function start(session, body, acceptedAt) {
+  const start = flow(function* start(session, body, acceptedAt) {
     shape(body, { round_id: id, game: v => games.includes(v), mode: v => modes.includes(v),
       duration_ms: v => int(v) && v > 0, difficulty: id, signature: dinoSignature });
     requireThat(body.round_id && body.game && body.mode && body.mode !== 'teaching');
     const mode = canonicalMode(body.mode);
     requireThat(!body.signature || (body.game === 'dino-ten' && mode === 'observation'));
-    return transaction(() => {
+    return yield transaction(flow(function* () {
       const startedAt = acceptedAt ?? now();
-      checkGameConsent(session);
+      yield checkGameConsent(session);
       const profile = session.profile_id;
-      const currentQuota = quota(profile, body.game, shanghaiDate(startedAt));
+      const currentQuota = yield quota(profile, body.game, shanghaiDate(startedAt));
       requireThat(!currentQuota.paused, 'game_paused', 409);
-      const existing = get('SELECT * FROM rounds WHERE profile_id = ? AND round_id = ?', profile, body.round_id);
+      const existing = yield get('SELECT * FROM rounds WHERE profile_id = ? AND round_id = ?', profile, body.round_id);
       if (existing) {
         requireThat(existing.epoch === session.epoch, 'round_revoked', 403);
         const duration = existing.deadline_utc ? Date.parse(existing.deadline_utc) - Date.parse(existing.started_at_utc) : null;
         requireThat(existing.game === body.game && canonicalMode(existing.mode) === mode &&
           duration === (body.duration_ms ?? null), 'round_conflict', 409);
-        allowRound(session, body.round_id);
-        const saved = get('SELECT difficulty, plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?', profile, body.round_id);
+        yield allowRound(session, body.round_id);
+        const saved = yield get('SELECT difficulty, plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?', profile, body.round_id);
         requireThat(!saved || body.difficulty === saved.difficulty, 'round_conflict', 409);
-        return roundState(existing, true, saved && JSON.parse(saved.plan));
+        return yield roundState(existing, true, saved && JSON.parse(saved.plan));
       }
       const round = {
         profile_id: profile, round_id: body.round_id, game: body.game, mode,
@@ -404,51 +403,52 @@ export function openStore(filename, clock = Date.now, { production = false, rete
       const { remaining } = currentQuota;
       requireThat(remaining.total > 0 && (mode !== 'observation' || remaining.observation > 0), 'daily_limit', 409);
       const assigned = mode === 'observation' && ['egg-delivery', 'sudoku'].includes(body.game);
-      const plan = assigned ? observationPlan(round, body.difficulty) : null;
+      const plan = assigned ? (yield observationPlan(round, body.difficulty)) : null;
       requireThat(!assigned || plan, 'observation_unavailable', 409);
-      run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?)', ...Object.values(round));
+      yield run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?)', ...Object.values(round));
       if (body.game === 'dino-ten' && mode === 'observation') {
         requireThat(body.signature, 'missing_observation_signature');
-        claimSignature(profile, round.round_id, body.signature);
+        yield claimSignature(profile, round.round_id, body.signature);
       }
       if (plan) {
-        run('INSERT INTO observation_assignments VALUES (?, ?, ?, ?, ?, ?, ?, ?)', profile, body.game,
-          body.difficulty, round.round_id, plan.item_id ?? plan.route.id, round.start_shanghai_date,
-          plan.condition, JSON.stringify(plan));
+        yield run(assignmentInsert, profile, body.game, body.difficulty, round.round_id,
+          plan.item_id ?? plan.route.id, round.start_shanghai_date, plan.condition, JSON.stringify(plan));
       }
-      allowRound(session, body.round_id);
-      return roundState(round, false, plan);
-    });
-  }
+      yield allowRound(session, body.round_id);
+      return yield roundState(round, false, plan);
+    }));
+  });
 
-  function insertEvent(row) {
-    run(`INSERT INTO events (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`,
-      ...Object.values(row));
-  }
+  const insertEvent = flow(function* insertEvent(row) {
+    (yield run(`INSERT INTO events (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`,
+      ...Object.values(row)));
+  });
 
-  function submit(session, body) {
+  const submit = flow(function* submit(session, body) {
     requireThat(Array.isArray(body) && body.length > 0 && body.length <= 50);
     const received = now();
-    return transaction(() => {
-      checkGameConsent(session);
-      return body.map(event => submitEvent(session, event, received));
-    });
-  }
+    return yield transaction(flow(function* () {
+      yield checkGameConsent(session);
+      const receipts = [];
+      for (const event of body) receipts.push((yield submitEvent(session, event, received)));
+      return receipts;
+    }));
+  });
 
-  function submitEvent(session, event, received) {
+  const submitEvent = flow(function* submitEvent(session, event, received) {
     requireThat(id(event?.round_id));
-    const round = get(`SELECT r.* FROM rounds r JOIN session_rounds s USING (profile_id, round_id)
-      WHERE s.token_hash = ? AND r.round_id = ? AND r.epoch = ?`, session.token_hash, event.round_id, session.epoch);
+    const round = (yield get(`SELECT r.* FROM rounds r JOIN session_rounds s USING (profile_id, round_id)
+      WHERE s.token_hash = ? AND r.round_id = ? AND r.epoch = ?`, session.token_hash, event.round_id, session.epoch));
     requireThat(round, 'round_not_found', 404);
     const row = eventRow(event, round, received);
     if (round.game === 'dino-ten' && round.mode === 'observation' && row.event_type === 'present') {
       const signature = JSON.parse(row.details)?.signature?.join('+');
-      requireThat(dinoSignature(signature) && get(`SELECT 1 FROM dino_observation_seen
-        WHERE profile_id = ? AND round_id = ? AND signature = ?`, round.profile_id, round.round_id, signature),
+      requireThat(dinoSignature(signature) && (yield get(`SELECT 1 FROM dino_observation_seen
+        WHERE profile_id = ? AND round_id = ? AND signature = ?`, round.profile_id, round.round_id, signature)),
       'observation_context_conflict', 409);
     }
-    const assignment = get('SELECT item_id, plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?',
-      round.profile_id, round.round_id);
+    const assignment = (yield get('SELECT item_id, plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?',
+      round.profile_id, round.round_id));
     if (assignment) {
       const plan = JSON.parse(assignment.plan);
       requireThat(row.item_id === assignment.item_id && row.difficulty === plan.difficulty &&
@@ -456,14 +456,14 @@ export function openStore(filename, clock = Date.now, { production = false, rete
         row.frozen_ref === (plan.pair_id ?? assignment.item_id) &&
         row.presentation_order === plan.presentation_order, 'observation_context_conflict', 409);
     }
-    const previous = get('SELECT * FROM events WHERE profile_id = ? AND event_id = ?', row.profile_id, row.event_id);
+    const previous = yield get('SELECT * FROM events WHERE profile_id = ? AND event_id = ?', row.profile_id, row.event_id);
     if (previous) {
       row.received_at_utc = previous.received_at_utc;
       if (row.time_source === 'missing') row.shanghai_date = previous.shanghai_date;
       requireThat(Object.keys(row).every(key => row[key] === previous[key]), 'event_conflict', 409);
     } else {
-      const occupied = get('SELECT 1 FROM events WHERE profile_id = ? AND round_id = ? AND seq = ?',
-        row.profile_id, row.round_id, row.seq);
+      const occupied = (yield get('SELECT 1 FROM events WHERE profile_id = ? AND round_id = ? AND seq = ?',
+        row.profile_id, row.round_id, row.seq));
       requireThat(!occupied, 'sequence_conflict', 409);
       // A timeout can be recorded after the deadline. Preserve the actual
       // interruption timestamp while keeping ordinary responses time-gated.
@@ -475,13 +475,13 @@ export function openStore(filename, clock = Date.now, { production = false, rete
         const actionTime = row.time_source === 'client' ? row.occurred_at_utc : received;
         requireThat(actionTime <= round.deadline_utc, 'round_expired', 409);
       }
-      insertEvent(row);
+      yield insertEvent(row);
     }
     return { event_id: row.event_id, round_id: row.round_id, seq: row.seq, duplicate: Boolean(previous) };
-  }
+  });
 
-  function query(session, profileId, params) {
-    profileFor(session, profileId);
+  const query = flow(function* query(session, profileId, params) {
+    yield profileFor(session, profileId);
     const values = Object.fromEntries(params);
     requireThat(params.size === Object.keys(values).length);
     const filters = { game: v => games.includes(v), mode: v => modes.includes(v), phase: v => ['preview', 'formal', 'lesson', 'practice', 'settlement'].includes(v), difficulty: id,
@@ -502,14 +502,14 @@ export function openStore(filename, clock = Date.now, { production = false, rete
       binds.push(key === 'schema_version' ? Number(values[key]) : values[key]);
     }
     const where = conditions.join(' AND ');
-    const rows = all(`SELECT e.*, r.start_shanghai_date,
+    const rows = (yield all(`SELECT e.*, r.start_shanghai_date,
       e.seq - COALESCE((SELECT MAX(p.seq) FROM events p
         WHERE p.profile_id = e.profile_id AND p.round_id = e.round_id AND p.seq < e.seq), 0) - 1 AS gap_before
       FROM events e JOIN rounds r USING (profile_id, round_id)
       WHERE ${where}
       ORDER BY COALESCE(e.occurred_at_utc, e.received_at_utc), e.round_id, e.seq
-      LIMIT ? OFFSET ?`, ...binds, +limit + 1, +offset);
-    const groups = all(`SELECT game, mode, category, bank_version, condition, difficulty, schema_version, COUNT(*) AS events,
+      LIMIT ? OFFSET ?`, ...binds, +limit + 1, +offset));
+    const groups = (yield all(`SELECT game, mode, category, bank_version, condition, difficulty, schema_version, COUNT(*) AS events,
         COUNT(*) FILTER (WHERE occurred_at_utc IS NULL) AS missing_time,
         COUNT(*) FILTER (WHERE outcome = 'missing') AS missing_outcome,
         COUNT(*) FILTER (WHERE outcome = 'interrupted') AS interrupted,
@@ -520,11 +520,12 @@ export function openStore(filename, clock = Date.now, { production = false, rete
         COUNT(*) FILTER (WHERE opportunity = 1 AND target = 'no_go') AS no_go_opportunities,
         COUNT(*) FILTER (WHERE opportunity = 1 AND target = 'no_go' AND clicked = 1) AS false_alarms
       FROM (SELECT e.game, CASE WHEN e.mode = 'practice' THEN 'play' ELSE e.mode END AS mode,
-        e.category, e.bank_version, e.condition, e.difficulty, e.schema_version, e.occurred_at_utc, e.outcome, json_extract(details, '$.opportunity') AS opportunity,
-        json_extract(details, '$.target') AS target, json_extract(details, '$.clicked') AS clicked
-        FROM events e WHERE ${where})
+        e.category, e.bank_version, e.condition, e.difficulty, e.schema_version, e.occurred_at_utc, e.outcome,
+        ${jsonFlag('details', 'opportunity')} AS opportunity,
+        ${jsonField('details', 'target')} AS target, ${jsonFlag('details', 'clicked')} AS clicked
+        FROM events e WHERE ${where}) AS grouped_events
       GROUP BY game, mode, category, bank_version, condition, difficulty, schema_version
-      ORDER BY game, mode, category, bank_version, condition, difficulty, schema_version`, ...binds);
+      ORDER BY game, mode, category, bank_version, condition, difficulty, schema_version`, ...binds));
     const events = rows.slice(0, +limit).map(row => {
       row.mode = canonicalMode(row.mode);
       for (const key of jsonColumns) row[key] = JSON.parse(row[key]);
@@ -534,15 +535,15 @@ export function openStore(filename, clock = Date.now, { production = false, rete
     const assignmentBinds = [profileId, from, to];
     for (const key of ['game', 'difficulty', 'condition', 'bank_version']) {
       if (values[key] === undefined) continue;
-      assignmentFilters.push(key === 'bank_version' ? "json_extract(a.plan, '$.bank_version') = ?" : 'a.' + key + ' = ?');
+      assignmentFilters.push(key === 'bank_version' ? `${jsonField('a.plan', 'bank_version')} = ?` : 'a.' + key + ' = ?');
       assignmentBinds.push(values[key]);
     }
     const assignments = (values.mode && values.mode !== 'observation') ||
       (values.category && values.category !== 'observation') || (values.phase && values.phase !== 'formal') ? [] :
-      all(`SELECT a.game, a.difficulty, a.round_id, a.item_id, a.started_shanghai_date, a.condition,
-        json_extract(a.plan, '$.bank_version') AS bank_version,
-        json_extract(a.plan, '$.pair_id') AS pair_id,
-        json_extract(a.plan, '$.presentation_order') AS presentation_order,
+      (yield all(`SELECT a.game, a.difficulty, a.round_id, a.item_id, a.started_shanghai_date, a.condition,
+        ${jsonField('a.plan', 'bank_version')} AS bank_version,
+        ${jsonField('a.plan', 'pair_id')} AS pair_id,
+        CAST(${jsonField('a.plan', 'presentation_order')} AS INTEGER) AS presentation_order,
         CASE WHEN r.round_id IS NULL THEN 'history_expired'
           WHEN COUNT(*) FILTER (WHERE e.event_type = 'end' AND e.end_reason = 'completed') > 0 THEN 'completed'
           WHEN COUNT(*) FILTER (WHERE e.event_type = 'end') > 0 THEN 'interrupted'
@@ -550,30 +551,48 @@ export function openStore(filename, clock = Date.now, { production = false, rete
           ELSE 'missing_terminal' END AS evidence_state
         FROM observation_assignments a LEFT JOIN rounds r USING (profile_id, round_id)
         LEFT JOIN events e USING (profile_id, round_id) WHERE ${assignmentFilters.join(' AND ')}
-        GROUP BY a.profile_id, a.round_id ORDER BY a.started_shanghai_date, a.game, a.difficulty, a.rowid`,
-      ...assignmentBinds);
+        GROUP BY a.profile_id, a.round_id, r.round_id, a.${assignmentOrder}
+        ORDER BY a.started_shanghai_date, a.game, a.difficulty, a.${assignmentOrder}`,
+      ...assignmentBinds));
     return { events, groups, assignments, next_offset: rows.length > +limit ? +offset + +limit : null };
-  }
+  });
 
-  function queueScopes(profile) {
-    return all('SELECT token_hash FROM sessions WHERE profile_id = ?', profile).map(row => row.token_hash);
-  }
+  const queueScopes = flow(function* queueScopes(profile) {
+    return (yield all('SELECT token_hash FROM sessions WHERE profile_id = ?', profile)).map(row => row.token_hash);
+  });
 
-  return {
-    db, policy: { production, retentionDays, collectionEnabled }, setLimit, bindDevice, pairedDevices, revokeDevice, awaySlots, redeemAway,
-    gameLimits: session => limits(session.profile_id),
-    parentLimits(session, profile) {
-      profileFor(session, profile);
-      return limits(profile);
-    }, prune, transaction, createFamily, insertEvent, login, auth, consent, gameSession, start, attach, claimDino, dinoSeen, submit, query,
-    profiles: session => all('SELECT id, consent FROM profiles WHERE family_id = ? ORDER BY id', session.family_id),
-    deleteProfile(session, profileId) {
-      return transaction(() => {
-        profileFor(session, profileId);
-        const queue_scopes = queueScopes(profileId);
-        run('DELETE FROM profiles WHERE id = ?', profileId);
-        return { deleted: true, queue_scopes };
-      });
-    },
-  };
+  const parentLimits = flow(function* parentLimits(session, profile) {
+    yield profileFor(session, profile);
+    return yield limits(profile);
+  });
+  const deleteProfile = (session, profileId) => transaction(flow(function* () {
+    yield profileFor(session, profileId);
+    const queue_scopes = yield queueScopes(profileId);
+    yield run('DELETE FROM profiles WHERE id = ?', profileId);
+    return { deleted: true, queue_scopes };
+  }));
+
+  return sqlSession.access(flow(function* initialize() {
+    if (production && collectionEnabled) {
+      yield transaction(flow(function* () {
+        yield pruneRounds(Math.min((yield approvedDays()) ?? retentionDays, retentionDays));
+        yield run(`INSERT INTO retention_policy VALUES (1, ?)
+          ON CONFLICT(singleton) DO UPDATE SET approved_days = excluded.approved_days`, retentionDays);
+      }));
+    }
+    if (production) retentionDays = yield approvedDays();
+    const scope = operation => (...args) => sqlSession.access(() => operation(...args));
+    return {
+      db: sqlSession.db, sql: sqlSession, access: sqlSession.access, close: sqlSession.close, transaction,
+      policy: { production, retentionDays, collectionEnabled },
+      setLimit: scope(setLimit), bindDevice: scope(bindDevice), pairedDevices: scope(pairedDevices),
+      revokeDevice: scope(revokeDevice), awaySlots: scope(awaySlots), redeemAway: scope(redeemAway),
+      gameLimits: scope(session => limits(session.profile_id)), parentLimits: scope(parentLimits),
+      prune, createFamily: scope(createFamily), insertEvent: scope(insertEvent), login: scope(login), auth: scope(auth),
+      consent: scope(consent), gameSession: scope(gameSession), start: scope(start), attach: scope(attach),
+      claimDino: scope(claimDino), dinoSeen: scope(dinoSeen), submit: scope(submit), query: scope(query),
+      profiles: scope(session => all('SELECT id, consent FROM profiles WHERE family_id = ? ORDER BY id', session.family_id)),
+      deleteProfile: scope(deleteProfile),
+    };
+  }));
 }

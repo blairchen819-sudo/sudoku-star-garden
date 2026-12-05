@@ -8,28 +8,39 @@ import { createGameQueue, privateApi } from '../private/client.js';
 import { dayMs } from '../private/events.js';
 import { roles, seedSynthetic } from '../private/seed.js';
 import { privateServer } from '../private/server.js';
-import { openStore } from '../private/store.js';
+import { openPostgresStore, openStore } from '../private/store.js';
+import { migratePostgres } from '../private/postgres-migrate.js';
+
+const databaseUrl = process.env.PRIVATE_TEST_PG_URL;
+let fixtureNumber = 0;
 
 async function fixture(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'private-synthetic-'));
-  const file = join(directory, 'test.sqlite');
+  const directory = databaseUrl ? null : mkdtempSync(join(tmpdir(), 'private-synthetic-'));
+  const config = databaseUrl && { databaseUrl, schema: 'family_private_contract_' + ++fixtureNumber };
+  const file = directory && join(directory, 'test.sqlite');
+  if (config) await migratePostgres({
+    appRole: process.env.PRIVATE_TEST_PG_APP_ROLE,
+    migrationUrl: process.env.PRIVATE_TEST_PG_OWNER_URL,
+    schema: config.schema,
+  });
   let now = Date.parse('2026-12-05T15:59:00.000Z');
-  const store = openStore(file, () => now);
-  seedSynthetic(store, now);
+  const reopen = () => config ? openPostgresStore(config, () => now) : openStore(file, () => now);
+  const store = await reopen();
+  await seedSynthetic(store, now);
   const server = privateServer(store);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
-    store.db.close();
-    rmSync(directory, { recursive: true, force: true });
+    await store.close();
+    if (directory) rmSync(directory, { recursive: true, force: true });
   });
   const base = 'http://127.0.0.1:' + server.address().port;
   const client = token => privateApi({ base, token });
   const anonymous = client();
   const parents = await Promise.all(roles.map(async role => client((await anonymous('/login', 'POST', role)).token)));
   const profiles = await Promise.all(parents.map(async parent => (await parent('/profiles'))[0]));
-  return { client, anonymous, parents, profiles, store, file, base, advance: ms => { now += ms; }, clock: () => now };
+  return { client, anonymous, parents, profiles, store, reopen, base, advance: ms => { now += ms; }, clock: () => now };
 }
 
 const denied = (action, status, message) => assert.rejects(action, { status, message });
@@ -192,7 +203,7 @@ test('away expiry uses the original start, includes the exact deadline and prese
 });
 
 test('offline recovery, lost receipt, consent revocation, profile deletion and restart', async t => {
-  const { parents: [alpha, beta], profiles: [a, b], client, store, file, clock } = await fixture(t);
+  const { parents: [alpha, beta], profiles: [a, b], client, store, reopen, clock } = await fixture(t);
   const path = route(a);
   const { request, queue_scope: scope, expires_at: expiresAt } = await grant(alpha, path, client);
   const round = await request('/game/rounds', 'POST', roundInput);
@@ -240,15 +251,15 @@ test('offline recovery, lost receipt, consent revocation, profile deletion and r
   assert.deepEqual(await deletionQueue.flush(), { sent: 0, revoked: true });
   await denied(alpha(path + '/events' + range), 404, 'profile_not_found');
   await denied(alpha(path + '/export' + range), 404, 'profile_not_found');
-  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM events WHERE profile_id = ?').get(a.id).n, 0);
+  assert.equal((await store.sql.get('SELECT COUNT(*) AS n FROM events WHERE profile_id = ?', a.id)).n, 0);
   assert.equal((await beta(route(b) + '/events' + range)).events.length, 32);
-  const reopened = openStore(file, clock);
+  const reopened = await reopen();
   try {
-    seedSynthetic(reopened, clock());
-    assert.equal(reopened.db.prepare('SELECT COUNT(*) AS n FROM profiles WHERE id = ?').get(a.id).n, 0);
-    assert.equal(reopened.db.prepare('SELECT COUNT(*) AS n FROM events').get().n, 32);
+    await seedSynthetic(reopened, clock());
+    assert.equal((await reopened.sql.get('SELECT COUNT(*) AS n FROM profiles WHERE id = ?', a.id)).n, 0);
+    assert.equal((await reopened.sql.get('SELECT COUNT(*) AS n FROM events')).n, 32);
   } finally {
-    reopened.db.close();
+    await reopened.close();
   }
 });
 
@@ -257,6 +268,6 @@ test('retention removes expired grants and fixture rounds', async t => {
   const { request } = await grant(alpha, route(a), client);
   advance(15 * dayMs);
   await denied(request('/game/check', 'POST'), 401, 'unauthenticated');
-  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 0);
-  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM events').get().n, 0);
+  assert.equal((await store.sql.get('SELECT COUNT(*) AS n FROM sessions')).n, 0);
+  assert.equal((await store.sql.get('SELECT COUNT(*) AS n FROM events')).n, 0);
 });

@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { BlockList, isIPv4 } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { RequestError, requireThat } from './events.js';
+import { flow } from './sql-flow.js';
 
 const contentTypes = {
   js: 'text/javascript', css: 'text/css', json: 'application/json', webp: 'image/webp', mp3: 'audio/mpeg',
@@ -74,9 +75,9 @@ const routes = [
   ['POST', /^\/api\/game\/check$/, 'game', () => ({ authorized: true })],
   ['POST', /^\/api\/game\/rounds$/, 'game', (store, session, _, body) => store.start(session, body)],
   ['POST', /^\/api\/game\/rounds\/([\w.-]+)\/attach$/, 'game', (store, session, id) => store.attach(session, id)],
-  ['GET', /^\/api\/game\/dino-seen$/, 'game', (store, session) => ({ seen: store.dinoSeen(session) })],
+  ['GET', /^\/api\/game\/dino-seen$/, 'game', flow(function* (store, session) { return { seen: yield store.dinoSeen(session) }; })],
   ['POST', /^\/api\/game\/rounds\/([\w.-]+)\/dino-seen$/, 'game', (store, session, id, body) => store.claimDino(session, id, body)],
-  ['POST', /^\/api\/game\/events$/, 'game', (store, session, _, body) => ({ receipts: store.submit(session, body) })],
+  ['POST', /^\/api\/game\/events$/, 'game', flow(function* (store, session, _, body) { return { receipts: yield store.submit(session, body) }; })],
 ];
 
 async function readBody(req) {
@@ -191,10 +192,12 @@ export function privateServer(store, { host = '127.0.0.1', tls } = {}) {
         const match = pattern.exec(url.pathname);
         if (method !== req.method || !match) continue;
         const body = ['POST', 'PUT'].includes(method) ? await readBody(req) : null;
-        store.prune();
+        await store.prune();
         const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
-        const session = role ? store.auth(token, role) : null;
-        const result = handler(store, session, match[1], body, url.searchParams, match[2]);
+        const result = await store.access(flow(function* () {
+          const session = role ? yield store.auth(token, role) : null;
+          return yield handler(store, session, match[1], body, url.searchParams, match[2]);
+        }));
         if (match[2] === 'export') res.setHeader('Content-Disposition', 'attachment; filename="private-events.json"');
         res.end(JSON.stringify(result));
         return;
