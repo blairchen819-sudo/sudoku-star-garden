@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { puzzleFor } from '../public/puzzles.js';
+import { puzzleFor } from '../dist/puzzles.js';
 
 const require = createRequire(import.meta.url);
 const { webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');

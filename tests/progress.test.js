@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LEVELS, puzzleFor } from '../public/puzzles.js';
-import { newGame, newRound, readSave, editCell, undoEdit, awardCompletion } from '../public/progress.js';
+import { LEVELS, puzzleFor } from '../dist/puzzles.js';
+import { newGame, newRound, readSave, editCell, undoEdit, awardCompletion } from '../dist/progress.js';
 
 test('every difficulty awards exact points once across save and reload', () => {
   for (const [level, { points }] of Object.entries(LEVELS)) {
