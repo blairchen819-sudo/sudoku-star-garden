@@ -219,10 +219,9 @@ function renderNoRound(message) {
 async function showActiveRound({ synced = false } = {}) {
   const key = game.level;
   const id = activeRound()?.id;
-  if (!activePuzzle()) {
-    renderNoRound('题库加载中…');
-    if (!(await prepareLevel(key))) return;
-  }
+  const needsLibrary = !activePuzzle();
+  if (synced || needsLibrary) renderNoRound('题库加载中…');
+  if (needsLibrary && !(await prepareLevel(key))) return;
   await write(() => {
     if (!refreshFromStorage() || game.level !== key || activeRound()?.id !== id) return;
     const previous = activeRound();
@@ -352,6 +351,7 @@ function editable() {
 }
 
 function select(index, focus = false) {
+  if (!ready) return;
   selected = index;
   render();
   if (focus) cells[index].focus();
