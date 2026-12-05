@@ -345,7 +345,7 @@
 .dino-rules summary, #reward-content summary { cursor: pointer; font-weight: 800; padding-block: 6px; }
 .dino-rules p + p { margin-top: 5px; }
 .dino-header-tools { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-#dino-album-open, #dino-open-from-result, #dino-album-close {
+#dino-album-open, #dino-open-from-result, #dino-album-close, #dino-album-back {
   min-height: 48px; padding-inline: 14px; font-weight: 800;
   background: var(--leaf); border: 2px solid var(--stone); border-radius: 12px;
 }
@@ -429,17 +429,28 @@
   gap: 10px;
 }
 .dino-album-card {
+  position: relative;
   display: grid; gap: 6px; min-height: 132px; padding: 8px; text-align: left;
   border: 2px solid var(--stone); border-radius: 14px; background: white;
 }
 .dino-album-card[data-owned="false"] { opacity: .72; background: #eef4e6; }
 .dino-album-card strong { font-size: 1rem; }
 .dino-album-card small { color: #395844; }
+.dino-album-badge {
+  position: absolute; top: 8px; right: 8px;
+  padding: 4px 8px; border-radius: 999px;
+  background: #203d34; color: #fbfff4; font-size: .78rem; font-weight: 800;
+}
 .dino-album-detail {
-  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--stone);
+  margin: 0;
+  padding: 4px 0 8px;
   display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 14px;
 }
-.dino-album-detail h3 { margin: 0 0 6px; font-size: 1.45rem; }
+.dino-album-detail[hidden], .dino-album-grid[hidden], #dino-album-back[hidden], #dino-album-progress[hidden] {
+  display: none !important;
+}
+.dino-album-detail h3 { margin: 0 0 6px; font-size: 1.45rem; outline: none; }
+.dino-album-credit a { color: #203d34; font-weight: 800; }
 .dino-album-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .dino-album-actions a, .dino-album-actions button {
   min-height: 48px; padding-inline: 12px; display: inline-flex; align-items: center;

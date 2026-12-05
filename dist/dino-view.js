@@ -1,10 +1,11 @@
 import { allowance, currentQuestion, dinoAction, startDino } from './dino.js';
 import {
-  DINO_CARD_BY_ID, DINO_CARDS, DINO_CARD_TOTAL, cardImage, collectedCount, setCompanion,
+  DINO_CARD_BY_ID, DINO_CARD_POOL, DINO_CARDS, DINO_CARD_TOTAL, cardImage, collectedCount, setCompanion,
 } from './dino-album.js';
 import { localId } from './family.js';
 import { monthKey } from './rewards.js';
 
+const EXCLUSIVE_IDS = new Set(DINO_CARD_POOL.exclusive);
 const get = id => document.getElementById(id);
 
 function prefersReducedMotion() {
@@ -99,6 +100,18 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     open.hidden = false;
   }
 
+  function showAlbumList() {
+    detailId = null;
+    get('dino-album-title').textContent = '恐龙图鉴';
+    get('dino-album-back').hidden = true;
+    get('dino-album-detail').hidden = true;
+    get('dino-album-detail').replaceChildren();
+    get('dino-album-grid').hidden = false;
+    get('dino-album-progress').hidden = false;
+    renderAlbumGrid();
+    album.scrollTop = 0;
+  }
+
   function renderAlbumGrid() {
     const dino = getDino();
     const counts = dino.album?.counts || {};
@@ -106,10 +119,12 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     const grid = get('dino-album-grid');
     grid.replaceChildren(...DINO_CARDS.map(card => {
       const owned = Boolean(counts[card.id]);
+      const exclusive = EXCLUSIVE_IDS.has(card.id);
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'dino-album-card';
       button.dataset.owned = String(owned);
+      button.dataset.exclusive = String(exclusive);
       button.addEventListener('click', () => showDetail(card.id));
       const media = document.createElement('div');
       media.className = 'dino-album-thumb';
@@ -117,8 +132,16 @@ export function setupDino({ getDino, now, update, lockSettings }) {
       const name = document.createElement('strong');
       name.textContent = owned ? card.name : '未发现';
       const meta = document.createElement('small');
-      meta.textContent = owned ? `${card.era} · ${card.diet} · ×${counts[card.id]}` : '结算后有机会抽到';
+      if (owned) meta.textContent = `${card.era} · ${card.diet} · ×${counts[card.id]}`;
+      else if (exclusive) meta.textContent = '三张牌专属';
+      else meta.textContent = '两张牌或三张牌都可能抽到';
       button.append(media, name, meta);
+      if (!owned && exclusive) {
+        const badge = document.createElement('span');
+        badge.className = 'dino-album-badge';
+        badge.textContent = '三张牌专属';
+        button.append(badge);
+      }
       return button;
     }));
   }
@@ -128,24 +151,46 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     const dino = getDino();
     const card = DINO_CARD_BY_ID[id];
     const owned = Boolean(dino.album?.counts?.[id]);
+    const exclusive = EXCLUSIVE_IDS.has(id);
     const license = cardImage(id);
     const panel = get('dino-album-detail');
+    get('dino-album-grid').hidden = true;
+    get('dino-album-progress').hidden = true;
+    get('dino-album-back').hidden = false;
+    get('dino-album-title').textContent = owned ? card.name : '还未发现';
     panel.hidden = false;
     const hero = document.createElement('div');
     hero.className = 'dino-album-hero';
     hero.append(thumbNode(id, owned));
     const body = document.createElement('div');
     const title = document.createElement('h3');
+    title.id = 'dino-album-detail-heading';
+    title.tabIndex = -1;
     title.textContent = owned ? card.name : '还未发现';
     const genus = document.createElement('small');
     genus.textContent = owned && card.genus ? card.genus : '';
     const traits = document.createElement('p');
-    traits.textContent = owned ? `${card.era} · ${card.diet} · ${card.region}` : '继续玩凑十，结算时会抽卡。';
+    if (owned) traits.textContent = `${card.era} · ${card.diet} · ${card.region}`;
+    else if (exclusive) traits.textContent = '这是三张牌专属卡。用进阶玩法结算后才有机会抽到。';
+    else traits.textContent = '继续玩凑十，结算时会抽卡。';
     const fact = document.createElement('p');
     fact.textContent = owned ? card.fact : '';
     const credit = document.createElement('small');
+    credit.className = 'dino-album-credit';
     if (owned && license) {
-      credit.textContent = `插画：${license.author} · ${license.license}`;
+      credit.append(`插画：${license.author} · ${license.license}`);
+      if (license.imageSource) {
+        credit.append(' · ');
+        const source = document.createElement('a');
+        source.href = license.imageSource;
+        source.target = '_blank';
+        source.rel = 'noopener noreferrer';
+        source.textContent = '原始开放授权图';
+        credit.append(source);
+      }
+      const scale = document.createElement('small');
+      scale.textContent = '卡面为本地缩略展示，点原始图可查看完整来源文件。';
+      credit.append(scale);
     } else if (owned) {
       credit.textContent = '本地暂无同馆开放授权图，请到博物馆页面查看。';
     }
@@ -167,7 +212,6 @@ export function setupDino({ getDino, now, update, lockSettings }) {
           game.dino.album = setCompanion(game.dino.album, id);
           return null;
         }).then(() => {
-          renderAlbumGrid();
           showDetail(id);
           refresh();
         });
@@ -184,20 +228,22 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     }
     body.append(title, genus, traits, fact, credit, actions);
     panel.replaceChildren(hero, body);
+    album.scrollTop = 0;
+    requestAnimationFrame(() => {
+      title.focus({ preventScroll: true });
+      panel.scrollIntoView({ block: 'start', inline: 'nearest' });
+    });
   }
 
   function openAlbum(focusId) {
-    renderAlbumGrid();
-    if (focusId) showDetail(focusId);
-    else {
-      detailId = null;
-      get('dino-album-detail').hidden = true;
-      get('dino-album-detail').replaceChildren();
-    }
     if (!album.open) album.showModal();
+    album.scrollTop = 0;
+    if (focusId) showDetail(focusId);
+    else showAlbumList();
   }
 
   get('dino-album-open').addEventListener('click', () => openAlbum());
+  get('dino-album-back').addEventListener('click', () => showAlbumList());
   get('dino-album-close').addEventListener('click', () => album.close());
   get('dino-open-from-result').addEventListener('click', () => {
     const drawId = getDino().last?.draw?.id;
