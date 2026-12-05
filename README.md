@@ -4,7 +4,7 @@
 
 ## 开始试玩
 
-[打开星星数独](https://sudoku-star-garden.mirroredpumpkin8.chatgpt.site)。在任意网络下，用站点所有者的 ChatGPT 账号登录即可玩。进度、积分和贴纸保存在当前浏览器和网址，旧局域网网址里的记录会留在那里。
+[打开星星数独](https://sudoku-star-garden.mirroredpumpkin8.chatgpt.site)即可试玩。进度、积分和贴纸保存在当前浏览器和网址，旧局域网网址里的记录会留在那里。
 
 ## 本机开发
 

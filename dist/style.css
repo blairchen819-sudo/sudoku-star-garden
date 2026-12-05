@@ -71,7 +71,7 @@
   .intro { margin-bottom: 16px; }
   h1 { margin: 0 0 4px; font-size: clamp(1.65rem, 4.6vw, 2.6rem); line-height: 1.2; font-weight: 900; }
   .intro p { color: var(--soft-text); }
-  .game { display: grid; grid-template-columns: minmax(0, 515px) minmax(290px, 425px); gap: clamp(20px, 5vw, 58px); align-items: start; }
+  .game { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(20px, 3vw, 36px); align-items: start; }
   .puzzle { min-width: 0; }
   .modes, .levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 10px; }
   .levels button { white-space: nowrap; }
@@ -138,7 +138,7 @@
   progress::-webkit-progress-bar { background: #ebe4f5; }
   progress::-webkit-progress-value { background: var(--plum); }
   progress::-moz-progress-bar { background: var(--plum); }
-  .controls { padding-top: 108px; min-width: 0; }
+  .controls { padding-top: 54px; min-width: 0; }
   .toolbox { border: 1px solid #ddd0ef; padding: 12px; border-radius: 21px; background: var(--lavender); }
   .tools, .actions { display: grid; gap: 6px; }
   .tools { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -228,10 +228,15 @@
 
 @layer responsive {
   @media (orientation: landscape) and (max-height: 880px) and (min-width: 741px) {
-    .game { grid-template-columns: minmax(0, min(515px, calc(100vh - 292px))) minmax(290px, 425px); }
     main { padding-top: 16px; }
+    .puzzle {
+      /* Leave room for the header, selectors and progress on short tablet viewports. */
+      --puzzle-width: min(100%, max(270px, calc(100svh - 322px)));
+    }
+    .puzzle > * { width: var(--puzzle-width); margin-inline: auto; }
+    .board[data-size="9"] .cell { font-size: clamp(1rem, calc((100svh - 322px) / 12), 2rem); }
   }
-  @media (max-width: 740px), (orientation: portrait) {
+  @media (max-width: 740px) {
     main { max-width: 526px; padding-top: 16px; }
     .game { display: block; }
     .controls { padding-top: 12px; }
@@ -252,7 +257,7 @@
     .keypad button { min-height: 48px; }
     .art { width: 77px; transform: scale(.75); transform-origin: left center; height: 58px; }
   }
-  @media (max-width: 350px) {
+  @media (max-width: 356px) {
     .keypad[data-size="6"] { grid-template-columns: repeat(3, minmax(44px, 1fr)); }
   }
   @media (prefers-reduced-motion: reduce) { .victory .mascot { animation: none; } }
