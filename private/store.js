@@ -19,7 +19,11 @@ const iso = ms => new Date(ms).toISOString();
 const date = value => typeof value === 'string' && isUtc(value + 'T00:00:00.000Z');
 const jsonColumns = ['response', 'hint', 'feedback', 'details'];
 
-export function openStore(filename, clock = Date.now) {
+export function openStore(filename, clock = Date.now, { production = false, retentionDays = production ? null : 14 } = {}) {
+  if (retentionDays !== null && (!Number.isInteger(retentionDays) || retentionDays < 8 || retentionDays > 365)) {
+    throw new Error("Retention must be an explicitly approved integer from 8 to 365 days");
+  }
+  const collectionEnabled = retentionDays !== null;
   const db = new DatabaseSync(filename);
   db.exec(schema);
   const get = (sql, ...params) => db.prepare(sql).get(...params);
@@ -42,7 +46,9 @@ export function openStore(filename, clock = Date.now) {
   function prune() {
     transaction(() => {
       run('DELETE FROM sessions WHERE expires_at <= ?', now());
-      run('DELETE FROM rounds WHERE started_at_utc < ?', iso(clock() - 14 * dayMs));
+      run('DELETE FROM revoked_devices WHERE expires_at <= ?', now());
+      run('DELETE FROM away_slots WHERE day < ?', shanghaiDate(iso(clock() - 8 * dayMs)));
+      if (collectionEnabled) run('DELETE FROM rounds WHERE started_at_utc < ?', iso(clock() - retentionDays * dayMs));
     });
   }
 
@@ -83,6 +89,7 @@ export function openStore(filename, clock = Date.now) {
   }
 
   function checkGameConsent(session) {
+    requireThat(collectionEnabled, 'collection_disabled', 403);
     const profile = get('SELECT consent, epoch FROM profiles WHERE id = ?', session.profile_id);
     requireThat(profile?.consent && profile.epoch === session.epoch, 'consent_revoked', 403);
   }
@@ -96,6 +103,7 @@ export function openStore(filename, clock = Date.now) {
   function consent(session, profileId, body) {
     shape(body, { enabled: value => typeof value === 'boolean' });
     requireThat(typeof body.enabled === 'boolean');
+    requireThat(!body.enabled || collectionEnabled, 'collection_disabled', 403);
     return transaction(() => {
       const profile = profileFor(session, profileId);
       if (Boolean(profile.consent) !== body.enabled) {
@@ -109,6 +117,7 @@ export function openStore(filename, clock = Date.now) {
   function gameSession(session, profileId) {
     return transaction(() => {
       const profile = profileFor(session, profileId);
+      requireThat(collectionEnabled, 'collection_disabled', 403);
       requireThat(profile.consent, 'consent_required', 403);
       return issue(session.family_id, profile);
     });
@@ -120,7 +129,9 @@ export function openStore(filename, clock = Date.now) {
     const counts = get(`SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE mode = 'observation') AS observation
       FROM rounds WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`,
       profile, game, day);
-    const total = Math.max(0, settings.daily_limit - counts.total);
+    const reserved = get(`SELECT COUNT(*) AS count FROM away_slots WHERE profile_id = ? AND game = ? AND day = ?
+      AND ticket IS NULL AND epoch = (SELECT epoch FROM profiles WHERE id = ?)`, profile, game, day, profile).count;
+    const total = Math.max(0, settings.daily_limit - counts.total - reserved);
     return { ...settings, paused: Boolean(settings.paused), remaining: {
       total, observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
     } };
@@ -136,10 +147,117 @@ export function openStore(filename, clock = Date.now) {
     requireThat(games.includes(game) && Object.keys(body).length === 3 && body.observation_limit <= body.daily_limit);
     return transaction(() => {
       profileFor(session, profile);
+      const reservedDays = all(`SELECT day, COUNT(*) AS held FROM away_slots
+        WHERE profile_id = ? AND game = ? AND day >= ? AND ticket IS NULL
+          AND epoch = (SELECT epoch FROM profiles WHERE id = ?) GROUP BY day`, profile, game, shanghaiDate(now()), profile);
+      for (const { day, held } of reservedDays) {
+        const used = get(`SELECT COUNT(*) AS count FROM rounds
+          WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`, profile, game, day).count;
+        requireThat(body.daily_limit >= held + used, 'away_quota_reserved', 409);
+      }
       run(`INSERT INTO game_limits VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile_id, game) DO UPDATE
         SET daily_limit = excluded.daily_limit, observation_limit = excluded.observation_limit, paused = excluded.paused`,
       profile, game, body.daily_limit, body.observation_limit, Number(body.paused));
       return limits(profile);
+    });
+  }
+
+  // The browser supplies a random bearer secret so repeating the same authenticated
+  // binding after a lost receipt returns the same grant without storing plaintext.
+  function bindDevice(session, profileId, body) {
+    const secret = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+    shape(body, { device_secret: secret });
+    requireThat(secret(body.device_secret));
+    return transaction(() => {
+      const profile = profileFor(session, profileId);
+      requireThat(collectionEnabled, 'collection_disabled', 403);
+      requireThat(profile.consent, 'consent_required', 403);
+      const token = body.device_secret;
+      const queue_scope = digest(token);
+      requireThat(!get('SELECT 1 FROM revoked_devices WHERE token_hash = ?', queue_scope), 'device_revoked', 409);
+      const previous = get('SELECT * FROM sessions WHERE token_hash = ?', queue_scope);
+      requireThat(!previous || (previous.profile_id === profileId && previous.epoch === profile.epoch &&
+        previous.expires_at > now() && isPaired(previous)), 'binding_conflict', 409);
+      const expires_at = previous?.expires_at ?? iso(clock() + 90 * dayMs);
+      if (!previous) {
+        run('INSERT INTO sessions VALUES (?, ?, ?, ?, ?)', queue_scope, session.family_id, profileId, profile.epoch, expires_at);
+        run('INSERT INTO paired_devices VALUES (?)', queue_scope);
+      }
+      return { token, queue_scope, profile: profileId, epoch: profile.epoch, expires_at, paired: true };
+    });
+  }
+
+  function pairedDevices(session, profileId) {
+    profileFor(session, profileId);
+    return all(`SELECT s.token_hash AS scope, s.expires_at FROM sessions s JOIN paired_devices USING (token_hash)
+      JOIN profiles p ON s.profile_id = p.id AND s.epoch = p.epoch
+      WHERE s.profile_id = ? AND s.expires_at > ? ORDER BY s.expires_at`, profileId, now());
+  }
+
+  function revokeDevice(session, profileId, scope) {
+    return transaction(() => {
+      profileFor(session, profileId);
+      const row = get(`SELECT s.expires_at FROM sessions s JOIN paired_devices USING (token_hash)
+        WHERE s.profile_id = ? AND s.token_hash = ?`, profileId, scope);
+      if (row) {
+        run('INSERT INTO revoked_devices VALUES (?, ?, ?)', scope, profileId, row.expires_at);
+        run('DELETE FROM sessions WHERE token_hash = ?', scope);
+      }
+      return { revoked: true };
+    });
+  }
+
+  function isPaired(session) {
+    return Boolean(get('SELECT 1 FROM paired_devices WHERE token_hash = ?', session.token_hash));
+  }
+
+  function awaySlots(session) {
+    return transaction(() => {
+      checkGameConsent(session);
+      requireThat(isPaired(session), 'device_not_paired', 403);
+      const issued = now();
+      const day = shanghaiDate(issued);
+      for (let offset = 0; offset < 7; offset++) {
+        const future = iso(Date.parse(issued) + offset * dayMs);
+        if (future >= session.expires_at) break;
+        const slotDay = shanghaiDate(future);
+        for (const game of games) {
+          const state = quota(session.profile_id, game, slotDay);
+          if (!state.paused && state.remaining.total > 0) {
+            run('INSERT OR IGNORE INTO away_slots VALUES (?, ?, ?, ?, ?, ?, ?, NULL)',
+              randomUUID(), session.token_hash, session.profile_id, session.epoch, game, slotDay, issued);
+          }
+        }
+      }
+      return all(`SELECT slot_id, game, day, issued_at FROM away_slots
+        WHERE token_hash = ? AND day >= ? AND ticket IS NULL ORDER BY day, game`, session.token_hash, day);
+    });
+  }
+
+  function redeemAway(session, body) {
+    shape(body, { slot_id: id, round_id: id, started_at: isUtc, duration_ms: v => int(v) && v > 0 && v <= 600000 });
+    requireThat(body.slot_id && body.round_id?.startsWith('ui-') && body.started_at);
+    return transaction(() => {
+      checkGameConsent(session);
+      const slot = get('SELECT * FROM away_slots WHERE token_hash = ? AND slot_id = ? AND epoch = ?',
+        session.token_hash, body.slot_id, session.epoch);
+      requireThat(slot, 'away_slot_unknown', 409);
+      requireThat(shanghaiDate(body.started_at) === slot.day && body.started_at >= slot.issued_at &&
+        slot.day <= shanghaiDate(now()) && Date.parse(body.started_at) <= clock() + 60_000 &&
+        Date.parse(body.started_at) >= clock() - 7 * dayMs, 'away_start_outside_window', 409);
+      const ticket = JSON.stringify([body.round_id, body.started_at, body.duration_ms ?? null]);
+      if (slot.ticket) {
+        requireThat(slot.ticket === ticket, 'away_slot_spent', 409);
+        return { round_id: body.round_id };
+      }
+      const profile = session.profile_id;
+      requireThat(!get('SELECT 1 FROM rounds WHERE profile_id = ? AND round_id = ?', profile, body.round_id),
+        'round_conflict', 409);
+      run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?)', profile, body.round_id, slot.game, 'play',
+        body.started_at, slot.day, body.duration_ms ? iso(Date.parse(body.started_at) + body.duration_ms) : null, session.epoch);
+      allowRound(session, body.round_id);
+      run('UPDATE away_slots SET ticket = ? WHERE slot_id = ?', ticket, slot.slot_id);
+      return { round_id: body.round_id };
     });
   }
 
@@ -427,7 +545,7 @@ export function openStore(filename, clock = Date.now) {
   }
 
   return {
-    db, setLimit,
+    db, policy: { production, retentionDays, collectionEnabled }, setLimit, bindDevice, pairedDevices, revokeDevice, awaySlots, redeemAway,
     gameLimits: session => limits(session.profile_id),
     parentLimits(session, profile) {
       profileFor(session, profile);

@@ -1,6 +1,10 @@
 import { newDino, normalizeDino } from './dino.js';
 import { DAILY_LIMIT, allowance, shanghaiDate } from "./games-common.js";
 import { readSave } from './progress.js';
+import { DINO_EXTENDED_BANKS } from './library/dino-wide.js';
+
+const practiceSignatures = new Set(Object.values(DINO_EXTENDED_BANKS).flat()
+  .map(({ cards }) => [...cards].sort((a, b) => a - b).join('+')));
 
 export const FAMILY_SAVE_KEY = 'sudoku-star-garden-v6';
 
@@ -23,8 +27,81 @@ export function readFamily(raw, legacy) {
   if (!dino || !game.parent ||
     !Number.isSafeInteger(game.clockFloor) || game.clockFloor < 0 ||
     !Number.isSafeInteger(game.wallFloor) || game.wallFloor < 0) throw new Error('Invalid family save');
+  if (dino.run?.progress) {
+    const { progress, ...run } = dino.run;
+    const { completed, firstObservation } = progress;
+    const dealt = run.questions?.length;
+    const current = run.questions?.at(-1);
+    if (!Number.isInteger(dealt) || dealt < 1 || dealt > 10 ||
+        !Number.isInteger(completed) || completed < 0 || completed >= dealt || !current) {
+      throw new Error('Invalid Dino progress');
+    }
+    // The engine still uses array length and answer presence to count progress.
+    // Rebuild that representation from totals, without old responses.
+    const questions = Array.from({ length: dealt - 1 }, (_, index) => ({
+      ...(index === 0 ? firstObservation : null), answers: index < completed ? [null] : [],
+    }));
+    dino.run = { ...run, questions: [...questions, current] };
+  }
+  if (dino.run?.variant === 'observation') dino.run.observationEvents = [];
+  if (dino.last) delete dino.last.observationEvents;
   // Keep in-flight runs from older 9-card decks, but route later deals through the new banks.
   return { ...game, dino, protection: game.protection ?? newProtection(game, dino) };
+}
+
+// The family save is operational state. Detailed events use the authorized queue.
+export function serializeFamily(family) {
+  const protection = { ...family.protection, rounds: family.protection.rounds.map(round => {
+    const { events, questions, result, last_suspended_at, ...state } = round;
+    if (state.summary) state.summary = { points: state.summary.points ?? 0 };
+    if (state.end_reason) delete state.snapshot;
+    if (state.snapshot?.active) {
+      const { latency, tapped, start, ...active } = state.snapshot.active;
+      state.snapshot = { ...state.snapshot, active };
+    }
+    return state;
+  }) };
+  const { run, last } = family.dino;
+  const dino = { ...family.dino, run: run && { ...run, feedback: null },
+    last: last && { ...last, feedback: null },
+  };
+  if (run?.questions && !run.progress) {
+    const { questions, variant } = run;
+    const first = questions[0];
+    dino.run.progress = {
+      completed: questions.slice(0, -1).filter(question => question.answers?.length).length,
+      ...(variant === 'observation' && questions.length > 1 ?
+        { firstObservation: { puzzleId: first.puzzleId, cards: first.cards } } : {}),
+    };
+    dino.run.questions = [...Array(questions.length - 1).fill(null), questions.at(-1)];
+  }
+  return JSON.stringify({ ...family, dino, protection }, (key, value) => key === 'observationEvents' ? undefined : value);
+}
+
+const transferFormat = 'star-sudoku-play-save-v1';
+
+export function exportPlaySave(family) {
+  const { version, level, score, wins, hardWins, legacyHistoryIncomplete, lastLevels, rounds, queuedRounds,
+    completed, rewards, dino, parent, clockFloor, wallFloor, protection } = family;
+  const play = { ...dino, observationDay: null, seenWide: dino.seenWide.filter(value => practiceSignatures.has(value)),
+    run: dino.run?.variant === 'observation' ? null : dino.run,
+    last: dino.last?.variant === 'observation' ? null : dino.last };
+  return JSON.stringify({ format: transferFormat, save: JSON.parse(serializeFamily({
+    version, level, score, wins, hardWins, legacyHistoryIncomplete, lastLevels, rounds, queuedRounds,
+    completed, rewards, dino: play, parent, clockFloor, wallFloor,
+    protection: { settings: protection.settings, rounds: protection.rounds
+      .filter(row => row.mode === 'practice' && (!row.plan || row.plan.mode === 'practice')) },
+  })) });
+}
+
+export function importPlaySave(storage, key, raw) {
+  if (storage.getItem(key) !== null) throw new Error('此档案已有存档，无法覆盖或合并。');
+  const packet = JSON.parse(raw);
+  if (packet?.format !== transferFormat) throw new Error('请选择从公开游戏家长设置导出的普通玩法存档。');
+  // Reapply the same projection on import. There is no private API write.
+  const save = JSON.parse(exportPlaySave(readFamily(JSON.stringify(packet.save), false))).save;
+  for (const row of save.protection.rounds) row.imported_play = true;
+  storage.setItem(key, serializeFamily(save));
 }
 
 // performance.now remains monotonic within a document. Across documents the

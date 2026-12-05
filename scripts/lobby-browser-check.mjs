@@ -42,7 +42,7 @@ try {
   const waitSave = expression => page.waitForFunction(({ key, expression }) => {
     const save = JSON.parse(localStorage.getItem(key) ?? '{}');
     if (expression === 'egg-exit') return save.protection?.rounds.some(row =>
-      row.game === 'egg-delivery' && row.summary?.end_reason === 'manual_exit');
+      row.game === 'egg-delivery' && row.end_reason === 'manual_exit');
     if (expression === 'limit') return save.protection?.settings['egg-delivery']?.dailyLimit === 1;
   }, { key, expression });
   const load = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
@@ -99,9 +99,7 @@ try {
   let save = await load();
   const [egg] = save.protection.rounds.filter(row => row.game === 'egg-delivery');
   assert.equal(egg.summary.points, 0);
-  assert.equal(egg.summary.include_in_game_stats, false);
-  assert.equal(egg.summary.award_eligible, false);
-  assert.ok(egg.events.some(event => event.event_type === 'item_presented'));
+  assert.equal(egg.events, undefined);
   await page.reload();
   assert.equal((await load()).protection.rounds.filter(row => row.game === 'egg-delivery').length, 1);
   await back();
@@ -111,8 +109,11 @@ try {
   await back();
   assert.equal((await load()).protection.rounds.filter(row => row.game === 'insect-light').length, 0);
   await open('number-detective');
+  await byId('new-game-mode').selectOption('practice');
   await start.click();
-  await page.getByRole('button', { name: '结束本局' }).waitFor();
+  await page.getByRole('button', { name: '结束本局' }).click();
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).protection.rounds.some(row =>
+    row.game === 'number-detective' && row.end_reason === 'manual_exit'), key);
   await back();
 
   await byId('limits-open').click();
@@ -141,7 +142,7 @@ try {
   await page.getByRole('button', { name: '结束本局' }).waitFor();
   await page.clock.fastForward(121_000);
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).protection.rounds.some(row =>
-    row.game === 'number-detective' && row.summary?.end_reason === 'timeout'), key);
+    row.game === 'number-detective' && row.end_reason === 'timeout'), key);
   await back();
   await open('number-detective');
   await byId('new-game-mode').selectOption('practice');

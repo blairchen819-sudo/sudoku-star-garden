@@ -1,5 +1,5 @@
 import { createSession, DAILY_LIMIT, prepareOfflineGames, shanghaiDate } from './games-common.js';
-import { GAME_NAMES, beginPinAttempt, gameSetting, localId, pinDigest, remainingStarts,
+import { GAME_NAMES, beginPinAttempt, exportPlaySave, gameSetting, localId, pinDigest, remainingStarts,
   reserveStart, validPin, verifyPinAttempt } from './family.js';
 import { planEgg } from './egg-delivery.js';
 import { planInsect } from './insect-light.js';
@@ -21,7 +21,7 @@ const saveError = '存档暂时无法保存，请稍后再试。';
 
 export function startMessage(family, game, now, mode) {
   if (gameSetting(family, game).paused) return '这款游戏已由家长暂停。';
-  if (globalThis.syntheticGame?.offline()) return '请联网后开新局。';
+  if (globalThis.syntheticGame?.offline() && !remainingStarts(family, game, now, mode)) return '请联网后开新局。';
   if (!remainingStarts(family, game, now, mode)) return '今天的开局次数已用完。';
   return null;
 }
@@ -42,7 +42,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
 
   function quota(game) {
     return gameSetting(getFamily(), game).paused ? '家长已暂停'
-      : privateGame?.offline() ? '请联网后开新局'
+      : privateGame?.offline() && !remainingStarts(getFamily(), game, now()) ? '请联网后开新局'
       : `今日剩余 ${remainingStarts(getFamily(), game, now())} 次开局`;
   }
 
@@ -124,7 +124,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   }));
 
   const openRound = (family, game) => family.protection.rounds.findLast(row =>
-    row.game === game && row.plan && !row.end_reason && (!privateGame || privateGame.canResume(row.round_id)));
+    row.game === game && row.plan && !row.end_reason && (!privateGame || row.imported_play || privateGame.canResume(row.round_id)));
 
   function closeController(active) {
     if (current !== active) return;
@@ -137,19 +137,17 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     active.id = roundId;
     const options = {
       roundId, now, terminalReason,
-      sequence: round.events.at(-1)?.seq ?? 0,
       snapshot: round.snapshot,
       run: active.run,
       onEvent(event) {
-        active.writing.events.push(event);
-        active.pending.push(event);
+        if (!active.writing.imported_play && privateGame?.canResume(roundId)) active.pending.push(event);
         if (event.event_type === 'round_end') active.writing.end_reason = event.end_reason;
       },
       onFinish(summary) {
         notice.textContent = '';
         const points = summary.award_eligible ? PRACTICE_COMPLETION_POINTS : 0;
         if (points) recordCompletion(active.family.rewards, roundId, points, active.at, game);
-        active.writing.summary = { ...summary, points };
+        active.writing.summary = { points };
         if (points) play.querySelector('[role="status"]').textContent = `本局完成，获得 ${points} 分。`;
       },
     };
@@ -171,8 +169,13 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       } finally {
         if (active.writing && !active.writing.end_reason) {
           const snapshot = active.controller?.snapshot();
-          if (snapshot) active.writing.snapshot = snapshot;
+          if (snapshot) {
+            active.writing.snapshot = snapshot;
+          } else if (active.writing) {
+            delete active.writing.snapshot;
+          }
         }
+        if (active.writing?.end_reason) delete active.writing.snapshot;
         active.writing = null;
       }
     }).then(error => {
@@ -218,27 +221,24 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   const count = value => Number.isSafeInteger(value) && value >= 0;
 
   function validSnapshot(round) {
-    const { plan, snapshot, events } = round;
-    if (!snapshot || !Array.isArray(events) || !events.every((event, i) =>
-      event?.seq === i + 1 && event.event_id === `${round.round_id}-${i + 1}`)) return false;
+    const { plan, snapshot } = round;
+    if (!snapshot) return false;
     if (round.game === 'egg-delivery') {
       const { step, errors, reviews, hints, phase, readyAt } = snapshot;
       return [step, errors, reviews, hints].every(count) && step < plan.route?.length &&
         Number.isFinite(readyAt) && (phase === 'walking' ||
-          (phase === 'preview' && step === 0 && plan.condition === 'preview-hidden' &&
-            !events.some(event => event.event_type === 'preview_hidden')));
+          (phase === 'preview' && step === 0 && plan.condition === 'preview-hidden'));
     }
     if (round.game === 'number-detective') {
       const { index, correct, hints, draft } = snapshot;
       return [index, correct, hints, draft].every(count) && correct <= index &&
-        index < plan.questions?.length && index === events.filter(event => event.event_type === 'answer').length;
+        index < plan.questions?.length;
     }
     const { index, active, totals, nextAt } = snapshot;
     return count(index) && index < plan.sequence?.goals?.length && Number.isFinite(nextAt) &&
       totals && ['go_opportunities', 'omissions', 'stop_opportunities', 'commissions'].every(key => count(totals[key])) &&
       (active === null || (active?.trial === index + 1 &&
-        active.target === plan.sequence.goals[index] && Number.isFinite(active.start) &&
-        typeof active.tapped === 'boolean'));
+        active.target === plan.sequence.goals[index]));
   }
 
   function attach(active, round, family, at, rollback) {
@@ -249,12 +249,11 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     get('new-game-difficulty').value = round.plan.difficulty;
     round.resume_owner = owner;
     active.writing = round;
-    if (!Array.isArray(round.events)) round.events = [];
     if (!valid) {
       const session = createSession(round.game, round.plan, {
-        roundId: round.round_id, now, sequence: round.events.reduce((max, event) => count(event?.seq) ? Math.max(max, event.seq) : max, 0),
-        onEvent: event => { round.events.push(event); active.pending.push(event); },
-        onFinish: summary => { round.summary = { ...summary, points: 0 }; },
+        roundId: round.round_id, now,
+        onEvent: event => { if (!round.imported_play && privateGame?.canResume(round.round_id)) active.pending.push(event); },
+        onFinish: () => { round.summary = { points: 0 }; },
       });
       session.finish(reason);
       round.end_reason = reason;
@@ -327,7 +326,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         const round = reserveStart(family, game, selection.mode, at, roundId, {
           difficulty: selection.difficulty, condition: plan.condition, plan,
           item_ids: newGames[game].items(plan), deadline: privateGame?.deadline(roundId) ?? at + NEW_ROUND_MS,
-          events: [], resume_owner: owner,
+          resume_owner: owner,
         });
         if (!round) return '本局未能保留，请重新开始。';
         active.writing = round;
@@ -382,6 +381,18 @@ function setupLimitSettings({ getFamily, update, refresh }) {
     form.append(field('家长 PIN ', input));
     if (repeat) form.append(field('再输一次 PIN ', repeat));
     form.append(submit);
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.textContent = '导出普通玩法存档';
+    download.onclick = () => {
+      const url = URL.createObjectURL(new Blob([exportPlaySave(getFamily())], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'star-sudoku-play-save.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    form.append(download);
     content.replaceChildren(form);
     form.addEventListener('submit', async event => {
       event.preventDefault();
@@ -447,6 +458,18 @@ function setupLimitSettings({ getFamily, update, refresh }) {
     });
     const submit = submitButton('保存每日限额');
     form.append(submit);
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.textContent = '导出普通玩法存档';
+    download.onclick = () => {
+      const url = URL.createObjectURL(new Blob([exportPlaySave(getFamily())], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'star-sudoku-play-save.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    form.append(download);
     content.replaceChildren(form);
     form.addEventListener('submit', async event => {
       event.preventDefault();

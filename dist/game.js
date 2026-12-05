@@ -5,7 +5,7 @@ import {
   puzzleForRound, ensureRound, advanceRound, resumeSavedRound, libraryUsage, editCell, undoEdit, awardCompletion,
 } from './progress.js';
 import { setupRewards } from './reward-view.js';
-import { createFamilyClock, FAMILY_SAVE_KEY, gameSetting, localId, readFamily, reserveStart } from './family.js';
+import { createFamilyClock, FAMILY_SAVE_KEY, gameSetting, localId, readFamily, reserveStart, serializeFamily } from './family.js';
 import { dinoObservationEvents, dinoObservationPlan, finishDino, settleExpired } from './dino.js';
 import { setupDino } from './dino-view.js';
 import { setupLobby, startMessage } from './lobby-host.js';
@@ -166,7 +166,7 @@ function save() {
     if (!serializedWrite) throw new Error('Cross-tab storage unavailable');
     const current = saveStorage.getItem(saveKey);
     if ((current !== null || familySaved) && current !== rawSave) throw new Error('Current family save could not be read');
-    const snapshot = JSON.stringify(game);
+    const snapshot = serializeFamily(game);
     saveStorage.setItem(saveKey, snapshot);
     familySaved = true;
     rawSave = snapshot;
@@ -465,7 +465,7 @@ function enterNumber(number) {
 
 function sudokuReservation(id) {
   return game.protection.rounds.find(row => row.game === "sudoku" && row.round_id === id &&
-    (!privateGame || privateGame.canResume(id)));
+    (!privateGame || row.imported_play || privateGame.canResume(id)));
 }
 
 function syncSudokuStart() {
@@ -503,6 +503,7 @@ function allowSudoku(round) {
     game = previous;
     return false;
   }
+  privateGame?.emit(round.id, { event_type: 'present', item_id: round.id.replaceAll(':', '-'), presentation_order: 1 });
   lobbyView?.refresh();
   return true;
 }
@@ -756,8 +757,6 @@ async function updateFamily(change, { checkpoint = true } = {}) {
         const round = next.protection.rounds.find(row => row.game === "dino-ten" && row.round_id === priorDino.id);
         if (round) {
           round.end_reason = next.dino.last?.reason ?? "ended";
-          round.result = next.dino.last;
-          round.questions = priorDino.questions;
         }
       }
       if (next.clockFloor === previous.clockFloor && next.wallFloor === previous.wallFloor &&
@@ -765,13 +764,15 @@ async function updateFamily(change, { checkpoint = true } = {}) {
         JSON.stringify(next.parent) === JSON.stringify(previous.parent) &&
         JSON.stringify(next.protection) === JSON.stringify(previous.protection) &&
         JSON.stringify(next.rewards) === JSON.stringify(previous.rewards) &&
-        saveStorage.getItem(saveKey) !== null) return result;
+        saveStorage.getItem(saveKey) === serializeFamily(previous)) return result;
       game = next;
       if (!save()) {
         game = previous;
         return '这台浏览器暂时无法保存，请稍后再试。';
       }
       if (privateGame) tracePrivateDino(previous.dino, next.dino);
+      if (next.dino.run?.observationEvents) next.dino.run.observationEvents = [];
+      if (next.dino.last?.observationEvents) delete next.dino.last.observationEvents;
       if (JSON.stringify(next.rewards) !== JSON.stringify(previous.rewards)) refreshRewards();
       return result;
     } catch {
@@ -823,10 +824,13 @@ function tracePrivateDino(before, after) {
   }
 }
 
+const importedDino = id => game.protection.rounds.some(row =>
+  row.game === 'dino-ten' && row.round_id === id && row.imported_play);
+
 async function updatePrivateDino(change, options) {
   const before = game.dino;
   const original = before.run;
-  if (original && !privateGame.canResume(original.id)) return '游戏会话未确认，请联网后刷新。';
+  if (original && !importedDino(original.id) && !privateGame.canResume(original.id)) return '游戏会话未确认，请联网后刷新。';
   if ((original && !dinoObservationPlan(original)) || options?.checkpoint === false) return updateDino(change, options);
   const { now, rollback } = familyClock(game.clockFloor, game.wallFloor);
   function stage(seen = []) {
@@ -907,7 +911,7 @@ const dinoView = setupDino({
   getDino: () => privateGame ? {
     ...game.dino,
     ...(game.dino.usage ? { usage: { ...game.dino.usage, completes: 0 } } : {}),
-    ...(game.dino.run && !privateGame.canResume(game.dino.run.id) ? { run: null } : {}),
+    ...(game.dino.run && !importedDino(game.dino.run.id) && !privateGame.canResume(game.dino.run.id) ? { run: null } : {}),
   } : game.dino,
   now: effectiveNow,
   update: privateGame ? updatePrivateDino : updateDino,

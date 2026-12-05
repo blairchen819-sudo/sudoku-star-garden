@@ -9,6 +9,7 @@ import { privateServer } from '../private/server.js';
 import { roles, seedSynthetic } from '../private/seed.js';
 import { openStore } from '../private/store.js';
 import { solutions } from '../dist/dino.js';
+import { V2_SAVE_KEY } from '../dist/progress.js';
 
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const directory = new URL(process.env.PRIVATE_OFFLINE_OUTPUT ?? '../output/evidence/offline-resume/', import.meta.url);
@@ -91,6 +92,7 @@ async function verify(engine) {
   const rows = async () => (await save()).protection.rounds.filter(row => row.game === game);
   const detective = async () => (await rows()).at(-1);
   const waitForDetective = (field, value) => page.waitForFunction(({ key, game, field, value }) => {
+    if (!globalThis.syntheticGame) return false;
     const save = JSON.parse(localStorage.getItem(syntheticGame.savePrefix + key));
     const round = save?.protection.rounds.findLast(row => row.game === game);
     return (field === 'index' ? round?.snapshot?.index : round?.[field]) === value;
@@ -251,8 +253,7 @@ async function verify(engine) {
     await play.locator('h3').waitFor({ state: 'hidden' });
     const expired = await detective();
     assert.equal(expired.end_reason, 'timeout');
-    assert.equal(expired.events.filter(event => event.event_type === 'item_interrupted').length, 1);
-    assert.equal(expired.events.filter(event => event.event_type === 'answer').length, 2);
+    assert.equal(expired.events, undefined);
     await replayPending();
     const settled = (await events()).filter(row => row.round_id === stream);
     assert.equal(settled.filter(row => row.event_type === 'end' && row.end_reason === 'timeout').length, 1);
@@ -334,11 +335,10 @@ async function verify(engine) {
     await online();
     await disconnect();
     await button('点昆虫').dispatchEvent('click');
-    await page.waitForFunction(key => {
-      const row = JSON.parse(localStorage.getItem(syntheticGame.savePrefix + key)).protection.rounds
-        .findLast(round => round.game === 'insect-light');
-      return row?.snapshot?.active?.tapped === true;
-    }, saveKey);
+    // Wait for the tap's save transaction while the page clock is paused.
+    // The privacy projection keeps only the active trial identity, so the
+    // clicked answer is verified in the replayed event below.
+    await page.evaluate(key => navigator.locks.request(key, () => {}), V2_SAVE_KEY);
     await page.clock.resume();
     await play.locator('[data-signal=""]').waitFor();
     await button('结束本局').click();

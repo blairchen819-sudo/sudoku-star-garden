@@ -30,7 +30,7 @@ function offlineShell() {
   const html = readFileSync(new URL('index.html', dist), 'utf8')
     .replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, '')
     .replace('./game.js', '/game-link.js')
-    .replace('<body>', '<body><p><a href="/">家长私库</a> · <span id="private-status" role="status">正在检查游戏会话。若无法载入，请联网后刷新。</span></p><div id="private-shell" hidden inert>')
+    .replace('<body>', '<body><p><a href="/">家长私库</a> · <a id="paired-entry" href="/play/" hidden>已配对设备入口（可收藏）</a> · <span id="private-status" role="status">正在检查游戏会话。若无法载入，请联网后刷新。</span></p><div id="private-shell" hidden inert>')
     .replace('</body>', '</div></body>');
   const assets = new Map([
     ['/play/', { type: 'text/html', data: html }],
@@ -64,6 +64,12 @@ const routes = [
   ['GET', /^\/api\/profiles\/([\w.-]+)\/limits$/, 'parent', (store, session, id) => store.parentLimits(session, id)],
   ['PUT', /^\/api\/profiles\/([\w.-]+)\/limits\/([\w.-]+)$/, 'parent',
     (store, session, id, body, _, game) => store.setLimit(session, id, game, body)],
+  ['GET', /^\/api\/profiles\/([\w.-]+)\/paired-device$/, 'parent', (store, session, id) => store.pairedDevices(session, id)],
+  ['DELETE', /^\/api\/profiles\/([\w.-]+)\/paired-device\/([a-f0-9]{64})$/, 'parent',
+    (store, session, id, _, __, scope) => store.revokeDevice(session, id, scope)],
+  ['POST', /^\/api\/profiles\/([\w.-]+)\/paired-device$/, 'parent', (store, session, id, body) => store.bindDevice(session, id, body)],
+  ['POST', /^\/api\/game\/away-slots$/, 'game', (store, session) => store.awaySlots(session)],
+  ['POST', /^\/api\/game\/away-rounds$/, 'game', (store, session, _, body) => store.redeemAway(session, body)],
   ['GET', /^\/api\/game\/limits$/, 'game', (store, session) => store.gameLimits(session)],
   ['POST', /^\/api\/game\/check$/, 'game', () => ({ authorized: true })],
   ['POST', /^\/api\/game\/rounds$/, 'game', (store, session, _, body) => store.start(session, body)],
@@ -146,6 +152,10 @@ export function privateServer(store, { host = '127.0.0.1', tls } = {}) {
         res.setHeader('X-Private-Shell-Version', shell.version);
         if (url.pathname === '/play/') res.setHeader('Content-Security-Policy', playPolicy);
         res.end(data);
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/policy') {
+        res.end(JSON.stringify(store.policy));
         return;
       }
       if (req.method === 'GET' && url.pathname === '/') {

@@ -222,7 +222,7 @@ try {
     await waitForCache(page);
     const entries = await page.evaluate(async () => {
       const names = await caches.keys();
-      const cache = await caches.open(names.find(name => name.startsWith('star-garden-offline-v2:')));
+      const cache = await caches.open(names.find(name => name.startsWith('star-garden-offline-v3:') || name.startsWith('star-garden-offline-v2:')));
       return (await cache.keys()).map(request => new URL(request.url).pathname.slice(1)).sort();
     });
     assert.equal(entries.length, 103);

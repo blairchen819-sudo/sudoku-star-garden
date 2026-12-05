@@ -5,8 +5,9 @@ import { privateApi } from '../private/client.js';
 import { roles, seedSynthetic } from '../private/seed.js';
 import { privateServer } from '../private/server.js';
 import { openStore } from '../private/store.js';
-import { solutions } from '../dist/dino.js';
-import { readFamily, remainingStarts, FAMILY_SAVE_KEY } from '../dist/family.js';
+import { applyDraw } from '../dist/dino-album.js';
+import { solutions, startDino } from '../dist/dino.js';
+import { readFamily, remainingStarts, FAMILY_SAVE_KEY, pinDigest } from '../dist/family.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -137,9 +138,12 @@ try {
   await move.click();
   await page.waitForFunction(() => {
     const key = globalThis.syntheticGame.savePrefix + 'sudoku-star-garden-v6';
-    return JSON.parse(localStorage.getItem(key)).protection.rounds.find(row =>
-      row.game === 'egg-delivery')?.events.some(event => event.event_type === 'step');
+    const snapshot = JSON.parse(localStorage.getItem(key)).protection.rounds.find(row => row.game === 'egg-delivery')?.snapshot;
+    return snapshot?.step > 0 || snapshot?.errors > 0;
   });
+  await flush();
+  assert.ok((await privateRows()).events.some(row => row.game === 'egg-delivery' && row.event_type === 'step'));
+  assert.equal((await privateSave()).protection.rounds.find(row => row.game === 'egg-delivery').events, undefined);
   await flush();
   await page.reload();
   await flush();
@@ -198,7 +202,7 @@ try {
     assert.ok(evidence.alpha.some(row => row.game === game && row.event_type === action), game);
   }
   assert.ok(evidence.alpha.some(row => row.game === 'egg-delivery' && row.outcome === 'interrupted' && row.event_type === 'end'));
-  assert.ok(evidence.alpha.some(row => row.game === 'insect-light' && row.details?.opportunity && row.details?.clicked));
+  assert.ok(evidence.alpha.some(row => row.game === 'insect-light' && row.details?.opportunity && row.details?.clicked && Number.isInteger(row.details?.reaction_ms)));
   assert.ok(evidence.alpha.every(row => row.shanghai_date === day1 && row.gap_before === 0));
   await back();
   await login(roles[0]);
@@ -253,6 +257,13 @@ try {
   });
   const legacy = readFamily(null, true);
   delete legacy.protection;
+  const pin = '827198';
+  const salt = '2ed6f474c0284d708933a44026ee422a';
+  legacy.parent.pin = { salt, digest: await pinDigest(pin, salt) };
+  const draw = applyDraw(legacy.dino.album, 'old-card-draw', 2, [0, 0, 0]);
+  legacy.dino.album.companion = draw.id;
+  legacy.dino.settings.seconds = 120;
+  assert.equal(startDino(legacy.dino, 2, now, 'old-dino-run', [0]), null);
   setGift(legacy.rewards, null, '合成旧礼物', 250);
   recordCompletion(legacy.rewards, 'dino:old', 900, now, 'dino');
   redeemGift(legacy.rewards, redemptionOffer(monthlyProgress(legacy.rewards, now), legacy.rewards.gifts[0]), now, 'old-use');
@@ -260,12 +271,19 @@ try {
     recordCompletion(legacy.rewards, source, 10, now, source);
   }
   await page.addInitScript(({ key, legacy }) => {
-    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(legacy));
+    if (location.hostname === 'closeout-public.test' && !localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(legacy));
   }, { key: FAMILY_SAVE_KEY, legacy });
   await page.goto(publicHost);
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).protection, FAMILY_SAVE_KEY);
   const migrated = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), FAMILY_SAVE_KEY);
   assert.deepEqual(migrated.rewards, legacy.rewards);
+  assert.deepEqual(migrated.parent.pin, legacy.parent.pin);
+  assert.deepEqual(migrated.dino.album, legacy.dino.album);
+  assert.equal(migrated.dino.run.deadline, legacy.dino.run.deadline);
+  assert.equal(remainingStarts(migrated, 'dino-ten', now), 2);
+  await open('dino');
+  await page.locator('#dino-cards button').nth(5).waitFor();
+  await back();
   assert.equal(monthlyProgress(migrated.rewards, now).available, 680);
   await byId('monthly').click();
   const labels = await byId('reward-content').locator('.reward-list strong').allTextContents();
@@ -292,11 +310,47 @@ try {
   await page.reload();
   const onlineSave = await readPublicSave();
   assert.deepEqual(onlineSave.rewards, offlineSave.rewards);
+  assert.equal(onlineSave.protection.rounds.find(row => row.round_id === round.round_id).events, undefined);
   assert.deepEqual(remainingStarts(onlineSave, 'number-detective', now), remainingStarts(offlineSave, 'number-detective', now));
   assert.equal(onlineSave.protection.rounds.filter(row => row.round_id === round.round_id).length, 1);
   assert.deepEqual(publicPrivateRequests, []);
   evidence.migration = { legacy: 650, newGameCredits: 30, before: 680, after: 680, labels, publicPrivateRequests,
     offlineCompletionCreditsAfterReload: earned(onlineSave).length, networkChangePreservedLocalQuota: true };
+  await byId('limits-open').click();
+  const dialog = byId('limits-dialog');
+  await dialog.getByRole('button', { name: '解锁限额设置' }).waitFor();
+  await dialog.locator('input[type=password]').fill(pin);
+  await dialog.getByRole('button', { name: '解锁限额设置' }).click();
+  const downloaded = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: '导出普通玩法存档' }).click();
+  const playDownload = await downloaded;
+  const buffer = await readFile(await playDownload.path());
+  const original = await readPublicSave();
+  await context.close();
+  await day();
+  await page.clock.setSystemTime(original.wallFloor + 1000);
+  const beforeTransfer = await privateRows();
+  await login(roles[0]);
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'star-sudoku-play-save.json', mimeType: 'application/json', buffer,
+  });
+  await byId('status').getByText('普通玩法存档已迁入这台浏览器。').waitFor();
+  await button('发游戏会话并进入大厅').click();
+  await flush();
+  const transferred = await privateSave();
+  for (const field of ['rewards', 'parent', 'rounds']) assert.deepEqual(transferred[field], original[field]);
+  assert.deepEqual(transferred.dino.album, original.dino.album);
+  assert.equal(transferred.dino.run.deadline, original.dino.run.deadline);
+  assert.ok(transferred.protection.rounds.every(row => row.imported_play && row.mode === 'practice'));
+  await open('sudoku');
+  await page.locator('#board .cell:not(.fixed)').first().click();
+  await page.locator('#keypad button').nth(1).click();
+  await flush();
+  await back();
+  await open('dino');
+  await page.locator('#dino-cards button').nth(5).waitFor();
+  assert.deepEqual(await privateRows(), beforeTransfer);
+  evidence.migration.transfer = { pin: true, rewards: true, board: true, album: true, dinoDeadline: true, observationRowsAdded: 0 };
   assert.deepEqual(errors, []);
   const directory = new URL(process.env.PRIVATE_CLOSEOUT_OUTPUT ?? '../output/evidence/closeout/', import.meta.url);
   await mkdir(directory, { recursive: true });

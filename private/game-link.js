@@ -1,3 +1,4 @@
+import { dayMs, shanghaiDate } from './events.js';
 import { createGameQueue, localGrantClosed, privateApi, profilePrefix } from './client.js';
 
 const eventTypes = {
@@ -52,6 +53,8 @@ export function mapRendererEvent(event, { plan, item }) {
 }
 
 export const grantKey = 'synthetic-game-grant';
+export const pairedGrantKey = 'synthetic-paired-device';
+const pairedPrefix = grant => profilePrefix(grant.profile) + 'paired:' + grant.queue_scope + ':';
 export function clearGameGrant(grant, { discardQueue = true } = {}) {
   const scope = grant.queue_scope;
   if (discardQueue) {
@@ -65,7 +68,13 @@ export function clearGameGrant(grant, { discardQueue = true } = {}) {
       sessionStorage.removeItem(key);
     }
   }
-  sessionStorage.removeItem(grantKey);
+  if (grant.paired) {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(pairedPrefix(grant))) localStorage.removeItem(key);
+    }
+    const saved = JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null');
+    if (saved?.queue_scope === scope) localStorage.removeItem(pairedGrantKey);
+  } else sessionStorage.removeItem(grantKey);
 }
 
 const networkFailed = error => error instanceof TypeError || error.name === 'TimeoutError';
@@ -94,24 +103,49 @@ async function launch(status) {
     status.textContent = '局域网私库游戏需要设备信任的 HTTPS，才可在此设备保存并续传流水。';
     return;
   }
-  const grant = JSON.parse(sessionStorage.getItem(grantKey) ?? 'null');
+  const grant = JSON.parse(sessionStorage.getItem(grantKey) ?? localStorage.getItem(pairedGrantKey) ?? 'null');
   if (!grant) {
     status.textContent = '请从家长私库发游戏会话。';
     return;
   }
   const shell = document.getElementById('private-shell');
   const request = privateApi({ token: grant.token, timeout: 5000 });
-  const pauseKey = 'synthetic-paused:' + grant.queue_scope;
-  sessionStorage.removeItem('synthetic-limits:' + grant.queue_scope);
-  let paused = JSON.parse(sessionStorage.getItem(pauseKey) ?? '{}');
+  const grantStorage = grant.paired ? localStorage : sessionStorage;
+  const prefix = grant.paired ? pairedPrefix(grant) : '';
+  const pauseKey = prefix + 'synthetic-paused:' + grant.queue_scope;
+  const slotKey = prefix + 'slots';
+  const ticketKey = roundId => prefix + 'ticket:' + roundId;
+  const spentKey = slot => prefix + 'spent:' + slot.slot_id;
+  const availableSlot = game => {
+    if (!grant.paired || !navigator.locks) return;
+    const now = new Date().toISOString();
+    return JSON.parse(localStorage.getItem(slotKey) ?? '[]').find(slot =>
+      slot.game === game && slot.day === shanghaiDate(now) && now >= slot.issued_at &&
+      !localStorage.getItem(spentKey(slot)));
+  };
+  let paused = JSON.parse(grantStorage.getItem(pauseKey) ?? '{}');
   let limits;
   let offline = false;
   const recordLimits = value => {
     limits = value;
     paused = Object.fromEntries(Object.entries(value.games).map(([game, row]) => [game, row.paused]));
-    sessionStorage.setItem(pauseKey, JSON.stringify(paused));
+    grantStorage.setItem(pauseKey, JSON.stringify(paused));
     offline = false;
   };
+  const queue = createGameQueue({ request, storage: localStorage, scope: grant.queue_scope, expiresAt: grant.expires_at,
+    profile: grant.profile, epoch: grant.epoch,
+    async beforeBatch(events) {
+      if (!grant.paired) return;
+      for (const id of new Set(events.map(event => event.round_id))) {
+        const key = ticketKey(id);
+        const ticket = JSON.parse(localStorage.getItem(key) ?? 'null');
+        if (!ticket) continue;
+        const receipt = await request('/game/away-rounds', 'POST', ticket);
+        if (receipt.round_id !== id) throw new Error('inconsistent_round_receipt');
+        localStorage.removeItem(key);
+      }
+    },
+  });
   try {
     if (localGrantClosed(localStorage, grant) || Date.parse(grant.expires_at) <= Date.now()) {
       throw Object.assign(new Error('consent_revoked'), { status: 403 });
@@ -119,31 +153,40 @@ async function launch(status) {
     recordLimits(await request('/game/limits'));
   } catch (error) {
     if ([401, 403].includes(error.status)) {
-      createGameQueue({ request, storage: localStorage, scope: grant.queue_scope, expiresAt: grant.expires_at }).discard();
+      queue.discard();
       clearGameGrant(grant);
     }
-    if (!networkFailed(error) || !sessionStorage.getItem(pauseKey)) {
+    if (!networkFailed(error) || !grantStorage.getItem(pauseKey)) {
       status.textContent = '无法确认游戏会话。请联网后刷新，或向家长重新申请。';
       return;
     }
     offline = true;
-    status.textContent = '私库离线 · 已发出的题可继续，请联网后开新局。';
   }
   let shellReady = true;
   if (!offline) {
     try { await prepareOfflineShell(); }
     catch { shellReady = false; }
   }
-
-  const queue = createGameQueue({ request, storage: localStorage, scope: grant.queue_scope, expiresAt: grant.expires_at,
-    profile: grant.profile, epoch: grant.epoch });
-  const stateKey = 'synthetic-rounds:' + grant.queue_scope;
-  const rounds = new Map(JSON.parse(sessionStorage.getItem(stateKey) ?? '[]'));
-  const saveState = () => sessionStorage.setItem(stateKey, JSON.stringify([...rounds]));
+  document.getElementById('paired-entry').hidden = !grant.paired;
+  const stateKey = prefix + 'synthetic-rounds:' + grant.queue_scope;
+  const rounds = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
+  function saveState(id) {
+    const saved = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
+    saved.set(id, rounds.get(id));
+    grantStorage.setItem(stateKey, JSON.stringify([...saved]));
+  }
+  function getRound(id) {
+    if (grant.paired) {
+      const saved = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]')).get(id);
+      if (saved && (!rounds.has(id) || saved.seq > rounds.get(id).seq)) rounds.set(id, saved);
+    }
+    return rounds.get(id);
+  }
   let revoked = false;
   let assetUnavailable = false;
   const pendingStarts = new Set();
-  const closed = () => revoked || localGrantClosed(localStorage, grant) || Date.parse(grant.expires_at) <= Date.now();
+  const closed = () => revoked || localGrantClosed(localStorage, grant) || Date.parse(grant.expires_at) <= Date.now() ||
+    (grant.paired && JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null')?.queue_scope !== grant.queue_scope);
   function revoke() {
     revoked = true;
     queue.discard();
@@ -174,6 +217,27 @@ async function launch(status) {
     return readingLimits;
   }
 
+  let refreshingSlots;
+  let slotsRefreshed = 0;
+  function refreshSlots() {
+    if (!grant.paired || (slotsRefreshed && Date.now() - slotsRefreshed < 60_000)) return;
+    refreshingSlots ??= request('/game/away-slots', 'POST').then(slots => {
+      if (closed()) return;
+      localStorage.setItem(slotKey, JSON.stringify(slots));
+      slotsRefreshed = Date.now();
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(prefix + 'ticket:')) {
+          const ticket = JSON.parse(localStorage.getItem(key) ?? 'null');
+          if (ticket && Date.parse(ticket.started_at) + 7 * dayMs <= Date.now()) localStorage.removeItem(key);
+        }
+        if (key.startsWith(prefix + 'spent:') && localStorage.getItem(key) < shanghaiDate(new Date().toISOString())) {
+          localStorage.removeItem(key);
+        }
+      }
+    }).finally(() => { refreshingSlots = undefined; });
+    return refreshingSlots;
+  }
+
   async function flush() {
     if (closed()) { revoke(); return; }
     try {
@@ -182,6 +246,7 @@ async function launch(status) {
         revoke();
         return;
       } else {
+        await refreshSlots();
         await refreshLimits();
       }
       if (!assetUnavailable) {
@@ -193,27 +258,28 @@ async function launch(status) {
         try { await refreshLimits(); } catch { /* Keep the last authenticated quota during an outage. */ }
       }
       if (!closed() && !assetUnavailable) status.textContent = offline
-        ? '私库离线 · 请联网后开新局' + (queue.pending() ? ' · 事件待送' : '')
+        ? (grant.paired ? '私库离线 · 已配对设备可按今日额度开普通局' : '私库离线 · 请联网后开新局') +
+          (queue.pending() ? ' · ' + queue.pending() + ' 条事件待送' : '')
         : '私库同步失败 · ' + error.message;
     }
   }
 
-  function emit(localId, event, rendererSequence) {
-    const state = rounds.get(localId);
-    if (closed() || !state || state.ended) return;
+  function emit(localId, event) {
+    const state = getRound(localId);
+    if (closed() || !state || state.ended || state.keepUntil <= Date.now()) return;
     const { round } = state;
-    const seq = rendererSequence ?? state.seq + 1;
-    if (seq <= state.seq) return;
+    const seq = state.seq + 1;
     const envelope = {
       ...(state.observation ?? { phase: 'practice', category: 'play' }), bank_version: state.bankVersion,
       occurred_at_utc: new Date().toISOString(), ...event,
       round_id: round.round_id, event_id: round.round_id + '-' + seq, seq, schema_version: 1,
     };
     try {
-      queue.enqueue(envelope, round);
+      queue.enqueue(envelope, round, { keepUntil: state.keepUntil });
       state.seq = seq;
       state.ended = event.event_type === 'end';
-      saveState();
+      saveState(localId);
+      if (grant.paired) status.textContent = (offline ? '私库离线' : '私库') + ' · ' + queue.pending() + ' 条事件待送';
       void flush();
     } catch (error) {
       status.textContent = '私库事件未保存 · ' + error.message;
@@ -227,7 +293,7 @@ async function launch(status) {
     localStorage.setItem(stableSaveKey, priorSave);
   }
 
-  function remember(localId, result, { plan, item, bankVersion } = {}) {
+  function remember(localId, result, { plan, item, bankVersion, keepUntil } = {}) {
     const { round_id, game, mode } = result;
     if (rounds.has(localId)) return;
     plan = result.plan ?? plan;
@@ -238,14 +304,14 @@ async function launch(status) {
     } : null;
     rounds.set(localId, { round: { round_id, game, mode }, seq: result.last_seq ?? 0,
       ended: result.ended, deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
-      bankVersion: plan?.bank_version ?? bankVersion, observation,
+      bankVersion: plan?.bank_version ?? bankVersion, observation, keepUntil,
       ...(plan ? { plan, item } : {}) });
-    saveState();
+    saveState(localId);
   }
 
   let saved;
   try { saved = JSON.parse(localStorage.getItem(stableSaveKey)); } catch { /* Save validation runs in game.js. */ }
-  const active = (saved?.protection?.rounds ?? []).filter(row => !row.end_reason && !row.migrated &&
+  const active = (saved?.protection?.rounds ?? []).filter(row => !row.end_reason && !row.migrated && !row.imported_play &&
     (row.plan || row.round_id === saved.dino?.run?.id ||
       Object.values(saved.rounds ?? {}).some(round => round?.id === row.round_id)));
   if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id)).map(async row => {
@@ -257,16 +323,29 @@ async function launch(status) {
     } catch { /* The browser can still read progress when a prior stream is unavailable. */ }
   }));
 
+  function importedStarts(game) {
+    if (!saved?.protection?.rounds.some(row => row.imported_play)) return 0;
+    const day = shanghaiDate(new Date().toISOString());
+    return saved.protection.rounds.filter(row => row.imported_play && row.game === game &&
+      row.started_shanghai_date === day).length;
+  }
+
   globalThis.syntheticGame = {
     savePrefix,
     closed,
     offline: () => offline,
     observationSaveKey: 'synthetic-game:' + grant.queue_scope + ':sudoku-observation',
-    canResume: id => !closed() && rounds.has(id) && !rounds.get(id).ended,
-    deadline: id => rounds.get(id)?.deadline,
+    canResume: id => {
+      const state = getRound(id);
+      return !closed() && state && !state.ended && (state.keepUntil == null || state.keepUntil > Date.now());
+    },
+    deadline: id => getRound(id)?.deadline,
     quota(game, mode) {
       const row = limits?.games[game];
-      const available = offline ? 0 : (mode === 'observation' ? row?.remaining.observation : row?.remaining.total) ?? 0;
+      const held = mode !== 'observation' && Boolean(availableSlot(game)) ? 1 : 0;
+      const online = limits?.shanghai_date === shanghaiDate(new Date().toISOString())
+        ? (mode === 'observation' ? row?.remaining.observation : row?.remaining.total) : 0;
+      const available = Math.max(0, (offline ? held : held + (online ?? 0)) - importedStarts(game));
       return { ...row, paused: closed() || Boolean(paused[game]), available };
     },
     hasReservation: id => pendingStarts.has(id),
@@ -274,8 +353,8 @@ async function launch(status) {
     async updateLobby(update, change, options) {
       if (closed()) return '会话已失效，请返回家长私库。';
       if (options?.checkpoint !== false) return update(change, options);
-      if (!closed()) {
-        try { await refreshLimits(); } catch { /* Reservation remains server-authorized. */ }
+      if (!closed() && !offline) {
+        try { await refreshLimits(); } catch { /* Check the previously authorized device slots. */ }
       }
       return update((family, at, rollback) => {
         // Egg observation selection is authoritative on the server. Let the
@@ -290,7 +369,7 @@ async function launch(status) {
     },
     async reserve(localId, game, { plan, item, bankVersion, duration, mode, difficulty, signature } = {}) {
       if (closed()) return '会话已失效，请返回家长私库。';
-      if (offline) return '私库离线，请联网后再开局。';
+      if (importedStarts(game) && !this.quota(game, mode ?? plan?.mode).available) return '今天的开局次数已用完。';
       const ticket = {
         round_id: 'ui-' + localId.replaceAll(':', '-'), game,
         mode: mode ?? (plan?.mode === 'observation' ? 'observation' : 'play'),
@@ -298,7 +377,30 @@ async function launch(status) {
         ...(duration ? { duration_ms: duration } : {}),
         ...(signature ? { signature } : {}),
       };
+      const reserveHeld = async () => {
+        if (!grant.paired || ticket.mode !== 'play' || !navigator.locks) return false;
+        return navigator.locks.request(prefix + 'reserve', () => {
+          if (closed() || paused[game] || queue.pending() >= 500) return false;
+          const slot = availableSlot(game);
+          if (!slot) return false;
+          const started_at = new Date().toISOString();
+          if (shanghaiDate(started_at) !== slot.day) return false;
+          localStorage.setItem(spentKey(slot), slot.day);
+          localStorage.setItem(ticketKey(ticket.round_id), JSON.stringify({
+            slot_id: slot.slot_id, round_id: ticket.round_id, started_at, ...(duration ? { duration_ms: duration } : {}),
+          }));
+          remember(localId, { ...ticket, deadline_utc: duration ? new Date(Date.parse(started_at) + duration).toISOString() : null },
+            { plan, item, bankVersion, keepUntil: Date.parse(started_at) + 7 * dayMs });
+          const start = plan ? mapRendererEvent({ game }, rounds.get(localId)) : {};
+          emit(localId, { ...start, event_type: 'start', occurred_at_utc: started_at });
+          if (!rounds.get(localId).seq) throw new Error('away_start_not_saved');
+          pendingStarts.add(localId);
+          return true;
+        });
+      };
       try {
+        if (await reserveHeld()) return null;
+        if (offline) return '私库离线 · 今日离家额度不足，或此模式需要联网。';
         const result = await request('/game/rounds', 'POST', ticket);
         updateQuota(game, result);
         if (!result.resumed) pendingStarts.add(localId);
@@ -323,7 +425,7 @@ async function launch(status) {
     },
     async dinoSeen() { return (await request('/game/dino-seen')).seen; },
     async claimDino(id, signature) {
-      const state = rounds.get(id);
+      const state = getRound(id);
       if (!state || closed()) throw new Error('round_not_found');
       return request('/game/rounds/' + state.round.round_id + '/dino-seen', 'POST', { signature });
     },
@@ -331,12 +433,12 @@ async function launch(status) {
     setupSudokuObservation: (await import('/sudoku-observation.js')).setupSudokuObservation,
     emit,
     renderer(localId, event) {
-      const state = rounds.get(localId);
-      if (state) emit(localId, mapRendererEvent(event, state), Number.isInteger(event.seq) ? event.seq + 1 : undefined);
+      const state = getRound(localId);
+      if (state) emit(localId, mapRendererEvent(event, state));
     },
     interrupt(localId, reason) {
       pendingStarts.delete(localId);
-      const state = rounds.get(localId);
+      const state = getRound(localId);
       if (state?.plan) this.renderer(localId, {
         game: state.round.game, event_type: 'round_end', end_reason: reason, outcome: 'interrupted',
       });
@@ -345,7 +447,7 @@ async function launch(status) {
   window.addEventListener('online', flush);
   window.addEventListener('focus', flush);
   window.addEventListener('storage', event => {
-    if (event.key === profilePrefix(grant.profile) + 'revocation' && closed()) {
+    if ([pairedGrantKey, profilePrefix(grant.profile) + 'revocation'].includes(event.key) && closed()) {
       revoke();
     }
   });

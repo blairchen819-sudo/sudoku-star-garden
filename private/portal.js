@@ -1,7 +1,8 @@
-import { clearProfileQueues, localGrantClosed, privateApi } from './private-client.js';
-import { clearGameGrant, grantKey } from './game-link.js';
+import { clearProfileQueues, localGrantClosed, privateApi, profilePrefix } from './private-client.js';
+import { clearGameGrant, grantKey, pairedGrantKey } from './game-link.js';
 import { categories, shanghaiDate } from './events.js';
-import { GAME_NAMES } from '/play/family.js';
+import { V2_SAVE_KEY } from '/play/progress.js';
+import { FAMILY_SAVE_KEY, GAME_NAMES, importPlaySave } from '/play/family.js';
 
 const $ = id => document.getElementById(id);
 const filters = $('filters');
@@ -11,6 +12,16 @@ let profile;
 let offset = null;
 let lastQuery;
 let busy = false;
+const policy = await privateApi()('/policy');
+if (policy.production) {
+  document.title = document.querySelector('h1').textContent = '家长私库';
+  $('delete').textContent = '删除档案';
+}
+const policyNote = document.createElement('p');
+policyNote.textContent = policy.collectionEnabled
+  ? `开启后，游戏会话将记录题目、作答、时间与昆虫观察反应时。流水保留 ${policy.retentionDays} 天。撤回会停止采集，删除档案会清除现有流水。`
+  : '正式留存方案尚未配置，采集与发放会话均已关闭。';
+$('consent').before(policyNote);
 
 for (const [value, label] of Object.entries(GAME_NAMES)) filters.elements.game.add(new Option(label, value));
 for (const value of categories) filters.elements.category.add(new Option(value, value));
@@ -24,25 +35,66 @@ function run(work) {
     busy = true;
     $('status').textContent = '';
     try { await work(); }
-    catch (error) { $('status').textContent = error.message; }
+    catch (error) { $('status').textContent = error.message === 'away_quota_reserved'
+      ? '此限额低于已发出的离家额度。可撤销设备授权，再调整限额。' : error.message; }
     finally { busy = false; }
   };
 }
 
 const currentGrant = () => JSON.parse(sessionStorage.getItem(grantKey) ?? 'null');
+function clearPairForProfile() {
+  const paired = JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null');
+  if (paired?.profile === profile.id) clearGameGrant(paired);
+  localStorage.removeItem(pairedGrantKey + ':draft:' + profile.id);
+}
 function clearCurrentGrant(discardQueue = true) {
   const grant = currentGrant();
   if (grant) clearGameGrant(grant, { discardQueue });
 }
 const path = () => '/profiles/' + profile.id;
-function showProfile() {
-  $('profile').textContent = profile ? '合成档案 ' + profile.id + (profile.consent ? ' · 已同意' : ' · 未同意') : '没有合成档案';
-  for (const id of ['consent', 'revoke', 'launch', 'delete']) $(id).disabled = !profile;
-  if (profile) {
-    $('consent').disabled = Boolean(profile.consent);
-    $('revoke').disabled = $('launch').disabled = !profile.consent;
+const importLabel = document.createElement('label');
+importLabel.textContent = '迁入普通玩法存档（仅空档案） ';
+const importFile = document.createElement('input');
+Object.assign(importFile, { type: 'file', accept: 'application/json,.json' });
+importLabel.append(importFile);
+$('launch').after(importLabel);
+importFile.onchange = run(async () => {
+  const [file] = importFile.files;
+  importFile.value = '';
+  if (!file || !profile) return;
+  if (file.size > 5_000_000) throw new Error('存档文件过大。');
+  const key = profilePrefix(profile.id) + FAMILY_SAVE_KEY;
+  const raw = await file.text();
+  if (navigator.locks) await navigator.locks.request(V2_SAVE_KEY, () => importPlaySave(localStorage, key, raw));
+  else throw new Error('当前浏览器无法安全迁入，请重新连接受信 HTTPS。');
+  $('status').textContent = '普通玩法存档已迁入这台浏览器。';
+});
+const devices = document.createElement('section');
+$('pair').after(devices);
+async function showDevices() {
+  devices.replaceChildren();
+  if (!profile?.consent) return;
+  const local = JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null');
+  for (const { scope, expires_at } of await parent(path() + '/paired-device')) {
+    const button = document.createElement('button');
+    button.textContent = `撤回${local?.queue_scope === scope ? '本浏览器' : '设备'} ${scope.slice(-8)}（到期 ${new Date(expires_at).toLocaleString()}）`;
+    button.onclick = run(async () => {
+      await parent(path() + '/paired-device/' + scope, 'DELETE');
+      if (local?.queue_scope === scope) clearGameGrant(local);
+      await showDevices();
+    });
+    devices.append(button);
   }
-  filters.hidden = $('limits').hidden = !profile;
+}
+function showProfile() {
+  $('profile').textContent = profile ? (policy.production ? '家庭档案 ' : '合成档案 ') + profile.id + (profile.consent ? ' · 已同意' : ' · 未同意') : (policy.production ? '没有档案' : '没有合成档案');
+  for (const id of ['consent', 'revoke', 'launch', 'pair', 'delete']) $(id).disabled = !profile;
+  if (profile) {
+    $('consent').disabled = !policy.collectionEnabled || Boolean(profile.consent);
+    $('revoke').disabled = !profile.consent;
+    $('pair').disabled = $('launch').disabled = !policy.collectionEnabled || !profile.consent;
+  }
+  filters.hidden = $('limits').hidden = importLabel.hidden = !profile;
 }
 $('login').onsubmit = run(async () => {
   const form = $('login');
@@ -60,6 +112,7 @@ $('login').onsubmit = run(async () => {
   $('parent').hidden = false;
   showProfile();
   if (profile) showLimits(await parent(path() + '/limits'));
+  await showDevices();
 });
 for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
   $(id).onclick = run(async () => {
@@ -67,19 +120,52 @@ for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
     if (!enabled) {
       clearProfileQueues(localStorage, profile.id, result);
       clearCurrentGrant();
+      clearPairForProfile();
     }
     profile.consent = enabled;
     showProfile();
+    await showDevices();
   });
 }
 $('launch').onclick = run(async () => {
   if (!profile.consent) return;
+  const paired = JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null');
+  if (paired?.profile === profile.id && !localGrantClosed(localStorage, paired) &&
+      Date.parse(paired.expires_at) > Date.now()) {
+    sessionStorage.removeItem(grantKey);
+    location.assign('/play/');
+    return;
+  }
   const previous = currentGrant();
   if (!previous || localGrantClosed(localStorage, previous) || Date.parse(previous.expires_at) <= Date.now()) {
     clearCurrentGrant();
     const grant = await parent(path() + '/game-session', 'POST');
     sessionStorage.setItem(grantKey, JSON.stringify({ ...grant, profile: profile.id }));
   }
+  location.assign('/play/');
+});
+$('pair').onclick = run(async () => {
+  if (!profile.consent || !isSecureContext || !navigator.locks) throw new Error('需要支持离线存档的安全浏览器。');
+  await navigator.locks.request(pairedGrantKey, async () => {
+    const prior = JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null');
+    if (prior && prior.profile !== profile.id && !localGrantClosed(localStorage, prior) &&
+        Date.parse(prior.expires_at) > Date.now()) throw new Error('此浏览器已配对其他档案。');
+    const draftKey = pairedGrantKey + ':draft:' + profile.id;
+    const device_secret = prior?.profile === profile.id && !localGrantClosed(localStorage, prior) &&
+      Date.parse(prior.expires_at) > Date.now() ? prior.token : localStorage.getItem(draftKey) ??
+      Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem(draftKey, device_secret);
+    try {
+      const grant = await parent(path() + '/paired-device', 'POST', { device_secret });
+      if (prior && prior.queue_scope !== grant.queue_scope) clearGameGrant(prior);
+      localStorage.setItem(pairedGrantKey, JSON.stringify(grant));
+      localStorage.removeItem(draftKey);
+      sessionStorage.removeItem(grantKey);
+    } catch (error) {
+      if ([403, 409].includes(error.status)) localStorage.removeItem(draftKey);
+      throw error;
+    }
+  });
   location.assign('/play/');
 });
 const query = () => new URLSearchParams([...new FormData(filters)].filter(([, value]) => value));
@@ -106,11 +192,13 @@ $('export').onclick = run(async () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 $('delete').onclick = run(async () => {
-  if (!confirm('永久删除这个合成档案及其流水？')) return;
+  if (!confirm('永久删除这个档案及其流水？')) return;
   const deleted = await parent(path(), 'DELETE');
   clearProfileQueues(localStorage, profile.id, deleted);
   clearCurrentGrant();
+  clearPairForProfile();
   profile = null;
+  devices.replaceChildren();
   result.textContent = '';
   showProfile();
 });

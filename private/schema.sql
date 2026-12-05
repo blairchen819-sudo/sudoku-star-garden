@@ -101,3 +101,26 @@ CREATE TABLE IF NOT EXISTS dino_observation_seen (
   round_id TEXT NOT NULL,
   PRIMARY KEY (profile_id, signature)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS away_slots (
+  slot_id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  epoch INTEGER NOT NULL,
+  game TEXT NOT NULL,
+  day TEXT NOT NULL,
+  issued_at TEXT NOT NULL,
+  ticket TEXT,
+  UNIQUE(token_hash, game, day)
+) STRICT;
+CREATE INDEX IF NOT EXISTS away_slots_quota ON away_slots(profile_id, game, day, epoch);
+
+CREATE TABLE IF NOT EXISTS paired_devices (
+  token_hash TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS revoked_devices (
+  token_hash TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL
+) STRICT;

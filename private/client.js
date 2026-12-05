@@ -52,7 +52,7 @@ export function clearProfileQueues(storage, profile, { epoch, deleted, queue_sco
 
 // Store the opaque token in the current tab. The caller must explicitly restore the same
 // grant after a reload to use its queue; a new grant never reads an older queue.
-export function createGameQueue({ request, storage, scope, expiresAt, profile, epoch, clock = Date.now }) {
+export function createGameQueue({ request, storage, scope, expiresAt, profile, epoch, beforeBatch, clock = Date.now }) {
   if (!storage || !/^[a-f0-9]{64}$/.test(scope) || !Number.isFinite(Date.parse(expiresAt))) {
     throw new TypeError('queue grant required');
   }
@@ -90,7 +90,7 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
 
   const closed = () => stopped || localGrantClosed(storage, { profile, epoch }) || clock() >= Date.parse(expiresAt);
 
-  function enqueue(event, round) {
+  function enqueue(event, round, { keepUntil } = {}) {
     if (closed()) {
       discard();
       throw new Error('queue_grant_closed');
@@ -107,7 +107,7 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
       return;
     }
     if (pending.length >= 500) throw new Error('queue_full');
-    storage.setItem(key, JSON.stringify({ event, profile, epoch, expires: Date.parse(expiresAt) }));
+    storage.setItem(key, JSON.stringify({ event, profile, epoch, expires: Math.min(Date.parse(expiresAt), clock() + 7 * 86400000) }));
   }
 
   async function replay() {
@@ -121,6 +121,7 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
       while (!closed()) {
         const batch = entries().slice(0, 10);
         if (!batch.length) break;
+        await beforeBatch?.(batch.map(({ event }) => event));
         const response = await request('/game/events', 'POST', batch.map(({ event }) => event));
         if (response.receipts?.length !== batch.length || batch.some(({ event }, index) => {
           const receipt = response.receipts[index];

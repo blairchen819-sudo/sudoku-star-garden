@@ -13,7 +13,7 @@ const server = createServer(async (req, res) => {
   try {
     if (!/^[\w./-]+$/.test(path) || path.includes('..')) throw new Error('Invalid path');
     const body = await readFile(new URL('../dist/' + path, import.meta.url));
-    const types = { js: 'text/javascript', html: 'text/html', css: 'text/css' };
+    const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg' };
     res.writeHead(200, { 'Content-Type': types[path.split('.').at(-1)] ?? 'application/octet-stream' });
     res.end(body);
   } catch {
@@ -83,7 +83,7 @@ try {
       await named(page, '开始正式一局').click();
       await wait(page, 'trial', 1);
       await named(page, '点昆虫').click();
-      await wait(page, 'tapped');
+      assert.equal((await current(page)).snapshot.active.tapped, undefined);
     } else if (game === 'egg-delivery') {
       await wait(page, 'step', 0);
       assert.equal((await current(page)).plan.condition, 'preview-hidden');
@@ -105,27 +105,20 @@ try {
         assert.deepEqual(row[field], original[field], field);
       }
       assert.equal((await rows(p)).length, before);
-      assert.equal(new Set(row.events.map(event => event.event_id)).size, row.events.length);
+      assert.equal(row.events, undefined);
+      assert.equal(row.snapshot.active?.latency, undefined);
       if (game === 'egg-delivery') {
         assert.equal(row.snapshot.step, 1);
         assert.equal(await play(p).locator('.edu-route-cell').count(), 0);
-        assert.equal(row.events.filter(event => event.event_type === 'preview_started').length, 1);
-        assert.equal(row.events.filter(event => event.event_type === 'preview_hidden').length, 1);
       } else if (game === 'number-detective') {
         assert.equal(row.snapshot.index, 1);
-        assert.equal(row.events.filter(event => event.event_type === 'answer').length, 1);
-        assert.equal(row.events.filter(event => event.event_type === 'item_presented').length, 2);
       }
     };
     await page.reload();
     await verify(page);
     if (game === 'insect-light') {
       await wait(page, 'trial', 2);
-      const interrupted = (await current(page)).events.filter(event => event.event_type === 'trial_result' && event.trial === 1);
-      assert.equal(interrupted.length, 1);
-      assert.equal(interrupted[0].outcome, 'interrupted');
-      assert.equal(interrupted[0].effective_opportunity, false);
-      assert.equal(interrupted[0].response, 'tap');
+
     }
 
     // WebKit's emulated offline mode blocks the navigation before its service worker.
@@ -152,21 +145,11 @@ try {
     await tab.clock.fastForward(121000);
     if (engine === 'webkit') await tab.locator(`#lobby a[href="#${game}"]`).click();
     await wait(tab, 'end', 'timeout');
-    let ended = await current(tab);
-    assert.equal(ended.events.filter(event => event.event_type === 'round_end').length, 1);
-    if (game === 'number-detective') {
-      assert.equal(ended.events.filter(event => event.event_type === 'answer').length, 1);
-      assert.equal(ended.events.filter(event => event.event_type === 'item_interrupted').length, 1);
-    } else if (game === 'insect-light') {
-      for (const event of ended.events.filter(event => event.event_type === 'trial_result')) {
-        assert.equal(event.effective_opportunity, false);
-        assert.notEqual(event.outcome, 'omission');
-      }
-      const results = ended.events.filter(event => event.event_type === 'trial_result');
-      assert.equal(new Set(results.map(event => event.trial)).size, results.length);
-    }
+    const ended = await current(tab);
+    assert.equal(ended.events, undefined);
+    assert.equal(ended.snapshot, undefined);
     await tab.reload();
-    assert.deepEqual((await current(tab)).events, ended.events);
+    assert.deepEqual(await current(tab), ended);
     assert.equal((await rows(tab)).length, before);
     console.log(`PASS ${engine} ${game} · reload, offline reload, lobby reentry, cross-tab ownership, timeout`);
     await context.close();
