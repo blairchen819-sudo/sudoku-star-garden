@@ -3,7 +3,10 @@ import {
 } from './rewards.js';
 
 import { beginPinAttempt, pinDigest, validPin, verifyPinAttempt } from './family.js';
-import { DINO_FIELDS, DINO_LIMITS, validSettings } from './dino.js';
+import {
+  DINO_DAILY_COMPLETE_ROUNDS, DINO_FIELDS, DINO_LIMITS, DINO_QUESTIONS_PER_ROUND, DINO_RULE_COPY,
+  normalizeSettings, validSettings,
+} from './dino.js';
 
 const get = (id) => document.getElementById(id);
 
@@ -267,6 +270,13 @@ export function setupRewards({ getFamily, synchronize, canRedeem, update, localI
 
   function dinoSettings(session) {
     const form = element('form', '', 'reward-form');
+    const rules = element('p', '');
+    rules.append(
+      document.createTextNode(`${DINO_RULE_COPY.questions}；${DINO_RULE_COPY.rounds}。`),
+      document.createElement('br'),
+      document.createTextNode('固定规则不能用旧档里的低题数或低局数绕过。家长只能改每局时长。'),
+    );
+    form.append(rules);
     const controls = Object.entries(DINO_FIELDS).map(([key, label]) => {
       const input = field(form, label, 'number', getFamily().dino.settings[key]);
       [input.min, input.max] = DINO_LIMITS[key];
@@ -283,7 +293,7 @@ export function setupRewards({ getFamily, synchronize, canRedeem, update, localI
       const error = await update(family => {
         if (!isCurrent(family)) return '家长设置已锁定。';
         if (!validSettings(settings)) return '请检查每项设置的数字范围。';
-        family.dino.settings = settings;
+        family.dino.settings = normalizeSettings(settings);
         return null;
       });
       if (isCurrent()) {
@@ -300,7 +310,7 @@ export function setupRewards({ getFamily, synchronize, canRedeem, update, localI
     const rewards = getRewards();
     draw('settings', '家长设置', notice);
     content.append(element('h3', '恐龙凑十'),
-      element('p', '每局时长和题数从下一局开始生效。每日额度立即生效，已经发出的题可以继续玩。'),
+      element('p', `每局时长从下一局开始生效。完整局固定 ${DINO_QUESTIONS_PER_ROUND} 题，每天最多 ${DINO_DAILY_COMPLETE_ROUNDS} 局。`),
       dinoSettings(session), element('h3', '礼物管理'));
     const list = element('ul', '', 'reward-list');
     for (const gift of rewards.gifts) {

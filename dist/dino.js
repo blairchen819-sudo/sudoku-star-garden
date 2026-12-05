@@ -3,11 +3,25 @@ import { applyDraw, newAlbum, normalizeAlbum } from './dino-album.js';
 import { DINO_TWO_BANK } from './library/dino-two.js';
 import { DINO_THREE_BANK } from './library/dino-three.js';
 
-export const DINO_DEFAULTS = Object.freeze({ seconds: 60, questions: 5, dailyQuestions: 15, dailyStarts: 3 });
-export const DINO_LIMITS = Object.freeze({ seconds: [10, 600], questions: [1, 30], dailyQuestions: [0, 100], dailyStarts: [0, 50] });
-export const DINO_FIELDS = {
-  seconds: '每局秒数', questions: '每局最多发几题', dailyQuestions: '每天最多发几题', dailyStarts: '每天最多开几局',
-};
+/** Fixed round length: ten completed questions make one settled round. */
+export const DINO_QUESTIONS_PER_ROUND = 10;
+/** Shanghai natural-day cap on fully settled rounds (both modes combined). */
+export const DINO_DAILY_COMPLETE_ROUNDS = 3;
+
+// Parent may only tune seconds. Legacy question/quota fields are rewritten on load
+// so residual low ceilings cannot truncate or bypass the fixed 10×3 rule.
+export const DINO_DEFAULTS = Object.freeze({
+  seconds: 60,
+  questions: DINO_QUESTIONS_PER_ROUND,
+  dailyQuestions: DINO_QUESTIONS_PER_ROUND * DINO_DAILY_COMPLETE_ROUNDS,
+  dailyStarts: DINO_DAILY_COMPLETE_ROUNDS,
+});
+export const DINO_LIMITS = Object.freeze({ seconds: [10, 600] });
+export const DINO_FIELDS = Object.freeze({ seconds: '每局秒数' });
+export const DINO_RULE_COPY = Object.freeze({
+  questions: `每局固定完成 ${DINO_QUESTIONS_PER_ROUND} 题才算一局`,
+  rounds: `每天最多完整结算 ${DINO_DAILY_COMPLETE_ROUNDS} 局（两档合计）`,
+});
 
 const BANKS = Object.freeze({ 2: DINO_TWO_BANK, 3: DINO_THREE_BANK });
 
@@ -24,13 +38,40 @@ export function newDino() {
 
 export function validSettings(settings) {
   return Object.entries(DINO_LIMITS).every(([key, [min, max]]) =>
-    Number.isInteger(settings[key]) && settings[key] >= min && settings[key] <= max);
+    Number.isInteger(settings?.[key]) && settings[key] >= min && settings[key] <= max);
+}
+
+/** Force fixed 10-question / 3-complete-round ceilings; keep only seconds tunable. */
+export function normalizeSettings(settings) {
+  const seconds = validSettings(settings) ? settings.seconds : DINO_DEFAULTS.seconds;
+  return {
+    seconds,
+    questions: DINO_QUESTIONS_PER_ROUND,
+    dailyQuestions: DINO_QUESTIONS_PER_ROUND * DINO_DAILY_COMPLETE_ROUNDS,
+    dailyStarts: DINO_DAILY_COMPLETE_ROUNDS,
+  };
+}
+
+function normalizeUsage(usage, day) {
+  if (!usage || usage.day !== day || typeof usage !== 'object') {
+    return { day, questions: 0, starts: 0, completes: 0 };
+  }
+  const completes = Number.isInteger(usage.completes) && usage.completes >= 0
+    ? usage.completes
+    : 0;
+  const starts = Number.isInteger(usage.starts) && usage.starts >= 0 ? usage.starts : 0;
+  const questions = Number.isInteger(usage.questions) && usage.questions >= 0 ? usage.questions : 0;
+  return { day, questions, starts, completes };
 }
 
 export function normalizeDino(dino) {
-  if (!dino || typeof dino !== 'object' || !validSettings(dino.settings)) return null;
+  if (!dino || typeof dino !== 'object') return null;
+  // Accept saves whose legacy settings alone would have failed the old multi-field validator.
+  if (!validSettings(dino.settings) && !(dino.settings && Number.isInteger(dino.settings.seconds))) {
+    return null;
+  }
   return {
-    settings: { ...dino.settings },
+    settings: normalizeSettings(dino.settings),
     usage: dino.usage ?? null,
     run: dino.run ?? null,
     last: dino.last ?? null,
@@ -79,13 +120,25 @@ export function solutions(cards, count) {
   return found;
 }
 
+export function questionCompleted(question) {
+  return Boolean(question?.answers?.length);
+}
+
+export function completedQuestionCount(run) {
+  return run?.questions?.filter(questionCompleted).length ?? 0;
+}
+
 export function allowance(dino, now) {
   const day = dayKey(now);
-  const usage = dino.usage?.day === day ? dino.usage : { day, questions: 0, starts: 0 };
+  const usage = normalizeUsage(dino.usage, day);
+  const completesLeft = Math.max(0, DINO_DAILY_COMPLETE_ROUNDS - usage.completes);
   return {
-    day, usage,
-    questions: Math.max(0, dino.settings.dailyQuestions - usage.questions),
-    starts: Math.max(0, dino.settings.dailyStarts - usage.starts),
+    day,
+    usage,
+    // Kept for UI compatibility; daily deal caps no longer gate play.
+    questions: completesLeft * DINO_QUESTIONS_PER_ROUND,
+    starts: completesLeft,
+    completes: completesLeft,
   };
 }
 
@@ -134,8 +187,6 @@ function reshuffleQueue(queue, bank, rolls) {
 
 function deal(dino, now, rolls) {
   const { run } = dino;
-  const { usage, questions } = allowance(dino, now);
-  if (!questions) return false;
   const bank = BANKS[run.count];
   const queue = ensureQueue(dino, run.count, rolls);
   if (queue.cursor >= queue.order.length) reshuffleQueue(queue, bank, rolls);
@@ -150,6 +201,7 @@ function deal(dino, now, rolls) {
     selected: [],
     answers: [],
   });
+  const usage = normalizeUsage(dino.usage, dayKey(now));
   usage.questions += 1;
   dino.usage = usage;
   return true;
@@ -158,10 +210,10 @@ function deal(dino, now, rolls) {
 export function startDino(dino, count, now, id, rolls) {
   if (dino.run) return '这局还在玩，接着找答案吧。';
   if (!Object.hasOwn(BANKS, count)) return '请选择入门或进阶。';
-  const { questions, starts, usage } = allowance(dino, now);
-  if (!questions || !starts) return '今天的次数用完啦，明天再来玩吧。';
+  const { completes, usage } = allowance(dino, now);
+  if (!completes) return '今天的三局已经完成啦，明天再来玩吧。';
   dino.album = normalizeAlbum(dino.album);
-  const settings = { ...dino.settings };
+  const settings = normalizeSettings(dino.settings);
   dino.run = {
     id, count, settings, deadline: now + settings.seconds * 1000,
     questions: [], score: 0, base: 0, bonus: 0, feedback: null,
@@ -176,6 +228,13 @@ export function currentQuestion(run) {
   return run?.questions.at(-1);
 }
 
+function settleDraw(dino, id, count, reason, rolls) {
+  if (reason !== 'completed') return null;
+  const { album, draw } = applyDraw(dino.album, id, count, rolls);
+  dino.album = album;
+  return { id: draw.id, first: draw.first, count: draw.count, pool: draw.pool };
+}
+
 export function finishDino(game, at, reason, rolls) {
   const { dino, rewards } = game;
   const run = dino.run;
@@ -188,11 +247,15 @@ export function finishDino(game, at, reason, rolls) {
   }
   if (score) recordCompletion(rewards, id, score, at, 'dino');
   dino.album = normalizeAlbum(dino.album);
-  const { album, draw } = applyDraw(dino.album, id, count, rolls);
-  dino.album = album;
+  const draw = settleDraw(dino, id, count, reason, rolls);
+  if (reason === 'completed') {
+    const usage = normalizeUsage(dino.usage, dayKey(at));
+    usage.completes += 1;
+    dino.usage = usage;
+  }
   dino.last = {
-    id, score, base, bonus, issued: questions.length, at, reason, feedback,
-    count, draw: { id: draw.id, first: draw.first, count: draw.count, pool: draw.pool },
+    id, score, base, bonus, issued: questions.length, completed: completedQuestionCount(run),
+    at, reason, feedback, count, draw,
   };
   dino.run = null;
   return true;
@@ -228,9 +291,15 @@ export function dinoAction(game, expected, action, now, rolls) {
     return null;
   }
   if (action.type === 'next') {
-    if (run.questions.length === run.settings.questions) finishDino(game, now, 'completed', rolls);
-    else if (!deal(dino, now, rolls)) finishDino(game, now, 'quota', rolls);
-    else run.feedback = null;
+    if (!questionCompleted(question)) {
+      return '这题还没凑出 10。先答对一次，再下一题。';
+    }
+    if (completedQuestionCount(run) >= DINO_QUESTIONS_PER_ROUND) {
+      finishDino(game, now, 'completed', rolls);
+      return null;
+    }
+    deal(dino, now, rolls);
+    run.feedback = null;
     return null;
   }
   if (question.selected.join(',') !== expected.selected) return '另一个页面换了牌，请检查选好的牌。';
@@ -245,14 +314,21 @@ export function dinoAction(game, expected, action, now, rolls) {
     run.feedback = { kind: 'repeat', text: '这组数字已经找过啦。换顺序或换同数字的牌，也算同一组。这次 0 分。' };
   } else {
     const bonus = speedBonus(now - question.dealtAt);
+    const firstClear = question.answers.length === 0;
     question.answers.push(answer);
     run.score += 10 + bonus;
     run.base += 10;
     run.bonus += bonus;
     const allFound = question.answers.length === solutions(question.cards, run.count).size;
     const details = `答对啦！${values.join(' + ')} = 10。基础 10 分 + 速度 ${bonus} 分 = ${10 + bonus} 分。`;
-    run.feedback = { kind: 'correct', text: details + (allFound ? ' 这题的答案找齐啦！' : ' 还能找另一组！') };
-    if (allFound && run.questions.length === run.settings.questions) finishDino(game, now, 'completed', rolls);
+    run.feedback = {
+      kind: 'correct',
+      text: details + (allFound ? ' 这题的答案找齐啦！' : ' 还能找另一组！'),
+    };
+    // First correct answer completes the question for the 10-count; settle on the 10th.
+    if (firstClear && completedQuestionCount(run) >= DINO_QUESTIONS_PER_ROUND) {
+      finishDino(game, now, 'completed', rolls);
+    }
   }
   return null;
 }

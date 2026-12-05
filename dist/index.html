@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#fff9ed">
   <title>星星数独</title>
@@ -119,7 +119,8 @@
       <summary>积分和抽卡怎么算</summary>
       <p>每个新答案得 10 分，再加速度分。每题刚发出时速度分是 5 分，每过满 2 秒少 1 分，最低 0 分。</p>
       <p>速度分 = max(0, 5 − ⌊这题已用秒数 ÷ 2⌋)。换顺序或换同数字的牌还是同一组。错答、重复和超时都是 0 分。</p>
-      <p>一局结束后会抽一张恐龙卡：入门只抽通用 15 种；进阶可抽全部 30 种。重复的卡只加张数，不加分。积分会和数独积分一起存进本月余额。</p>
+      <p>一道题至少正确凑出一次 10 才算完成；多解可继续得分，但不重复计题。做满 10 题才算完整一局并抽一张恐龙卡。提前结束或超时只显示未完成，不抽卡，也不占用今天的三局额度。</p>
+      <p>入门只抽通用 15 种；进阶 70% 专属、30% 通用。重复的卡只加张数，不加分。积分会和数独积分一起存进本月余额。</p>
     </details>
   </main>
   <dialog id="dino-album" aria-labelledby="dino-album-title">
