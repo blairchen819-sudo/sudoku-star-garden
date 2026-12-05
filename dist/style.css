@@ -89,6 +89,7 @@
     user-select: none;
     -webkit-user-select: none;
   }
+  .board[hidden] { display: none; }
   .cell {
     display: grid;
     place-items: center;
@@ -132,6 +133,7 @@
   }
   .board[data-size="4"] .marks { font-size: clamp(.83rem, 2.4vw, 1.24rem); }
   .progress { display: flex; align-items: center; gap: 10px; margin: 12px 1px 0; font-size: .85rem; color: var(--soft-text); }
+  .progress[hidden] { display: none; }
   progress { flex: 1; height: 8px; appearance: none; -webkit-appearance: none; border: 0; border-radius: 20px; overflow: hidden; background: #ebe4f5; }
   progress::-webkit-progress-bar { background: #ebe4f5; }
   progress::-webkit-progress-value { background: var(--plum); }
@@ -196,6 +198,13 @@
   dialog::backdrop { background: #30264d73; }
   dialog h2 { margin: 0 0 10px; }
   .modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 15px; }
+  #library-dialog { width: min(480px, calc(100% - 28px)); }
+  #library-history { margin-top: 6px; color: var(--soft-text); font-size: .9rem; }
+  .library-table { width: 100%; margin-top: 12px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .library-table th, .library-table td { padding: 9px 3px; text-align: right; border-bottom: 1px solid var(--line); }
+  .library-table th:first-child { text-align: left; }
+  .library-table thead { font-size: .85rem; }
+  .library-table tbody th { font-weight: 700; white-space: nowrap; }
   .sticker-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .sticker-list li { display: grid; justify-items: center; gap: 2px; text-align: center; padding: 8px 4px; border: 1px dashed var(--line); border-radius: 15px; }
   .sticker-list .earned { border-style: solid; background: var(--mint); }
@@ -231,10 +240,11 @@
     .keypad[data-size="6"] { grid-template-columns: repeat(6, minmax(44px, 1fr)); }
   }
   @media (max-width: 520px) {
-    .masthead { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding-block: 7px; }
-    .brand { grid-column: span 2; }
+    .masthead { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding-block: 7px; }
+    .brand { grid-column: span 3; }
     .rewards { display: contents; }
     .total { justify-self: end; }
+    .rewards button { padding-inline: 3px; }
     main { padding-top: 12px; }
     .intro p { font-size: .92rem; }
     .intro { margin-bottom: 12px; }

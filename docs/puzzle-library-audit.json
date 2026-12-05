@@ -1,0 +1,79 @@
+{
+  "rows": 7000,
+  "minimumPerLevel": 1000,
+  "daysAtTenPerDay": 100,
+  "legacySeedCount": 28,
+  "legacyVariantInvarianceChecks": 868,
+  "levels": {
+    "warmup": {
+      "size": 4,
+      "boxRows": 2,
+      "boxCols": 2,
+      "count": 1000,
+      "clueMinimum": 7,
+      "clueMaximum": 10,
+      "techniqueTier": 1,
+      "dataSha256": "1181a4084b88d9cb7f2aea949ed1a8cdeafccdb2507ab3142ce3a2804420abf3"
+    },
+    "easy": {
+      "size": 9,
+      "boxRows": 3,
+      "boxCols": 3,
+      "count": 1000,
+      "clueMinimum": 22,
+      "clueMaximum": 48,
+      "techniqueTier": 1,
+      "dataSha256": "45ec6046a232ae723c6183a7c6dc4a4db413ef400bc8826389228dd99cddbfce"
+    },
+    "medium": {
+      "size": 9,
+      "boxRows": 3,
+      "boxCols": 3,
+      "count": 1000,
+      "clueMinimum": 21,
+      "clueMaximum": 38,
+      "techniqueTier": 2,
+      "dataSha256": "c16a6231908260dd49e1f6283aac7cc20635c231092c57dadd9bf1386f31185d"
+    },
+    "hard": {
+      "size": 9,
+      "boxRows": 3,
+      "boxCols": 3,
+      "count": 1000,
+      "clueMinimum": 21,
+      "clueMaximum": 28,
+      "techniqueTier": 3,
+      "dataSha256": "782f473dd0e07b63a7f680d3d694710d55a20398b4f83c89b6dac8bf2b986a2f"
+    },
+    "easy6": {
+      "size": 6,
+      "boxRows": 2,
+      "boxCols": 3,
+      "count": 1000,
+      "clueMinimum": 9,
+      "clueMaximum": 20,
+      "techniqueTier": 1,
+      "dataSha256": "ae3b58ee34839e173f76f422bf3978561828b6f5fc8361e07a7c1a936210f244"
+    },
+    "medium6": {
+      "size": 6,
+      "boxRows": 2,
+      "boxCols": 3,
+      "count": 1000,
+      "clueMinimum": 8,
+      "clueMaximum": 14,
+      "techniqueTier": 2,
+      "dataSha256": "6e5bce681f3e8a51aedace330e6c4c7b186d13c6dbe0e288be62e8c5f2611b11"
+    },
+    "hard6": {
+      "size": 6,
+      "boxRows": 2,
+      "boxCols": 3,
+      "count": 1000,
+      "clueMinimum": 8,
+      "clueMaximum": 12,
+      "techniqueTier": 3,
+      "dataSha256": "c5ce56a2488973493835e35e3eb2a840a25533b7c1db1380b8a712411ebccd2e"
+    }
+  }
+}

@@ -1,5 +1,9 @@
-import { LEVELS, puzzleFor } from './puzzles.js';
-import { LEGACY_SAVE_KEY, SAVE_KEY, HINT_LIMIT, STICKERS, newGame, newRound, readSave, editCell, undoEdit, awardCompletion } from './progress.js';
+import { LEVELS } from './puzzles.js';
+import { loadLibrary } from './library.js';
+import {
+  LEGACY_SAVE_KEY, V2_SAVE_KEY, SAVE_KEY, HINT_LIMIT, STICKERS, newGame, readSave,
+  puzzleForRound, ensureRound, advanceRound, libraryUsage, editCell, undoEdit, awardCompletion,
+} from './progress.js';
 import { setupRewards } from './reward-view.js';
 
 const get = (id) => document.getElementById(id);
@@ -12,11 +16,13 @@ const status = get('status');
 
 let game;
 let rawSave = null;
-const loadSnapshot = () => localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(LEGACY_SAVE_KEY);
+const loadSnapshot = () =>
+  localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(V2_SAVE_KEY) ?? localStorage.getItem(LEGACY_SAVE_KEY);
 try {
   rawSave = loadSnapshot();
   game = readSave(rawSave);
 } catch {
+  rawSave = null;
   game = newGame();
   get('save-warning').hidden = false;
 }
@@ -27,9 +33,11 @@ let showCheck;
 let cells;
 let focusAfterModal;
 let confirmAction;
+let ready = false;
+let levelRequest = 0;
 
 const activeRound = () => game.rounds[game.level];
-const activePuzzle = () => puzzleFor(game.level, activeRound().serial);
+const activePuzzle = () => activeRound() && puzzleForRound(game.level, activeRound());
 const locks = navigator.locks;
 const database = locks ? null : openWriteDatabase();
 let safeWrites = Boolean(locks);
@@ -53,7 +61,7 @@ function openWriteDatabase() {
 }
 
 async function write(action) {
-  if (locks) return locks.request(SAVE_KEY, () => action(true));
+  if (locks) return locks.request(V2_SAVE_KEY, () => action(true));
   const connection = await database;
   if (!connection) return action(false);
   // A readwrite transaction keeps the localStorage read and write in one
@@ -61,7 +69,7 @@ async function write(action) {
   return new Promise((resolve, reject) => {
     try {
       const transaction = connection.transaction('writes', 'readwrite');
-      const request = transaction.objectStore('writes').get(SAVE_KEY);
+      const request = transaction.objectStore('writes').get(V2_SAVE_KEY);
       request.onsuccess = () => {
         try { resolve(action(true)); }
         catch (error) { reject(error); }
@@ -73,25 +81,46 @@ async function write(action) {
   });
 }
 
-function switchLevel(key) {
-  if (!refreshFromStorage() || key === game.level) return;
-  game.level = key;
-  const { size } = LEVELS[key];
-  if (size !== 4) game.lastLevels[size] = key;
-  save();
-  setupRound();
+async function prepareLevel(key) {
+  try {
+    await loadLibrary(key);
+    return true;
+  } catch {
+    say('题库暂时无法加载，请稍后再试。');
+    return false;
+  }
+}
+
+async function switchLevel(key) {
+  refreshFromStorage();
+  const request = ++levelRequest;
+  const round = game.rounds[key];
+  if ((!round || !puzzleForRound(key, round)) && !(await prepareLevel(key))) return;
+  await write(() => {
+    if (request !== levelRequest || !refreshFromStorage()) return;
+    if (key === game.level && ready) return;
+    ensureRound(game, key);
+    game.level = key;
+    const { size } = LEVELS[key];
+    if (size !== 4) game.lastLevels[size] = key;
+    save();
+    setupRound();
+  });
 }
 
 const modeButtons = [[4, '热身'], [6, '6×6'], [9, '9×9']].map(([size, label]) => {
   const button = makeButton(label);
-  button.addEventListener('click', () => write(() => switchLevel(size === 4 ? 'warmup' : game.lastLevels[size])));
+  button.addEventListener('click', () => {
+    refreshFromStorage();
+    switchLevel(size === 4 ? 'warmup' : game.lastLevels[size]);
+  });
   modes.append(button);
   return { size, button };
 });
 const levelButtons = Object.entries(LEVELS).map(([key, { label }]) => {
   if (key === 'warmup') return null;
   const button = makeButton(label);
-  button.addEventListener('click', () => write(() => switchLevel(key)));
+  button.addEventListener('click', () => switchLevel(key));
   levels.append(button);
   return { key, button };
 }).filter(Boolean);
@@ -121,19 +150,21 @@ function refreshFromStorage() {
     const incoming = loadSnapshot();
     if (incoming && incoming !== rawSave) {
       const updated = readSave(incoming);
-      const sameRound = updated.rounds[updated.level].id === activeRound().id;
+      const sameRound = ready && updated.level === game.level && updated.rounds[updated.level]?.id === activeRound()?.id;
+      const incomingRound = updated.rounds[updated.level];
+      const validatedSameRound = sameRound && ensureRound(updated, updated.level) === incomingRound;
       game = updated;
       rawSave = incoming;
       if (modal.open) modal.close();
       showCheck = false;
-      if (sameRound) {
+      if (validatedSameRound) {
         if (activeRound().award) pencil = false;
         render();
         say(activeRound().award ? victoryMessage(activeRound()) : '已同步另一个页面的进度。');
       } else {
-        setupRound({ synced: true });
-        if (!activeRound().award) say('题目已在另一个页面更新，请先选一个空格。');
+        showActiveRound({ synced: true });
       }
+      renderLibrary();
       return false;
     }
   } catch {
@@ -143,7 +174,7 @@ function refreshFromStorage() {
 }
 
 window.addEventListener('storage', ({ key }) => {
-  if (key === SAVE_KEY || key === LEGACY_SAVE_KEY) {
+  if (key === SAVE_KEY || key === V2_SAVE_KEY || key === LEGACY_SAVE_KEY || key === null) {
     refreshFromStorage();
     refreshRewards();
   }
@@ -159,11 +190,62 @@ function place(index, { size, boxRows, boxCols }) {
   return { row, col, house: Math.floor(row / boxRows) * (size / boxCols) + Math.floor(col / boxCols) };
 }
 
+const exhausted = '这档题已全部完成';
+
+function renderLevelChoice(size) {
+  for (const mode of modeButtons) mode.button.setAttribute('aria-pressed', String(mode.size === size));
+  for (const { key, button } of levelButtons) {
+    button.hidden = LEVELS[key].size !== (size === 4 ? 9 : size);
+    button.setAttribute('aria-pressed', String(key === game.level));
+  }
+  get('score').textContent = game.score;
+}
+
+function renderNoRound(message) {
+  ready = false;
+  selected = -1;
+  board.hidden = true;
+  delete board.dataset.puzzleId;
+  board.replaceChildren();
+  keypad.replaceChildren();
+  get('progress').parentElement.hidden = true;
+  for (const id of ['undo', 'erase', 'notes', 'hint', 'check']) get(id).disabled = true;
+  get('new').classList.remove('primary');
+  document.body.classList.remove('victory');
+  renderLevelChoice(LEVELS[game.level].size);
+  say(message);
+}
+
+async function showActiveRound({ synced = false } = {}) {
+  const key = game.level;
+  const id = activeRound()?.id;
+  if (!activePuzzle()) {
+    renderNoRound('题库加载中…');
+    if (!(await prepareLevel(key))) return;
+  }
+  await write(() => {
+    if (!refreshFromStorage() || game.level !== key || activeRound()?.id !== id) return;
+    const previous = activeRound();
+    if (ensureRound(game, key) !== previous && rawSave) save();
+    setupRound({ synced });
+    renderLibrary();
+  });
+}
+
 function setupRound({ synced = false } = {}) {
   const geometry = LEVELS[game.level];
   const { size, boxRows, boxCols } = geometry;
   const round = activeRound();
-  const { clues } = activePuzzle();
+  const puzzle = activePuzzle();
+  if (!puzzle) {
+    renderNoRound(libraryUsage(game, game.level).remaining === 0 ? exhausted : '题库暂时无法加载，请点「换一题」重试。');
+    return;
+  }
+  const { clues } = puzzle;
+  ready = true;
+  board.hidden = false;
+  board.dataset.puzzleId = puzzle.id;
+  get('progress').parentElement.hidden = false;
   selected = synced ? clues.findIndex(Boolean) : round.values.indexOf(0);
   if (selected < 0) selected = Math.max(0, clues.indexOf(0));
   pencil = false;
@@ -198,7 +280,8 @@ function setupRound({ synced = false } = {}) {
     keypad.append(button);
   }
   render();
-  say(round.award ? victoryMessage(round) : '点一个空格，就可以填数字啦。');
+  say(round.award ? victoryMessage(round) : synced
+    ? '题目已在另一个页面更新，请先选一个空格。' : '点一个空格，就可以填数字啦。');
 }
 
 function related(a, b) {
@@ -246,11 +329,7 @@ function render() {
     renderCell(cell, i, places[i], clues[i], values[i], marks[i], wrong || conflictsFor(i, places, values),
       related(places[i], places[selected]), Boolean(values[i]) && values[i] === values[selected]);
   }
-  for (const mode of modeButtons) mode.button.setAttribute('aria-pressed', String(mode.size === size));
-  for (const { key, button } of levelButtons) {
-    button.hidden = LEVELS[key].size !== (size === 4 ? 9 : size);
-    button.setAttribute('aria-pressed', String(key === game.level));
-  }
+  renderLevelChoice(size);
   const locked = !editable();
   for (const button of keypad.children) button.disabled = locked;
   get('undo').disabled = Boolean(award) || !undo.length;
@@ -261,7 +340,6 @@ function render() {
   get('hints-left').textContent = HINT_LIMIT - hints;
   get('check').disabled = Boolean(award);
   get('new').classList.toggle('primary', Boolean(award));
-  get('score').textContent = game.score;
   const blanks = clues.filter((value) => !value).length;
   const filled = blanks - values.filter((value) => !value).length;
   get('progress').max = blanks;
@@ -270,7 +348,7 @@ function render() {
 }
 
 function editable() {
-  return !activeRound().award && !activePuzzle().clues[selected];
+  return ready && !activeRound().award && !activePuzzle().clues[selected];
 }
 
 function select(index, focus = false) {
@@ -300,6 +378,7 @@ function applyMove(changed, message) {
   }
   save();
   render();
+  if (won) renderLibrary();
   if (won) say(victoryMessage(round));
   else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
   else say(message);
@@ -317,6 +396,7 @@ function enterNumber(number) {
 }
 
 function queueBoardAction(action) {
+  if (!ready) return;
   const roundId = activeRound().id;
   const index = selected;
   return write(() => {
@@ -392,26 +472,71 @@ modal.addEventListener('close', () => {
   if (focusAfterModal instanceof HTMLElement) focusAfterModal.focus();
 });
 
-function replaceRound() {
-  if (!refreshFromStorage()) return;
-  game.rounds[game.level] = newRound(game.level, activeRound().serial + 1);
-  save();
-  setupRound();
+async function replaceRound(level, id) {
+  if (!(await prepareLevel(level))) return;
+  await write(() => {
+    if (!refreshFromStorage() || game.level !== level || activeRound()?.id !== id) return;
+    if (advanceRound(game, level)) {
+      save();
+      setupRound();
+    } else {
+      say(libraryUsage(game, level).remaining === 0 ? exhausted : '这档只剩这道题了。');
+    }
+    renderLibrary();
+  });
 }
 
 get('new').addEventListener('click', () => {
   if (!refreshFromStorage()) return;
+  const level = game.level;
+  const id = activeRound()?.id;
+  const replace = () => replaceRound(level, id);
+  if (!ready) {
+    replace();
+    return;
+  }
   const { award, values, marks, hints } = activeRound();
   const { clues } = activePuzzle();
   const hasWork = hints || activeRound().undo.length ||
     values.some((value, i) => !clues[i] && value) || marks.some(Boolean);
   if (hasWork && !award) {
-    const id = activeRound().id;
-    openModal('要换一题吗？', '这道题还没做完，换题会清掉这题的进度。', '换新题', () => write(() => {
-      if (activeRound().id === id) replaceRound();
-    }));
-  } else write(replaceRound);
+    openModal('要换一题吗？', '这道题还没做完，换题会清掉这题的进度。', '换新题', replace);
+  } else replace();
 });
+
+const libraryDialog = get('library-dialog');
+
+function renderLibrary() {
+  if (!libraryDialog.open) return;
+  get('library-history').hidden = !game.legacyHistoryIncomplete;
+  const tiers = ['warmup', 'easy6', 'medium6', 'hard6', 'easy', 'medium', 'hard'];
+  const rows = tiers.map(level => {
+    const { size, label } = LEVELS[level];
+    const { total, solved, remaining } = libraryUsage(game, level);
+    const row = document.createElement('tr');
+    row.dataset.level = level;
+    const heading = document.createElement('th');
+    heading.scope = 'row';
+    heading.textContent = `${size}×${size} ${label}`;
+    row.append(heading);
+    for (const number of [total, solved, remaining]) {
+      const count = document.createElement('td');
+      count.textContent = String(number);
+      row.append(count);
+    }
+    return row;
+  });
+  get('library-usage').replaceChildren(...rows);
+}
+
+get('library').addEventListener('click', () => {
+  refreshFromStorage();
+  libraryDialog.showModal();
+  renderLibrary();
+  get('library-close').focus();
+});
+get('library-close').addEventListener('click', () => libraryDialog.close());
+libraryDialog.addEventListener('close', () => get('library').focus());
 get('help').addEventListener('click', () => {
   const { size, boxRows, boxCols } = LEVELS[game.level];
   openModal('怎么玩？', `点一个空格，再填 1 到 ${size}。每一行、每一列、每个 ${boxRows}×${boxCols} 的小宫里，数字都只能出现一次。笔记可以记下猜测，每题有两次提示。`);
@@ -441,7 +566,7 @@ get('collection').addEventListener('click', () => {
 });
 
 board.addEventListener('keydown', (event) => {
-  if (event.metaKey || event.altKey || event.ctrlKey) return;
+  if (!ready || event.metaKey || event.altKey || event.ctrlKey) return;
   const geometry = LEVELS[game.level];
   const { size } = geometry;
   const { row, col } = place(selected, geometry);
@@ -479,4 +604,14 @@ const refreshRewards = setupRewards({
   }),
 });
 
-setupRound();
+await showActiveRound();
+if (rawSave) {
+  await write(() => {
+    refreshFromStorage();
+    try {
+      if (localStorage.getItem(SAVE_KEY) === null) save();
+    } catch {
+      get('save-warning').hidden = false;
+    }
+  });
+}

@@ -26,3 +26,22 @@
 | 跨标签页及旧版 | 测试 Web Locks 及禁用 Web Locks 时的 IndexedDB 回退。另测旧版存档升级和旧版标签页回写保护。页面存储不可用时仍可玩，损坏存档可在后续保存时恢复。 |
 
 证据见 `output/playwright/unit-monthly.txt`、`output/playwright/browser-monthly.txt` 和同目录截图。仓库无 GitHub 工作流，传统 GitHub CI 不适用。实体 iPad Safari、真实旋转、另一台设备跨 Wi-Fi 及 Sites 正式网址上的本次版本留给 Peter 验收。Sites 绑定和访问权限沿用原配置。
+
+## 题库工程验证
+
+工单 W2-261205-22432F7C。Orca 原生 Codex PM 会话 `bf9c4d9e-18fd-4cea-b48f-bea0d8a98805` 在隔离工作树 `Star-Sudoku-Puzzle-Library` 和分支 `feat/sudoku-puzzle-library` 开工，起点为 `42ca7f48731614821928a46fc3d19599af36cbd8`。
+
+| 验证 | 结果 |
+| --- | --- |
+| `node scripts/puzzle-library.mjs verify` | 7 档各 1,000 道，共 7,000 道。逐题审核答案、唯一解、行列宫、档位、逐格重复和对称等价。检查旧种子及其布局和变体。见[全量审核](puzzle-library-audit.md)及[机器报告](puzzle-library-audit.json)。 |
+| `npm test` | 29 项通过，包括原解题器对全库的分档复核、v1/v2 迁移、可追踪完成记录、各档续玩、跨月、跳题回绕、耗尽、重复结算与损坏的当前题恢复。 |
+| 无头 WebKit 26.4 | 四个 iPad 视口与一个手机视口通过 44px 控件和三种棋盘触控测试。iPad 横竖屏均从题库入口实走到完成、计数变化和换题。首载读取清单和当前档数据，测试请求全部同源。 |
+| 双标签和跨月 | Web Locks 和 IndexedDB 两个路径均验证同一题并发完成只计一笔积分和题库记录。第三标签打开题库实时看到变化。北京时间跨月后月度积分从零累计，题库完成数及总积分保留。 |
+| 旧玩法和边界 | 实走贴纸、月度礼物、重复兑换保护、旧档累计积分、浏览器无存储、跳过后回访、耗尽提示和切档。 |
+
+```sh
+python3 -m http.server 8765 --bind 127.0.0.1 --directory dist
+PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/browser-check.mjs
+```
+
+工作树的 `output/playwright/` 内保留 `unit-library.txt`、`catalog-library.txt`、`browser-library.txt`、`library-portrait.png` 和 `library-landscape.png`。该仓库无 GitHub 工作流，GitHub CI 不适用。正式站点发布及真实设备验收由 Peter 负责，工程候选只在此工作树提交。

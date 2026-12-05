@@ -4,8 +4,10 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { puzzleFor } from '../dist/puzzles.js';
-import { awardCompletion, LEGACY_SAVE_KEY, newGame, SAVE_KEY } from '../dist/progress.js';
-import { setGift } from '../dist/rewards.js';
+import { LEGACY_SAVE_KEY, V2_SAVE_KEY, newRound, SAVE_KEY } from '../dist/progress.js';
+import { loadLibrary, catalogPuzzle, LIBRARY_TOTALS } from '../dist/library.js';
+import { newRewards, recordCompletion, setGift } from '../dist/rewards.js';
+import { LEVELS } from '../dist/puzzles.js';
 
 const require = createRequire(import.meta.url);
 const { webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -22,12 +24,19 @@ const dimensions = [
   ['phone-portrait', 375, 667, false],
 ];
 
-async function open(width, height, init) {
+async function open(width, height, init, seed) {
   const context = await browser.newContext({
     viewport: { width, height }, screen: { width, height }, deviceScaleFactor: 2,
     isMobile: true, hasTouch: true, locale: 'zh-CN', reducedMotion: 'reduce',
   });
   if (init) await context.addInitScript(init);
+  if (seed) {
+    await context.addInitScript(({ key, value }) => {
+      if (!localStorage.getItem(key) && !localStorage.getItem('sudoku-star-garden-v3')) {
+        localStorage.setItem(key, JSON.stringify(value));
+      }
+    }, seed);
+  }
   const page = await context.newPage();
   page.on('pageerror', (error) => problems.push(error.message));
   page.on('console', (message) => {
@@ -39,7 +48,7 @@ async function open(width, height, init) {
   page.on('request', (request) => requests.add(request.url()));
   const response = await page.goto(url);
   assert.equal(response.status(), 200);
-  await page.getByRole('button', { name: '热身' }).waitFor();
+  await page.locator('#board[data-puzzle-id]').waitFor();
   return { page, context };
 }
 
@@ -78,10 +87,52 @@ async function checkLayout(page, width, height, allVisible) {
   }
 }
 
-async function solve(page, level, serial = 0) {
-  const { clues, solution } = puzzleFor(level, serial);
+function v2Fixture() {
+  return {
+    version: 2, level: 'warmup', score: 0, wins: 0, hardWins: 0,
+    lastLevels: { 6: 'easy6', 9: 'easy' }, rewards: newRewards(),
+    rounds: Object.fromEntries(Object.keys(LEVELS).map(level => [level, newRound(level)])),
+  };
+}
+
+async function currentPuzzle(page, level) {
+  const board = page.locator('#board[data-puzzle-id]');
+  const id = await board.getAttribute('data-puzzle-id');
+  if (id.startsWith('v1-')) return puzzleFor(level, Number(id.split('-').at(-1)));
+  await loadLibrary(level);
+  const puzzle = catalogPuzzle(level, id);
+  assert.ok(puzzle, `Expected ${level}, received ${id}`);
+  return puzzle;
+}
+
+const chosen = (page, label) => button(page, label).and(page.locator('[aria-pressed="true"]')).waitFor();
+
+async function libraryCounts(page, level, solved) {
+  const total = LIBRARY_TOTALS[level];
+  const row = page.locator(`#library-usage tr[data-level="${level}"] td`);
+  await page.waitForFunction(({ level, expected }) => {
+    const cells = document.querySelectorAll(`#library-usage tr[data-level="${level}"] td`);
+    return JSON.stringify([...cells].map(node => Number(node.textContent))) === JSON.stringify(expected);
+  }, { level, expected: [total, solved, total - solved] });
+  assert.deepEqual((await row.allTextContents()).map(Number), [total, solved, total - solved]);
+}
+
+const openLibrary = page => button(page, '题库').tap();
+const closeLibrary = page => page.locator('#library-close').tap();
+const boardId = page => page.locator('#board').getAttribute('data-puzzle-id');
+const localSave = page => page.evaluate(key => JSON.parse(localStorage.getItem(key)), SAVE_KEY);
+
+async function changedBoard(page, previous) {
+  await page.waitForFunction(id => {
+    const current = document.getElementById('board').dataset.puzzleId;
+    return current && current !== id;
+  }, previous);
+}
+
+async function solve(page, level, stopBefore = -1) {
+  const { clues, solution } = await currentPuzzle(page, level);
   for (const [index, clue] of clues.entries()) {
-    if (!clue && (await cell(page, index).innerText()) !== String(solution[index])) {
+    if (!clue && index !== stopBefore && (await cell(page, index).innerText()) !== String(solution[index])) {
       await cell(page, index).tap();
       await key(page, solution[index]).tap();
     }
@@ -103,7 +154,7 @@ try {
     assert.equal(await page.locator('#keypad button').count(), 6);
     assert.equal(await page.locator('.box-right:not(.edge-right)').count(), 6);
     assert.equal(await page.locator('.box-bottom:not(.edge-bottom)').count(), 12);
-    const six = puzzleFor('easy6');
+    const six = await currentPuzzle(page, 'easy6');
     const sixBlank = six.clues.indexOf(0);
     await cell(page, sixBlank).tap();
     await key(page, six.solution[sixBlank]).tap();
@@ -112,10 +163,11 @@ try {
     await button(page, '9×9').tap();
     await page.locator('#board[data-size="9"]').waitFor();
     await button(page, '挑战').tap();
+    await chosen(page, '挑战');
     await checkLayout(page, width, height, allVisible);
     assert.equal(await page.locator('#board button').count(), 81);
     assert.equal(await page.locator('#keypad button').count(), 9);
-    const puzzle = puzzleFor('hard', 0);
+    const puzzle = await currentPuzzle(page, 'hard');
     const blank = puzzle.clues.indexOf(0);
     await cell(page, blank).tap();
     await key(page, puzzle.solution[blank]).tap();
@@ -125,7 +177,7 @@ try {
     await context.close();
   }
 
-  const { page, context } = await open(834, 1194);
+  const { page, context } = await open(834, 1194, null, { key: V2_SAVE_KEY, value: v2Fixture() });
   await cell(page, 0).tap();
   assert.equal(await cell(page, 0).innerText(), '4');
   assert.equal(await key(page, 2).isDisabled(), true);
@@ -150,7 +202,9 @@ try {
   await page.reload();
   assert.match(await cell(page, 1).getAttribute('aria-label'), /笔记 2、3/);
   await button(page, '简单').tap();
+  await chosen(page, '简单');
   await button(page, '热身').tap();
+  await chosen(page, '热身');
   assert.match(await cell(page, 1).getAttribute('aria-label'), /笔记 2、3/);
   await button(page, '提示 2').tap();
   assert.equal(await cell(page, 1).innerText(), '2');
@@ -176,30 +230,37 @@ try {
   console.log('PASS fixed clues · duplicate/check feedback · erase/undo · notes · hints · mid-game reload · 4×4 reward/sticker · win reload/no rescoring');
 
   await button(page, '换一题').tap();
+  await changedBoard(page, puzzleFor('warmup').id);
   assert.equal(await page.locator('dialog[open]').count(), 0);
-  await cell(page, puzzleFor('warmup', 1).clues.indexOf(0)).tap();
+  const skipped = await currentPuzzle(page, 'warmup');
+  await cell(page, skipped.clues.indexOf(0)).tap();
   await key(page, 1).tap();
   await button(page, '换一题').tap();
   await button(page, '换新题').tap();
+  await changedBoard(page, skipped.id);
   assert.equal(await page.locator('dialog[open]').count(), 0);
   await text(page, '#progress-text', /^已填 0/);
   await button(page, '怎么玩').tap();
   await text(page, '#modal-content', /2×2 的小宫/);
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('dialog[open]').count(), 0);
-  const start = puzzleFor('warmup', 2).clues.indexOf(0);
+  const next = await currentPuzzle(page, 'warmup');
+  const start = next.clues.findIndex((clue, index) => !clue && index % 4 !== 3);
+  assert.ok(start >= 0);
   await cell(page, start).focus();
   await page.keyboard.press('ArrowRight');
   assert.equal(await cell(page, start + 1).evaluate((element) => element === document.activeElement), true);
   await cell(page, start).focus();
-  await page.keyboard.press(String(puzzleFor('warmup', 2).solution[start]));
-  assert.equal(await cell(page, start).innerText(), String(puzzleFor('warmup', 2).solution[start]));
+  await page.keyboard.press(String(next.solution[start]));
+  assert.equal(await cell(page, start).innerText(), String(next.solution[start]));
   await page.keyboard.press('Backspace');
   assert.equal(await cell(page, start).innerText(), '');
 
   await button(page, '进阶').tap();
+  await chosen(page, '进阶');
   assert.equal(await page.locator('#board button').count(), 81);
   await button(page, '简单').tap();
+  await chosen(page, '简单');
   await page.setViewportSize({ width: 1194, height: 834 });
   await checkLayout(page, 1194, 834, true);
   await solve(page, 'easy');
@@ -209,16 +270,19 @@ try {
   await text(page, '#status', /过关啦！获得 20 分/);
   await page.screenshot({ path: resolve(output, 'easy-win-landscape.png'), fullPage: true });
   await button(page, '热身').tap();
+  await chosen(page, '热身');
   await text(page, '#progress-text', /^已填 0/);
   await button(page, '简单').tap();
+  await chosen(page, '简单');
   await text(page, '#score', /^24$/);
   await text(page, '#status', /过关啦！获得 20 分/);
   console.log('PASS new-game confirmation/cancel · help/Escape · keyboard · 9×9 landscape complete · level resume · 9×9 one-time reward');
   await context.close();
 
-  const shared = await open(834, 1194);
+  const shared = await open(834, 1194, null, { key: V2_SAVE_KEY, value: v2Fixture() });
   const other = await shared.context.newPage();
   await other.goto(url);
+  await other.locator('#board[data-puzzle-id]').waitFor();
   await cell(shared.page, 5).tap();
   await cell(other, 7).tap();
   await key(other, 4).tap();
@@ -258,23 +322,30 @@ try {
   await child.screenshot({ path: resolve(output, 'gifts-locked.png'), fullPage: true });
   await rewardDialog.getByRole('button', { name: '关闭', exact: true }).tap();
   await button(child, '6×6').tap();
+  await child.locator('#board[data-size="6"][data-puzzle-id]').waitFor();
   await button(child, '进阶').tap();
-  const medium = puzzleFor('medium6');
+  await chosen(child, '进阶');
+  const medium = await currentPuzzle(child, 'medium6');
   const firstEmpty = medium.clues.indexOf(0);
   await cell(child, firstEmpty).tap();
   await button(child, '笔记').tap();
   await key(child, 6).tap();
   assert.match(await cell(child, firstEmpty).getAttribute('aria-label'), /笔记 6/);
   await button(child, '9×9').tap();
+  await child.locator('#board[data-size="9"][data-puzzle-id]').waitFor();
   await button(child, '挑战').tap();
-  const hard = puzzleFor('hard');
+  await chosen(child, '挑战');
+  const hard = await currentPuzzle(child, 'hard');
   const hardBlank = hard.clues.indexOf(0);
   await cell(child, hardBlank).tap();
   await key(child, hard.solution[hardBlank]).tap();
   await button(child, '6×6').tap();
+  await child.locator('#board[data-size="6"][data-puzzle-id]').waitFor();
   assert.match(await cell(child, firstEmpty).getAttribute('aria-label'), /笔记 6/);
   await button(child, '挑战').tap();
+  await chosen(child, '挑战');
   await button(child, '简单').tap();
+  await chosen(child, '简单');
   await child.setViewportSize({ width: 1194, height: 834 });
   await solve(child, 'easy6');
   await text(child, '#score', /^20$/);
@@ -329,16 +400,12 @@ try {
   await monthly.context.close();
   console.log('PASS goal/gift forms · locked reasons · actual redemption · concurrent two-tab confirmation debits once · reload · Beijing rollover and stale confirmation · immutable history after edit/disable');
 
-  const legacyGame = newGame();
+  const legacyGame = v2Fixture();
   const { lastLevels, rewards, ...legacy } = legacyGame;
   legacy.version = 1;
   legacy.score = 120;
   for (const tier of ['easy6', 'medium6', 'hard6']) delete legacy.rounds[tier];
-  const migration = await open(834, 1194);
-  await migration.page.evaluate(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), {
-    key: LEGACY_SAVE_KEY, save: legacy,
-  });
-  await migration.page.reload();
+  const migration = await open(834, 1194, null, { key: LEGACY_SAVE_KEY, value: legacy });
   await text(migration.page, '#score', /^120$/);
   await button(migration.page, '每月挑战').tap();
   await text(migration.page, '.month-summary', /本月累计 0 \/ 100 分/);
@@ -354,17 +421,17 @@ try {
   await migration.context.close();
   console.log('PASS browser restores legacy total and zero monthly balance · an old tab write cannot replace the migrated save');
 
-  const fallback = await open(834, 1194, () => Object.defineProperty(navigator, 'locks', { value: undefined }));
-  const fallbackSave = newGame();
+  const fallbackSave = v2Fixture();
   fallbackSave.rewards.goal = 10;
   const { solution } = puzzleFor('warmup');
   fallbackSave.rounds.warmup.values = [...solution];
-  awardCompletion(fallbackSave, 'warmup', solution);
+  fallbackSave.rounds.warmup.award = fallbackSave.score = 10;
+  fallbackSave.wins = 1;
+  recordCompletion(fallbackSave.rewards, fallbackSave.rounds.warmup.id, 10, Date.now());
   setGift(fallbackSave.rewards, null, '选音乐', 3);
-  await fallback.page.evaluate(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), {
-    key: SAVE_KEY, save: fallbackSave,
+  const fallback = await open(834, 1194, () => Object.defineProperty(navigator, 'locks', { value: undefined }), {
+    key: V2_SAVE_KEY, value: fallbackSave,
   });
-  await fallback.page.reload();
   const fallbackOther = await fallback.context.newPage();
   await fallbackOther.goto(url);
   for (const tab of [fallback.page, fallbackOther]) {
@@ -380,6 +447,105 @@ try {
   await fallback.context.close();
   console.log('PASS IndexedDB fallback without Web Locks serializes the same gift across tabs');
 
+  for (const [orientation, width, height, disableLocks] of [
+    ['portrait', 834, 1194, false],
+    ['landscape', 1194, 834, true],
+  ]) {
+    const { page, context } = await open(width, height, disableLocks
+      ? () => Object.defineProperty(navigator, 'locks', { value: undefined }) : undefined);
+    const loaded = await page.evaluate(() => performance.getEntriesByType('resource')
+      .map(entry => new URL(entry.name).pathname).filter(pathname => pathname.includes('/library/')));
+    assert.deepEqual(loaded.sort(), ['/library/manifest.js', '/library/warmup.js']);
+    await openLibrary(page);
+    assert.equal(await page.locator('#library-usage tr').count(), 7);
+    await text(page, '#library-dialog', /当前浏览器/);
+    await libraryCounts(page, 'warmup', 0);
+    const closeBounds = await page.locator('#library-close').boundingBox();
+    assert.ok(closeBounds.height >= 44 && closeBounds.width >= 44);
+    await page.screenshot({ path: resolve(output, `library-${orientation}.png`), fullPage: true });
+    await closeLibrary(page);
+
+    const dec = new Date('2026-12-31T15:59:59.999Z');
+    const jan = new Date(dec.getTime() + 1);
+    await page.clock.setFixedTime(dec);
+    const first = await currentPuzzle(page, 'warmup');
+    const last = first.clues.lastIndexOf(0);
+    await solve(page, 'warmup', last);
+    const other = await context.newPage();
+    await other.clock.setFixedTime(dec);
+    await other.goto(url);
+    await other.locator('#board[data-puzzle-id]').waitFor();
+    const observer = await context.newPage();
+    await observer.goto(url);
+    await observer.locator('#board[data-puzzle-id]').waitFor();
+    await openLibrary(observer);
+    await libraryCounts(observer, 'warmup', 0);
+    for (const tab of [page, other]) await cell(tab, last).tap();
+    await Promise.all([page, other].map(tab => key(tab, first.solution[last]).evaluate(node => node.click())));
+    await libraryCounts(observer, 'warmup', 1);
+    for (const tab of [page, other]) await text(tab, '#score', /^10$/);
+    const saved = await localSave(page);
+    assert.deepEqual(saved.completed, [first.id]);
+    assert.equal(saved.rewards.months['2026-12'].completions.length, 1);
+
+    await page.clock.setFixedTime(jan);
+    await page.reload();
+    assert.equal(await boardId(page), first.id);
+    await text(page, '#status', /过关啦/);
+    await openLibrary(page);
+    await libraryCounts(page, 'warmup', 1);
+    await closeLibrary(page);
+    await button(page, '每月挑战').tap();
+    await text(page, '.month-summary', /2027 年 1 月.*本月累计 0/s);
+    await page.locator('#reward-close').tap();
+    await button(page, '换一题').tap();
+    await changedBoard(page, first.id);
+    await openLibrary(page);
+    await libraryCounts(page, 'warmup', 1);
+    await context.close();
+    console.log(`PASS iPad ${orientation} · catalog loads only active tier · touch library/solve/next · ${disableLocks ? 'IndexedDB' : 'Web Locks'} same-round finish scores once · observer counts · reload and Beijing rollover`);
+  }
+
+  const roster = await loadLibrary('warmup');
+  const nearEnd = {
+    ...v2Fixture(), version: 3,
+    completed: roster.slice(0, -2).map(([id]) => id), legacyHistoryIncomplete: false,
+    rounds: Object.fromEntries(Object.keys(LEVELS).map(level => [level, null])),
+  };
+  const { page: lastPage, context: lastContext } = await open(1194, 834, null, {
+    key: SAVE_KEY, value: nearEnd,
+  });
+  const firstRemaining = await boardId(lastPage);
+  assert.equal(firstRemaining, roster.at(-2)[0]);
+  await button(lastPage, '换一题').tap();
+  await changedBoard(lastPage, firstRemaining);
+  const lastRemaining = await boardId(lastPage);
+  assert.equal(lastRemaining, roster.at(-1)[0]);
+  await button(lastPage, '换一题').tap();
+  await changedBoard(lastPage, lastRemaining);
+  assert.equal(await boardId(lastPage), firstRemaining);
+  await openLibrary(lastPage);
+  await libraryCounts(lastPage, 'warmup', roster.length - 2);
+  await closeLibrary(lastPage);
+  await solve(lastPage, 'warmup');
+  await text(lastPage, '#score', /^10$/);
+  await button(lastPage, '换一题').tap();
+  await changedBoard(lastPage, firstRemaining);
+  assert.equal(await boardId(lastPage), lastRemaining);
+  await solve(lastPage, 'warmup');
+  await text(lastPage, '#score', /^20$/);
+  await button(lastPage, '换一题').tap();
+  await text(lastPage, '#status', /^这档题已全部完成$/);
+  assert.equal(await boardId(lastPage), lastRemaining);
+  await openLibrary(lastPage);
+  await libraryCounts(lastPage, 'warmup', roster.length);
+  await closeLibrary(lastPage);
+  await button(lastPage, '6×6').tap();
+  await lastPage.locator('#board[data-size="6"][data-puzzle-id]').waitFor();
+  await chosen(lastPage, '6×6');
+  await lastContext.close();
+  console.log('PASS skipped unsolved available again after wrap · exhausted count and message · no recycling · board sizes still selectable');
+
   const blocked = await open(375, 667, () => {
     Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage unavailable'); } });
   });
@@ -390,7 +556,7 @@ try {
   const corrupt = await open(375, 667, () => localStorage.setItem('sudoku-star-garden-v1', 'broken'));
   await text(corrupt.page, '#save-warning', /无法保存/);
   assert.equal(await corrupt.page.locator('#board button').count(), 16);
-  const blank = puzzleFor('warmup', 0).clues.indexOf(0);
+  const blank = (await currentPuzzle(corrupt.page, 'warmup')).clues.indexOf(0);
   await cell(corrupt.page, blank).tap();
   await key(corrupt.page, 2).tap();
   assert.equal(await corrupt.page.locator('#save-warning').isVisible(), false);
