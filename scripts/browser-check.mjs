@@ -295,8 +295,26 @@ try {
   await button(other, '简单').tap();
   await shared.page.waitForFunction(() => document.getElementById('status').textContent.includes('请先选'));
   assert.equal(await key(shared.page, 2).isDisabled(), true);
+  await other.evaluate(({ saveKey, lockKey }) => {
+    // Pause a writer after publication to keep the other tab's redraw queued.
+    void navigator.locks.request(lockKey, () => new Promise(resolve => {
+      window.releaseSudokuTestLock = resolve;
+      const snapshot = JSON.parse(localStorage.getItem(saveKey));
+      snapshot.level = 'warmup';
+      localStorage.setItem(saveKey, JSON.stringify(snapshot));
+    }));
+  }, { saveKey: SAVE_KEY, lockKey: V2_SAVE_KEY });
+  await other.waitForFunction(() => typeof window.releaseSudokuTestLock === 'function');
+  try {
+    await text(shared.page, '#status', /题库加载中/);
+    assert.equal(await shared.page.locator('#board').isVisible(), false);
+    assert.equal(await button(shared.page, '检查').isDisabled(), true);
+  } finally {
+    await other.evaluate(() => window.releaseSudokuTestLock());
+  }
+  await shared.page.locator('#board[data-size="4"][data-puzzle-id]').waitFor();
   await shared.context.close();
-  console.log('PASS same-round tab synchronization preserves selected cell · changed round requires a fresh cell selection');
+  console.log('PASS same-round sync preserves selection · changed round requires a fresh selection · stale board disabled until serialized redraw');
 
   const monthly = await open(834, 1194);
   const child = monthly.page;
