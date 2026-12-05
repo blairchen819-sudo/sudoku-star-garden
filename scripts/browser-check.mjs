@@ -4,6 +4,8 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { puzzleFor } from '../dist/puzzles.js';
+import { awardCompletion, LEGACY_SAVE_KEY, newGame, SAVE_KEY } from '../dist/progress.js';
+import { setGift } from '../dist/rewards.js';
 
 const require = createRequire(import.meta.url);
 const { webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -47,7 +49,10 @@ const key = (page, number) =>
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
 async function text(page, selector, expected) {
-  assert.match(await page.locator(selector).innerText(), expected);
+  await page.waitForFunction(({ selector, source, flags }) =>
+    new RegExp(source, flags).test(document.querySelector(selector)?.innerText), {
+    selector, source: expected.source, flags: expected.flags,
+  });
 }
 
 async function checkLayout(page, width, height, allVisible) {
@@ -58,7 +63,7 @@ async function checkLayout(page, width, height, allVisible) {
       viewportHeight: document.documentElement.clientHeight,
       contentWidth: document.documentElement.scrollWidth,
       board: bounds(document.getElementById('board')),
-      targets: [...document.querySelectorAll('button:not(.cell):not(dialog button)')].map(bounds),
+      targets: [...document.querySelectorAll('button:not(.cell):not(dialog button):not([hidden])')].map(bounds),
     };
   });
   assert.equal(layout.viewportWidth, width);
@@ -91,6 +96,21 @@ try {
     const { page, context } = await open(width, height);
     await checkLayout(page, width, height, allVisible);
     assert.equal(await page.locator('#board button').count(), 16);
+    await button(page, '6×6').tap();
+    await page.locator('#board[data-size="6"]').waitFor();
+    await checkLayout(page, width, height, allVisible);
+    assert.equal(await page.locator('#board button').count(), 36);
+    assert.equal(await page.locator('#keypad button').count(), 6);
+    assert.equal(await page.locator('.box-right:not(.edge-right)').count(), 6);
+    assert.equal(await page.locator('.box-bottom:not(.edge-bottom)').count(), 12);
+    const six = puzzleFor('easy6');
+    const sixBlank = six.clues.indexOf(0);
+    await cell(page, sixBlank).tap();
+    await key(page, six.solution[sixBlank]).tap();
+    await text(page, `#board [data-index="${sixBlank}"]`, new RegExp(`^${six.solution[sixBlank]}$`));
+    await page.screenshot({ path: resolve(output, `${name}-6x6.png`), fullPage: true });
+    await button(page, '9×9').tap();
+    await page.locator('#board[data-size="9"]').waitFor();
     await button(page, '挑战').tap();
     await checkLayout(page, width, height, allVisible);
     assert.equal(await page.locator('#board button').count(), 81);
@@ -101,7 +121,7 @@ try {
     await key(page, puzzle.solution[blank]).tap();
     assert.equal(await cell(page, blank).innerText(), String(puzzle.solution[blank]));
     await page.screenshot({ path: resolve(output, `${name}.png`), fullPage: true });
-    console.log(`PASS ${name} ${width}×${height} · 4×4 / 9×9 · 44px controls · touch entry`);
+    console.log(`PASS ${name} ${width}×${height} · 4×4 / 6×6 / 9×9 · 44px controls · touch entry`);
     await context.close();
   }
 
@@ -156,17 +176,17 @@ try {
   console.log('PASS fixed clues · duplicate/check feedback · erase/undo · notes · hints · mid-game reload · 4×4 reward/sticker · win reload/no rescoring');
 
   await button(page, '换一题').tap();
-  assert.equal(await page.locator('dialog').isVisible(), false);
+  assert.equal(await page.locator('dialog[open]').count(), 0);
   await cell(page, puzzleFor('warmup', 1).clues.indexOf(0)).tap();
   await key(page, 1).tap();
   await button(page, '换一题').tap();
   await button(page, '换新题').tap();
-  assert.equal(await page.locator('dialog').isVisible(), false);
+  assert.equal(await page.locator('dialog[open]').count(), 0);
   await text(page, '#progress-text', /^已填 0/);
   await button(page, '怎么玩').tap();
-  await text(page, '#modal-content', /粗线/);
+  await text(page, '#modal-content', /2×2 的小宫/);
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('dialog').isVisible(), false);
+  assert.equal(await page.locator('dialog[open]').count(), 0);
   const start = puzzleFor('warmup', 2).clues.indexOf(0);
   await cell(page, start).focus();
   await page.keyboard.press('ArrowRight');
@@ -213,6 +233,152 @@ try {
   assert.equal(await key(shared.page, 2).isDisabled(), true);
   await shared.context.close();
   console.log('PASS same-round tab synchronization preserves selected cell · changed round requires a fresh cell selection');
+
+  const monthly = await open(834, 1194);
+  const child = monthly.page;
+  const december = new Date('2026-12-31T15:59:59.999Z');
+  const january = new Date(december.getTime() + 1);
+  const rewardDialog = child.locator('#reward-dialog');
+  await child.clock.setFixedTime(december);
+  await button(child, '每月挑战').tap();
+  await text(child, '.month-summary', /2026 年 12 月.*北京时间/s);
+  await text(child, '.month-summary', /本月累计 0 \/ 100 分/);
+  await button(child, '礼物设置').tap();
+  await child.getByLabel('每月解锁目标（分）').fill('20');
+  await button(child, '保存目标').tap();
+  await text(child, '#reward-message', /目标已保存/);
+  await button(child, '新增礼物').tap();
+  await child.getByLabel('礼物名称').fill('选故事');
+  await child.getByLabel('兑换所需积分').fill('8');
+  await button(child, '保存礼物').tap();
+  await text(child, '#reward-message', /礼物已保存/);
+  await button(child, '返回礼物').tap();
+  assert.equal(await button(child, '兑换 选故事').isDisabled(), true);
+  await text(child, '#reward-content', /再得 20 分解锁 · 余额还差 8 分/);
+  await child.screenshot({ path: resolve(output, 'gifts-locked.png'), fullPage: true });
+  await rewardDialog.getByRole('button', { name: '关闭', exact: true }).tap();
+  await button(child, '6×6').tap();
+  await button(child, '进阶').tap();
+  const medium = puzzleFor('medium6');
+  const firstEmpty = medium.clues.indexOf(0);
+  await cell(child, firstEmpty).tap();
+  await button(child, '笔记').tap();
+  await key(child, 6).tap();
+  assert.match(await cell(child, firstEmpty).getAttribute('aria-label'), /笔记 6/);
+  await button(child, '9×9').tap();
+  await button(child, '挑战').tap();
+  const hard = puzzleFor('hard');
+  const hardBlank = hard.clues.indexOf(0);
+  await cell(child, hardBlank).tap();
+  await key(child, hard.solution[hardBlank]).tap();
+  await button(child, '6×6').tap();
+  assert.match(await cell(child, firstEmpty).getAttribute('aria-label'), /笔记 6/);
+  await button(child, '挑战').tap();
+  await button(child, '简单').tap();
+  await child.setViewportSize({ width: 1194, height: 834 });
+  await solve(child, 'easy6');
+  await text(child, '#score', /^20$/);
+  await text(child, '#status', /过关啦！获得 20 分/);
+  await child.screenshot({ path: resolve(output, 'six-win-landscape.png'), fullPage: true });
+  await child.reload();
+  await text(child, '#status', /过关啦！获得 20 分/);
+  await button(child, '9×9').tap();
+  await text(child, `#board [data-index="${hardBlank}"]`, new RegExp(`^${hard.solution[hardBlank]}$`));
+  await button(child, '6×6').tap();
+  await text(child, '#status', /过关啦！获得 20 分/);
+  console.log('PASS rectangular pencil notes · 6×6 three tiers · separate rounds/preferences · 6×6 touch completion, points and reload');
+
+  const second = await monthly.context.newPage();
+  await second.clock.setFixedTime(december);
+  await second.goto(url);
+  assert.equal(await child.evaluate(() => Boolean(navigator.locks)), true);
+  for (const tab of [child, second]) {
+    await button(tab, '礼物').tap();
+    await text(tab, '.month-summary', /可兑换余额 20 分/);
+    await button(tab, '兑换 选故事').tap();
+    await text(tab, '#reward-content', /用 8 分兑换「选故事」/);
+  }
+  await Promise.all([child, second].map(tab => button(tab, '确认兑换').evaluate(node => node.click())));
+  for (const tab of [child, second]) {
+    await text(tab, '.month-summary', /礼物已解锁.*可兑换余额 12 分/s);
+    assert.equal(await tab.locator('#reward-content li').filter({ hasText: '使用 8 分' }).count(), 1);
+  }
+  await child.reload();
+  await button(child, '礼物').tap();
+  await text(child, '.month-summary', /本月累计 20 \/ 20 分.*礼物已解锁.*可兑换余额 12 分/s);
+  await child.screenshot({ path: resolve(output, 'gifts-redeemed.png'), fullPage: true });
+  await button(child, '兑换 选故事').tap();
+  await child.clock.setFixedTime(january);
+  await button(child, '确认兑换').tap();
+  await text(child, '#reward-message', /新月份/);
+  await text(child, '.month-summary', /2027 年 1 月.*本月累计 0 \/ 20 分.*可兑换余额 0 分/s);
+  await text(child, '#reward-content', /选故事.*使用 8 分/s);
+  await button(child, '礼物设置').tap();
+  await button(child, '编辑').tap();
+  await child.getByLabel('礼物名称').fill('选电影');
+  await child.getByLabel('兑换所需积分').fill('9');
+  await button(child, '保存礼物').tap();
+  await text(child, '#reward-content', /选电影/);
+  await button(child, '停用').tap();
+  await text(child, '#reward-content', /已停用/);
+  await button(child, '返回礼物').tap();
+  assert.equal(await button(child, '兑换 选电影').count(), 0);
+  await text(child, '#reward-content', /选故事.*使用 8 分/s);
+  await rewardDialog.getByRole('button', { name: '关闭', exact: true }).tap();
+  await text(child, '#score', /^20$/);
+  await monthly.context.close();
+  console.log('PASS goal/gift forms · locked reasons · actual redemption · concurrent two-tab confirmation debits once · reload · Beijing rollover and stale confirmation · immutable history after edit/disable');
+
+  const legacyGame = newGame();
+  const { lastLevels, rewards, ...legacy } = legacyGame;
+  legacy.version = 1;
+  legacy.score = 120;
+  for (const tier of ['easy6', 'medium6', 'hard6']) delete legacy.rounds[tier];
+  const migration = await open(834, 1194);
+  await migration.page.evaluate(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), {
+    key: LEGACY_SAVE_KEY, save: legacy,
+  });
+  await migration.page.reload();
+  await text(migration.page, '#score', /^120$/);
+  await button(migration.page, '每月挑战').tap();
+  await text(migration.page, '.month-summary', /本月累计 0 \/ 100 分/);
+  await button(migration.page, '关闭').tap();
+  await button(migration.page, '6×6').tap();
+  await migration.page.locator('#board[data-size="6"]').waitFor();
+  await migration.page.evaluate(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), {
+    key: LEGACY_SAVE_KEY, save: { ...legacy, score: 199 },
+  });
+  await migration.page.reload();
+  await migration.page.locator('#board[data-size="6"]').waitFor();
+  await text(migration.page, '#score', /^120$/);
+  await migration.context.close();
+  console.log('PASS browser restores legacy total and zero monthly balance · an old tab write cannot replace the migrated save');
+
+  const fallback = await open(834, 1194, () => Object.defineProperty(navigator, 'locks', { value: undefined }));
+  const fallbackSave = newGame();
+  fallbackSave.rewards.goal = 10;
+  const { solution } = puzzleFor('warmup');
+  fallbackSave.rounds.warmup.values = [...solution];
+  awardCompletion(fallbackSave, 'warmup', solution);
+  setGift(fallbackSave.rewards, null, '选音乐', 3);
+  await fallback.page.evaluate(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), {
+    key: SAVE_KEY, save: fallbackSave,
+  });
+  await fallback.page.reload();
+  const fallbackOther = await fallback.context.newPage();
+  await fallbackOther.goto(url);
+  for (const tab of [fallback.page, fallbackOther]) {
+    await tab.waitForFunction(() => navigator.locks === undefined && indexedDB);
+    await button(tab, '礼物').tap();
+    await button(tab, '兑换 选音乐').tap();
+  }
+  await Promise.all([fallback.page, fallbackOther].map(tab => button(tab, '确认兑换').evaluate(node => node.click())));
+  for (const tab of [fallback.page, fallbackOther]) {
+    await text(tab, '.month-summary', /可兑换余额 7 分/);
+    assert.equal(await tab.locator('#reward-content li').filter({ hasText: '使用 3 分' }).count(), 1);
+  }
+  await fallback.context.close();
+  console.log('PASS IndexedDB fallback without Web Locks serializes the same gift across tabs');
 
   const blocked = await open(375, 667, () => {
     Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage unavailable'); } });

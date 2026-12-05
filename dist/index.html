@@ -13,8 +13,10 @@
   <header class="masthead">
     <span class="brand"><span class="brand-star" aria-hidden="true">✦</span> 星星数独</span>
     <div class="rewards">
-      <span class="total"><span aria-hidden="true">★</span> <strong id="score">0</strong> 积分</span>
+      <span class="total"><span aria-hidden="true">★</span> 总积分 <strong id="score">0</strong></span>
       <button id="collection" type="button">贴纸册</button>
+      <button id="monthly" type="button">每月挑战</button>
+      <button id="gifts" type="button">礼物</button>
     </div>
   </header>
   <main>
@@ -24,6 +26,7 @@
     </div>
     <div class="game">
       <section class="puzzle" aria-label="数独题目">
+        <div id="modes" class="modes" role="group" aria-label="选择棋盘"></div>
         <div id="levels" class="levels" role="group" aria-label="选择难度"></div>
         <div id="board" class="board" role="group" aria-label="数独棋盘" aria-describedby="instruction"></div>
         <div class="progress">
@@ -66,6 +69,14 @@
     <div class="modal-actions">
       <button type="button" id="close">关闭</button>
       <button type="button" class="primary" id="confirm" hidden>确定</button>
+    </div>
+  </dialog>
+  <dialog id="reward-dialog" aria-labelledby="reward-title">
+    <h2 id="reward-title"></h2>
+    <p id="reward-message" role="status"></p>
+    <div id="reward-content"></div>
+    <div class="modal-actions">
+      <button type="button" id="reward-close">关闭</button>
     </div>
   </dialog>
 </body>

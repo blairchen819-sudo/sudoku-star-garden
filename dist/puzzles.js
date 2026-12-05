@@ -1,8 +1,11 @@
 export const LEVELS = Object.freeze({
-  warmup: Object.freeze({ label: '热身', size: 4, box: 2, points: 10 }),
-  easy: Object.freeze({ label: '简单', size: 9, box: 3, points: 20 }),
-  medium: Object.freeze({ label: '进阶', size: 9, box: 3, points: 35 }),
-  hard: Object.freeze({ label: '挑战', size: 9, box: 3, points: 50 }),
+  warmup: Object.freeze({ label: '热身', size: 4, box: 2, boxRows: 2, boxCols: 2, points: 10 }),
+  easy: Object.freeze({ label: '简单', size: 9, box: 3, boxRows: 3, boxCols: 3, points: 20 }),
+  medium: Object.freeze({ label: '进阶', size: 9, box: 3, boxRows: 3, boxCols: 3, points: 35 }),
+  hard: Object.freeze({ label: '挑战', size: 9, box: 3, boxRows: 3, boxCols: 3, points: 50 }),
+  easy6: Object.freeze({ label: '简单', size: 6, boxRows: 2, boxCols: 3, points: 20 }),
+  medium6: Object.freeze({ label: '进阶', size: 6, boxRows: 2, boxCols: 3, points: 35 }),
+  hard6: Object.freeze({ label: '挑战', size: 6, boxRows: 2, boxCols: 3, points: 50 }),
 });
 
 // Original clue/solution pairs. Order and transformation are part of the v1 saved-game format.
@@ -43,6 +46,24 @@ const seeds = {
     ['030090000040000100700000862000701000103860000000302090095000000060000300800006940',
       '231698457648527139759413862924751683173869524586342791395184276462975318817236945'],
   ],
+  easy6: [
+    ['100620006301060104015263520406601032', '134625256341362154415263523416641532'],
+    ['000004104032036015051040602450540601', '325164164532436215251346612453543621'],
+    ['000013014602506300002564023040000206', '265413314652546321132564623145451236'],
+    ['000030000001003500006143564302300405', '615234432651143526256143564312321465'],
+  ],
+  medium6: [
+    ['050001403560000000004600160400300000', '256341413562631254524613162435345126'],
+    ['205300300050010003500016450000103000', '245361361254614523532416456132123645'],
+    ['050000060032000005006301010000200610', '352146461532123465546321614253235614'],
+    ['600501005600006025050000532016401000', '624531315642146325253164532416461253'],
+  ],
+  hard6: [
+    ['015260630400060000520030200000000006', '415263632415364152521634256341143526'],
+    ['010503003602305000020000000050000304', '612543453612345261126435234156561324'],
+    ['000000540000005010010540004302003000', '361425542631435216216543154362623154'],
+    ['460000051060006005040000030056005403', '462531351264126345543612234156615423'],
+  ],
 };
 
 function range(length) {
@@ -63,7 +84,7 @@ export function puzzleFor(level, serial = 0) {
     throw new RangeError('Invalid puzzle level or serial');
   }
 
-  const { size, box } = LEVELS[level];
+  const { size, boxRows, boxCols } = LEVELS[level];
   const catalog = seeds[level];
   const [clues, solution] = catalog[serial % catalog.length];
   const id = `v1-${level}-${serial}`;
@@ -71,22 +92,22 @@ export function puzzleFor(level, serial = 0) {
     return { id, clues: Array.from(clues, Number), solution: Array.from(solution, Number) };
   }
 
-  // Permute only whole bands/stacks and rows/columns within them. Transposition and
-  // digit relabeling also preserve rows, columns, boxes, uniqueness and difficulty.
+  // Rearrange whole bands and stacks, then the rows and columns within them.
+  // Digit relabeling works for any box shape. Transposition requires square boxes.
   let state = (serial ^ Math.floor(serial / 0x100000000)) >>> 0;
   function next() {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     // Mix high and low bits so small bounds in the shuffle still vary.
     return (Math.imul(state ^ (state >>> 16), 0x45d9f3b) ^ (state >>> 7)) >>> 0;
   }
-  function axis() {
-    return shuffled(box, next).flatMap(group =>
-      shuffled(box, next).map(index => group * box + index));
+  function axis(groupSize) {
+    return shuffled(size / groupSize, next).flatMap(group =>
+      shuffled(groupSize, next).map(index => group * groupSize + index));
   }
-  const rows = axis();
-  const columns = axis();
+  const rows = axis(boxRows);
+  const columns = axis(boxCols);
   const digits = [0, ...shuffled(size, next).map(index => index + 1)];
-  const transpose = next() % 2 === 0;
+  const transpose = boxRows === boxCols && next() % 2 === 0;
   function transform(grid) {
     return rows.flatMap(row => columns.map(column => {
       const index = transpose ? column * size + row : row * size + column;

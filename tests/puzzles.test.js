@@ -1,15 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
 
-function geometry({ size, box }) {
+function geometry({ size, boxRows, boxCols }) {
   const line = Array.from({ length: size }, (_, index) => index);
   const rows = line.map(row => line.map(col => row * size + col));
   const columns = line.map(col => line.map(row => row * size + col));
+  const boxesAcross = size / boxCols;
   const boxes = line.map(index => {
-    const top = Math.floor(index / box) * box;
-    const left = (index % box) * box;
-    return line.map(offset => (top + Math.floor(offset / box)) * size + left + offset % box);
+    const top = Math.floor(index / boxesAcross) * boxRows;
+    const left = (index % boxesAcross) * boxCols;
+    return line.map(offset => (top + Math.floor(offset / boxCols)) * size + left + offset % boxCols);
   });
   const units = [...rows, ...columns, ...boxes];
   const peers = rows.flat().map(cell =>
@@ -110,12 +112,13 @@ function logicalTier(grid, { boxes, columns, rows, units, peers, digits }) {
   return tier;
 }
 
-const expectedTiers = { warmup: 1, easy: 1, medium: 2, hard: 3 };
+const expectedTiers = { warmup: 1, easy: 1, medium: 2, hard: 3, easy6: 1, medium6: 2, hard6: 3 };
+const largeSerials = [0x100000000, 0x100000001, Number.MAX_SAFE_INTEGER];
 
 for (const [level, rules] of Object.entries(LEVELS)) {
   test(`${level} original puzzles and variants have one solution and the advertised technique tier`, () => {
     const layout = geometry(rules);
-    for (let serial = 0; serial < 64; serial += 1) {
+    for (const serial of [...Array.from({ length: 64 }, (_, index) => index), ...largeSerials]) {
       const { id, clues, solution } = puzzleFor(level, serial);
       assert.equal(clues.length, rules.size ** 2, id);
       assert.equal(solution.length, clues.length, id);
@@ -144,6 +147,20 @@ for (const [level, rules] of Object.entries(LEVELS)) {
     assert.ok(seen.size >= 112, `Found ${seen.size} distinct boards in 128 rounds`);
   });
 }
+
+test('existing v1 puzzle serials preserve their clues and solutions', () => {
+  const originalHashes = {
+    warmup: 'c51e1471a9362ae53868f32a5fe342d11675ff9d8c562a14494bffb7536719d0',
+    easy: '483d2a8d4d49e4e72d26954eb0093dd3c711a1cca48e8430855c236402335dc4',
+    medium: '149c534a023005bb5bc993a5d4d602226f37cd01779870b26358434a8ccde926',
+    hard: 'f8e59040d7716d964157db4878710c3e4170620e3f78b4c40dfc2ec9ad260fbf',
+  };
+  const serials = [...Array.from({ length: 128 }, (_, index) => index), ...largeSerials];
+  for (const [level, expectedHash] of Object.entries(originalHashes)) {
+    const puzzles = serials.map(serial => puzzleFor(level, serial));
+    assert.equal(createHash('sha256').update(JSON.stringify(puzzles)).digest('hex'), expectedHash, level);
+  }
+});
 
 test('startup defaults to the first warmup and invalid saved-game keys are rejected', () => {
   assert.deepEqual(puzzleFor('warmup'), puzzleFor('warmup', 0));

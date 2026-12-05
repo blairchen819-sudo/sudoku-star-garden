@@ -1,6 +1,8 @@
 import { LEVELS, puzzleFor } from './puzzles.js';
+import { newRewards, recordCompletion, validRewards } from './rewards.js';
 
-export const SAVE_KEY = 'sudoku-star-garden-v1';
+export const LEGACY_SAVE_KEY = 'sudoku-star-garden-v1';
+export const SAVE_KEY = 'sudoku-star-garden-v2';
 export const HINT_LIMIT = 2;
 export const STICKERS = [
   { icon: '✦', name: '第一颗星', target: 1, field: 'wins', goal: '完成第一题' },
@@ -21,7 +23,8 @@ export function newRound(level, serial = 0) {
 
 export function newGame() {
   return {
-    version: 1, level: 'warmup', score: 0, wins: 0, hardWins: 0,
+    version: 2, level: 'warmup', score: 0, wins: 0, hardWins: 0,
+    lastLevels: { 6: 'easy6', 9: 'easy' }, rewards: newRewards(),
     rounds: Object.fromEntries(Object.keys(LEVELS).map((level) => [level, newRound(level)])),
   };
 }
@@ -52,11 +55,23 @@ function validRound(level, round) {
 export function readSave(raw) {
   if (raw === null) return newGame();
   const game = JSON.parse(raw);
-  if (game?.version !== 1 || !Object.hasOwn(LEVELS, game.level) ||
+  if (![1, 2].includes(game?.version) || !Object.hasOwn(LEVELS, game.level) ||
     !integer(game.score) || !integer(game.wins) || !integer(game.hardWins, game.wins) ||
-    !Object.keys(LEVELS).every((level) => validRound(level, game.rounds?.[level]))) {
+    !Object.keys(LEVELS).every((level) => game.version === 1 && LEVELS[level].size === 6 ||
+      validRound(level, game.rounds?.[level]))) {
     throw new Error('Invalid saved game');
   }
+  if (game.version === 1) {
+    if (LEVELS[game.level].size === 6) throw new Error('Invalid saved game');
+    const { lastLevels, rewards, rounds } = newGame();
+    if (LEVELS[game.level].size === 9) lastLevels[9] = game.level;
+    for (const level of Object.keys(rounds)) {
+      if (LEVELS[level].size !== 6) rounds[level] = game.rounds[level];
+    }
+    return { ...game, version: 2, lastLevels, rewards, rounds };
+  }
+  if (LEVELS[game.lastLevels?.[6]]?.size !== 6 || LEVELS[game.lastLevels?.[9]]?.size !== 9 ||
+    !validRewards(game.rewards)) throw new Error('Invalid saved game');
   return game;
 }
 
@@ -79,14 +94,15 @@ export function undoEdit(round) {
   return index;
 }
 
-export function awardCompletion(game, level, solution) {
+export function awardCompletion(game, level, solution, at = Date.now()) {
   const round = game.rounds[level];
   if (round.award || !solution.every((value, i) => value === round.values[i])) return false;
   const previouslyLocked = STICKERS.filter(({ field, target }) => game[field] < target);
   round.award = Math.max(1, LEVELS[level].points - round.hints * 3);
   game.score += round.award;
   game.wins += 1;
-  if (level === 'hard') game.hardWins += 1;
+  if (level === 'hard' || level === 'hard6') game.hardWins += 1;
+  recordCompletion(game.rewards, round.id, round.award, at);
   round.unlocked = previouslyLocked.filter(({ field, target }) => game[field] >= target).map(({ name }) => name);
   round.undo = [];
   return true;
