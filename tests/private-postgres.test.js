@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { privateApi } from '../private/client.js';
 import { dayMs, games, shanghaiDate } from '../private/events.js';
+import { postgresConnection } from '../private/postgres-connection.js';
 import { migratePostgres } from '../private/postgres-migrate.js';
 import { roles } from '../private/seed.js';
 import { privateServer } from '../private/server.js';
@@ -14,11 +18,13 @@ import { openPostgresStore } from '../private/store.js';
 const databaseUrl = process.env.PRIVATE_TEST_PG_URL;
 const migrationUrl = process.env.PRIVATE_TEST_PG_OWNER_URL;
 const appRole = process.env.PRIVATE_TEST_PG_APP_ROLE;
+const caFile = process.env.PRIVATE_TEST_PG_CA_FILE;
+const adminUrl = process.env.PRIVATE_TEST_PG_ADMIN_URL;
 const skip = !databaseUrl && 'run npm run private:test:postgres for a disposable local cluster';
 const startTime = Date.parse('2026-12-05T15:58:00.000Z');
 const parentPath = profile => '/profiles/' + profile;
 const timeline = '?from=2026-12-05&to=2026-12-06';
-const migrate = schema => migratePostgres({ migrationUrl, appRole, schema });
+const migrate = schema => migratePostgres({ migrationUrl, appRole, schema, caFile });
 const secret = value => value.repeat(64);
 const event = (round_id, event_id, seq, occurred_at_utc, extra = {}) => ({
   round_id, event_id, seq, occurred_at_utc, phase: 'practice', category: 'play',
@@ -38,10 +44,10 @@ test('PostgreSQL migration is repeatable and API roles have no private schema ac
   const { default: pg } = await import('pg');
   const schema = 'family_private_acl';
   await assert.rejects(migrate('public'), /dedicated private/);
-  await assert.rejects(migratePostgres({ migrationUrl, appRole: 'anon', schema }), /dedicated server-only role/);
+  await assert.rejects(migratePostgres({ migrationUrl, appRole: 'anon', schema, caFile }), /dedicated server-only role/);
   await migrate(schema);
-  const config = { databaseUrl, schema };
-  await assert.rejects(openPostgresStore({ databaseUrl: migrationUrl, schema }), /dedicated restricted/);
+  const config = { databaseUrl, schema, caFile };
+  await assert.rejects(openPostgresStore({ databaseUrl: migrationUrl, schema, caFile }), /dedicated restricted/);
   const store = await openPostgresStore(config);
   try {
     const first = await store.createFamily(roles[0].username, roles[0].password);
@@ -51,9 +57,15 @@ test('PostgreSQL migration is repeatable and API roles have no private schema ac
     await assert.rejects(store.sql.exec('DELETE FROM families'), { code: '42501' });
   } finally { await store.close(); }
 
-  const owner = new pg.Client({ connectionString: migrationUrl });
+  const owner = new pg.Client(postgresConnection(adminUrl, 'test admin', { caFile }));
+
   await owner.connect();
   try {
+    const { rows } = await owner.query('SELECT version FROM ' + schema + '.schema_migrations');
+    assert.deepEqual(rows, [{ version: '001-initial.sql' }]);
+    const { rows: [tls] } = await owner.query('SELECT ssl, version FROM pg_stat_ssl WHERE pid = pg_backend_pid()');
+    assert.equal(tls.ssl, true);
+    assert.match(tls.version, /^TLSv1\.[23]$/);
     for (const role of ['anon', 'authenticated', 'authenticator', 'service_role']) {
       await owner.query('SET ROLE ' + role);
       const { rows: [rights] } = await owner.query('SELECT has_schema_privilege($1, $2) AS usage', [schema, 'USAGE']);
@@ -69,7 +81,7 @@ test('paired devices return original IDs for all five games on two Shanghai days
   const schema = 'family_private_pairing';
   await migrate(schema);
   let now = startTime;
-  const store = await openPostgresStore({ databaseUrl, schema }, () => now);
+  const store = await openPostgresStore({ databaseUrl, schema, caFile }, () => now);
   t.after(() => store.close());
   const [alpha, beta] = await Promise.all(roles.map(role => store.createFamily(role.username, role.password)));
   const client = await listen(t, store);
@@ -125,7 +137,7 @@ test('paired devices return original IDs for all five games on two Shanghai days
 test('independent pools serialize quotas and rollback event batches', { skip }, async t => {
   const schema = 'family_private_concurrency';
   await migrate(schema);
-  const config = { databaseUrl, schema };
+  const config = { databaseUrl, schema, caFile };
   const [left, right] = await Promise.all([openPostgresStore(config, () => startTime), openPostgresStore(config, () => startTime)]);
   t.after(() => Promise.all([left.close(), right.close()]));
   const a = await listen(t, left);
@@ -151,7 +163,7 @@ test('independent pools serialize quotas and rollback event batches', { skip }, 
 test('production flags persist approved retention across restarts and keep observation markers until deletion', { skip }, async t => {
   const schema = 'family_private_policy';
   await migrate(schema);
-  const config = { databaseUrl, schema };
+  const config = { databaseUrl, schema, caFile };
   let now = startTime;
   let store = await openPostgresStore(config, () => now, { production: true, retentionDays: 8 });
   t.after(() => store?.close());
@@ -204,7 +216,7 @@ async function startPrivateDev(t, env) {
 test('private:dev migrates and seeds synthetic mode only', { skip }, async t => {
   const env = { ...process.env, PRIVATE_STORE_DRIVER: 'postgres', PRIVATE_STORE_PG_SCHEMA: 'family_private_dev',
     PRIVATE_STORE_HOST: '127.0.0.1', PRIVATE_STORE_PORT: '0', PRIVATE_STORE_DATABASE_URL: databaseUrl,
-    PRIVATE_STORE_PG_MIGRATION_URL: migrationUrl, PRIVATE_STORE_MODE: 'synthetic' };
+    PRIVATE_STORE_PG_MIGRATION_URL: migrationUrl, PRIVATE_STORE_MODE: 'synthetic', PRIVATE_STORE_PG_CA_FILE: caFile };
   delete env.PRIVATE_STORE_INIT_PARENT_FILE;
   delete env.PRIVATE_STORE_APPROVED_RETENTION_DAYS;
   delete env.PRIVATE_STORE_TLS_CERT;
@@ -214,11 +226,117 @@ test('private:dev migrates and seeds synthetic mode only', { skip }, async t => 
   const parent = privateApi({ base, token: grant.token });
   assert.equal((await parent('/profiles'))[0].consent, 0);
 
-  const production = { ...env, PRIVATE_STORE_MODE: 'production', PRIVATE_STORE_PG_SCHEMA: 'family_private_dev_flags' };
-  delete production.PRIVATE_STORE_PG_MIGRATION_URL;
-  await migrate(production.PRIVATE_STORE_PG_SCHEMA);
-  const productionBase = await startPrivateDev(t, production);
-  const api = privateApi({ base: productionBase });
+});
+
+function productionEnv(schema) {
+  const env = {
+    ...process.env, PRIVATE_STORE_DRIVER: 'postgres', PRIVATE_STORE_MODE: 'production',
+    PRIVATE_STORE_PG_SCHEMA: schema, PRIVATE_STORE_HOST: '127.0.0.1', PRIVATE_STORE_PORT: '0',
+    PRIVATE_STORE_DATABASE_URL: databaseUrl.replace('@127.0.0.1:', '@localhost:') + '?sslmode=verify-full',
+    PRIVATE_STORE_PG_CA_FILE: caFile, PGSSLMODE: 'disable',
+  };
+  for (const key of ['PRIVATE_STORE_PG_MIGRATION_URL', 'PRIVATE_STORE_APPROVED_RETENTION_DAYS',
+    'PRIVATE_STORE_TLS_CERT', 'PRIVATE_STORE_TLS_KEY', 'PRIVATE_STORE_INIT_PARENT_FILE']) delete env[key];
+  return env;
+}
+
+async function rejectedStartup(env, reason) {
+  const child = spawn(process.execPath, ['--no-warnings', 'scripts/private-dev.mjs'],
+    { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '';
+  child.stdout.setEncoding('utf8').on('data', text => stdout += text);
+  child.stderr.setEncoding('utf8').on('data', text => stderr += text);
+  const timeout = setTimeout(() => child.kill(), 10_000);
+  try {
+    const [code] = await once(child, 'close');
+    assert.equal(code, 1, 'startup must fail before opening a listener');
+    assert.equal(stdout, '');
+    assert.equal(stderr, 'Private PostgreSQL startup failed: ' + reason + '\n');
+  } finally { clearTimeout(timeout); }
+}
+
+test('production PostgreSQL bootstraps one mode-0600 parent and keeps collection off', { skip }, async t => {
+  const schema = 'family_private_initial_parent';
+  await migrate(schema);
+  const env = productionEnv(schema);
+  const directory = await mkdtemp(join(tmpdir(), 'sudoku-first-parent-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'parent.json');
+  const first = { username: 'fixture-parent', password: 'Fixture-Only-Setup-Password' };
+  const initEnv = { ...env, PRIVATE_STORE_INIT_PARENT_FILE: file };
+  const modeError = 'Provide a regular mode-0600 PRIVATE_STORE_INIT_PARENT_FILE for first setup';
+  await rejectedStartup(env, modeError);
+  await writeFile(file, JSON.stringify(first), { mode: 0o640 });
+  await chmod(file, 0o640);
+  await rejectedStartup(initEnv, modeError);
+  await chmod(file, 0o600);
+  await writeFile(file, JSON.stringify({ ...first, username: 'synthetic-disallowed' }));
+  await rejectedStartup(initEnv, 'Invalid first parent credentials');
+  await writeFile(file, JSON.stringify({ ...first, password: 'too-short' }));
+  await rejectedStartup(initEnv, 'Invalid first parent credentials');
+  await writeFile(file, JSON.stringify(first));
+
+  const base = await startPrivateDev(t, initEnv);
+  const api = privateApi({ base });
   assert.deepEqual(await api('/policy'), { production: true, retentionDays: null, collectionEnabled: false });
+  await assert.rejects(api('/profiles'), { status: 401 });
   await assert.rejects(api('/login', 'POST', roles[0]), { message: 'invalid_credentials' });
+  const session = await api('/login', 'POST', first);
+  const parent = privateApi({ base, token: session.token });
+  const profiles = await parent('/profiles');
+  assert.equal(profiles.length, 1);
+  assert.equal(profiles[0].consent, 0);
+  const path = parentPath(profiles[0].id);
+  await assert.rejects(parent(path + '/consent', 'PUT', { enabled: true }), { message: 'collection_disabled' });
+  await assert.rejects(parent(path + '/game-session', 'POST'), { message: 'collection_disabled' });
+  await assert.rejects(parent(path + '/paired-device', 'POST', { device_secret: secret('f') }),
+    { message: 'collection_disabled' });
+  await rejectedStartup(initEnv, 'Remove PRIVATE_STORE_INIT_PARENT_FILE after first setup');
+
+  await rm(file);
+  const restart = privateApi({ base: await startPrivateDev(t, env) });
+  assert.ok((await restart('/login', 'POST', first)).token);
+});
+
+test('production startup rejects TLS, authentication, application privilege and exposure failures', { skip }, async t => {
+  const schema = 'family_private_startup_checks';
+  await migrate(schema);
+  const env = productionEnv(schema);
+  for (const mode of ['disable', 'no-verify', 'require', 'verify-ca']) {
+    await rejectedStartup({ ...env, PRIVATE_STORE_DATABASE_URL: databaseUrl + '?sslmode=' + mode },
+      'PRIVATE_STORE_DATABASE_URL requires a PostgreSQL URL with user, password, host and database (only sslmode=verify-full is allowed)');
+  }
+  await rejectedStartup({ ...env, PRIVATE_STORE_PG_CA_FILE: '' }, 'PostgreSQL TLS certificate trust verification failed');
+  await rejectedStartup({ ...env, PRIVATE_STORE_DATABASE_URL: databaseUrl.replace('@127.0.0.1:', '@[::1]:') },
+    'PostgreSQL TLS hostname verification failed');
+  const wrong = new URL(databaseUrl);
+  wrong.password = 'incorrect-synthetic-password';
+  await rejectedStartup({ ...env, PRIVATE_STORE_DATABASE_URL: wrong.href }, 'PostgreSQL authentication failed');
+  await rejectedStartup({ ...env, PRIVATE_STORE_DATABASE_URL: adminUrl }, 'Use the dedicated restricted PostgreSQL application role');
+
+  const { default: pg } = await import('pg');
+  const admin = new pg.Client(postgresConnection(adminUrl, 'test admin', { caFile }));
+  await admin.connect();
+  t.after(() => admin.end());
+  const families = schema + '.families';
+  await admin.query(`GRANT DELETE ON ${families} TO ${appRole}`);
+  await rejectedStartup(env, 'The PostgreSQL application role has incorrect private table privileges');
+  await admin.query(`REVOKE DELETE ON ${families} FROM ${appRole}`);
+  await admin.query(`GRANT SELECT (username) ON ${families} TO authenticated`);
+  await rejectedStartup(env, 'Public or Data API roles have private schema or object privileges');
+  await migrate(schema);
+  await admin.query(`GRANT USAGE ON SCHEMA ${schema} TO PUBLIC`);
+  await rejectedStartup(env, 'Public or Data API roles have private schema or object privileges');
+  await migrate(schema);
+  await admin.query(`ALTER ROLE anon NOINHERIT; GRANT ${appRole} TO anon`);
+  try {
+    await rejectedStartup(env, 'Public or Data API roles have private schema or object privileges');
+  } finally { await admin.query(`REVOKE ${appRole} FROM anon`); }
+  await admin.query(`ALTER ROLE authenticator SET pgrst.db_schemas = 'public, ${schema}'`);
+  try {
+    await rejectedStartup(env, 'Remove the private schema from PostgREST Exposed schemas');
+    await assert.rejects(migrate(schema), /Remove the private schema/);
+  } finally {
+    await admin.query('ALTER ROLE authenticator RESET pgrst.db_schemas');
+  }
 });

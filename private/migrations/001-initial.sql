@@ -1,4 +1,4 @@
--- Applied by postgres-migrate.js inside the dedicated private schema.
+-- Baseline private schema. Add a new migration for subsequent changes.
 -- Canonical ISO timestamps and serialized event JSON stay TEXT so replay
 -- comparisons and exports retain the same representation as SQLite.
 CREATE TABLE IF NOT EXISTS retention_policy (

@@ -1,9 +1,10 @@
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { openPostgresStore, openStore } from '../private/store.js';
-import { localPostgresUrl } from '../private/sql-session.js';
+import { postgresConnection, postgresSetupMessage, PostgresSetupError } from '../private/postgres-connection.js';
+import { id } from '../private/events.js';
 import { migratePostgres } from '../private/postgres-migrate.js';
 import { seedSynthetic } from '../private/seed.js';
 import { privateListener, privateServer } from '../private/server.js';
@@ -28,6 +29,34 @@ if (retentionDays !== null && (!Number.isInteger(retentionDays) || retentionDays
 const options = { production, retentionDays };
 const credentials = process.env.PRIVATE_STORE_INIT_PARENT_FILE;
 
+function initializeParent(existing) {
+  if (existing) {
+    if (credentials) throw new PostgresSetupError('Remove PRIVATE_STORE_INIT_PARENT_FILE after first setup');
+    return;
+  }
+  const fileError = 'Provide a regular mode-0600 PRIVATE_STORE_INIT_PARENT_FILE for first setup';
+  if (!credentials) throw new PostgresSetupError(fileError);
+  let fd;
+  let contents;
+  try {
+    fd = openSync(credentials, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || (stat.mode & 0o7777) !== 0o600 || stat.size > 4096) throw new Error();
+    contents = readFileSync(fd, 'utf8');
+  } catch {
+    throw new PostgresSetupError(fileError);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  let initial;
+  try { initial = JSON.parse(contents); } catch { /* Report an error without the file contents. */ }
+  if (!id(initial?.username) || /^synthetic-/i.test(initial.username) || typeof initial.password !== 'string' ||
+      initial.password.length < 16 || initial.password.length > 128) {
+    throw new PostgresSetupError('Invalid first parent credentials');
+  }
+  return initial;
+}
+
 function openSqlite() {
   const directory = process.env.PRIVATE_STORE_DIR ?? (production ? null : join(homedir(), ".local", "share", "sudoku-private-synthetic"));
   if (!directory) throw new Error("Provide a dedicated PRIVATE_STORE_DIR for production");
@@ -37,14 +66,10 @@ function openSqlite() {
   const marker = 1397966672;
   let initial;
   if (production && !existsSync(filename)) {
-    if (!credentials || (statSync(credentials).mode & 0o077)) throw new Error("Provide a mode-0600 PRIVATE_STORE_INIT_PARENT_FILE for first setup");
-    initial = JSON.parse(readFileSync(credentials, "utf8"));
-    if (typeof initial.username !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(initial.username) ||
-        /^synthetic-/i.test(initial.username) || typeof initial.password !== "string" ||
-        initial.password.length < 16 || initial.password.length > 128) throw new Error("Invalid first parent credentials");
+    initial = initializeParent(false);
     closeSync(openSync(filename, "wx", 0o600));
   } else if (production) {
-    if (credentials) throw new Error("Remove PRIVATE_STORE_INIT_PARENT_FILE after first setup");
+    initializeParent(true);
     const probe = new DatabaseSync(filename, { readOnly: true });
     try {
       if (probe.prepare("PRAGMA application_id").get().application_id !== marker) throw new Error("Expected initialized production database");
@@ -62,38 +87,49 @@ function openSqlite() {
 }
 
 async function openPostgres() {
-  if (credentials) throw new Error('PostgreSQL preparation does not provision production parents');
-  const database = localPostgresUrl(process.env.PRIVATE_STORE_DATABASE_URL, 'PRIVATE_STORE_DATABASE_URL');
-  const schema = process.env.PRIVATE_STORE_PG_SCHEMA;
+  const { PRIVATE_STORE_DATABASE_URL: databaseUrl, PRIVATE_STORE_PG_SCHEMA: schema,
+    PRIVATE_STORE_PG_MIGRATION_URL: migrationUrl, PRIVATE_STORE_PG_CA_FILE: caFile } = process.env;
   if (!production) {
-    const migration = localPostgresUrl(process.env.PRIVATE_STORE_PG_MIGRATION_URL, 'PRIVATE_STORE_PG_MIGRATION_URL');
-    if (migration.host !== database.host || migration.pathname !== database.pathname) {
-      throw new Error('Migration and application URLs must target the same synthetic database');
+    if (credentials) throw new PostgresSetupError('Initial parent credentials require production mode');
+    const database = postgresConnection(databaseUrl, 'PRIVATE_STORE_DATABASE_URL', { caFile });
+    const migration = postgresConnection(migrationUrl, 'PRIVATE_STORE_PG_MIGRATION_URL', { caFile });
+    if (migration.port !== database.port || migration.database !== database.database) {
+      throw new PostgresSetupError('Migration and application URLs must target the same synthetic database');
     }
-    await migratePostgres({ schema, appRole: decodeURIComponent(database.username), migrationUrl: migration.href });
+    await migratePostgres({ schema, appRole: database.user, migrationUrl, caFile });
   }
-  return openPostgresStore({ schema, databaseUrl: database.href }, Date.now, options);
+  return openPostgresStore({ schema, databaseUrl, caFile }, Date.now, { ...options, initializeParent });
 }
 
-const store = driver === 'postgres' ? await openPostgres() : openSqlite();
-try {
-  if (!production) await seedSynthetic(store);
-  await store.prune();
-} catch (error) {
-  await store.close();
-  throw error;
+async function start() {
+  const store = driver === 'postgres' ? await openPostgres() : openSqlite();
+  try {
+    if (!production) await seedSynthetic(store);
+    await store.prune();
+  } catch (error) {
+    await store.close();
+    throw error;
+  }
+  const port = Number(process.env.PRIVATE_STORE_PORT ?? 4785);
+  const server = privateServer(store, { host, tls });
+  server.listen(port, host, () => {
+    console.log(`${production ? 'Production' : 'Synthetic'} private store: ${tls ? 'https' : 'http'}://${host}:${server.address().port}/`);
+  });
+  const cleanup = setInterval(async () => {
+    try { await store.prune(); }
+    catch { console.error('Private store retention cleanup failed'); }
+  }, 60 * 60000);
+  cleanup.unref();
+  server.on('close', () => {
+    clearInterval(cleanup);
+    void store.close();
+  });
 }
-const port = Number(process.env.PRIVATE_STORE_PORT ?? 4785);
-const server = privateServer(store, { host, tls });
-server.listen(port, host, () => {
-  console.log(`${production ? 'Production' : 'Synthetic'} private store: ${tls ? 'https' : 'http'}://${host}:${server.address().port}/`);
-});
-const cleanup = setInterval(async () => {
-  try { await store.prune(); }
-  catch { console.error('Private store retention cleanup failed'); }
-}, 60 * 60000);
-cleanup.unref();
-server.on('close', () => {
-  clearInterval(cleanup);
-  void store.close();
-});
+
+try {
+  await start();
+} catch (error) {
+  if (driver !== 'postgres') throw error;
+  console.error('Private PostgreSQL startup failed: ' + postgresSetupMessage(error));
+  process.exitCode = 1;
+}

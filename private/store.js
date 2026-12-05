@@ -26,13 +26,13 @@ export function openStore(filename, clock = Date.now, options) {
   catch (error) { sql.close(); throw error; }
 }
 
-export async function openPostgresStore({ databaseUrl, schema = 'family_private' }, clock = Date.now, options) {
-  const sql = await postgresSession({ databaseUrl, schema });
+export async function openPostgresStore({ databaseUrl, schema = 'family_private', caFile }, clock = Date.now, options) {
+  const sql = await postgresSession({ databaseUrl, schema, caFile, production: options?.production });
   try { return await createStore(sql, clock, options); }
   catch (error) { await sql.close(); throw error; }
 }
 
-function createStore(sqlSession, clock, { production = false, retentionDays = production ? null : 14 } = {}) {
+function createStore(sqlSession, clock, { production = false, retentionDays = production ? null : 14, initializeParent } = {}) {
   if (retentionDays !== null && (!Number.isInteger(retentionDays) || retentionDays < 8 || retentionDays > 365)) {
     throw new Error("Retention must be an explicitly approved integer from 8 to 365 days");
   }
@@ -573,6 +573,11 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
   }));
 
   return sqlSession.access(flow(function* initialize() {
+    if (production && initializeParent) {
+      const existing = yield get('SELECT 1 FROM families LIMIT 1');
+      const first = initializeParent(Boolean(existing));
+      if (first) yield createFamily(first.username, first.password);
+    }
     if (production && collectionEnabled) {
       yield transaction(flow(function* () {
         yield pruneRounds(Math.min((yield approvedDays()) ?? retentionDays, retentionDays));

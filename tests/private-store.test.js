@@ -16,11 +16,12 @@ let fixtureNumber = 0;
 
 async function fixture(t) {
   const directory = databaseUrl ? null : mkdtempSync(join(tmpdir(), 'private-synthetic-'));
-  const config = databaseUrl && { databaseUrl, schema: 'family_private_contract_' + ++fixtureNumber };
+  const config = databaseUrl && { databaseUrl, caFile: process.env.PRIVATE_TEST_PG_CA_FILE, schema: 'family_private_contract_' + ++fixtureNumber };
   const file = directory && join(directory, 'test.sqlite');
   if (config) await migratePostgres({
     appRole: process.env.PRIVATE_TEST_PG_APP_ROLE,
     migrationUrl: process.env.PRIVATE_TEST_PG_OWNER_URL,
+    caFile: process.env.PRIVATE_TEST_PG_CA_FILE,
     schema: config.schema,
   });
   let now = Date.parse('2026-12-05T15:59:00.000Z');

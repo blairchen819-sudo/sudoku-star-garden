@@ -16,7 +16,7 @@ async function verify(engine) {
   let dayOffset = 0;
   const started = Date.now();
   const clock = () => date + Date.now() - started + dayOffset;
-  const store = databaseUrl ? await openPostgresStore({ databaseUrl, schema: 'family_private_browser' }, clock)
+  const store = databaseUrl ? await openPostgresStore({ databaseUrl, schema: 'family_private_browser', caFile: process.env.PRIVATE_TEST_PG_CA_FILE }, clock)
     : openStore(':memory:', clock);
   const { profile } = await store.createFamily('synthetic-home', 'test-fixture');
   const server = privateServer(store);
@@ -216,8 +216,10 @@ async function verify(engine) {
       }
       const final = (await query()).events;
       assert.deepEqual(final, rows);
+      const transport = await store.sql.get('SELECT ssl, version FROM pg_stat_ssl WHERE pid = pg_backend_pid()');
+      if (process.env.PRIVATE_TEST_PG_CA_FILE) assert.equal(transport.ssl, true);
       await writeFile(new URL('postgres-' + engine + '.json', output), JSON.stringify({
-        engine, database: 'local synthetic PostgreSQL', parentLogin: true, consent: true, paired: true,
+        engine, database: 'local synthetic PostgreSQL', databaseTls: transport.ssl ? transport.version : null, parentLogin: true, consent: true, paired: true,
         privateListenerStopped: true, publicGameOfflineFromPrivateServer: true,
         reconnectedAndDrained: true, checkedIdempotentEvents: queued.length, games: [...games.keys()],
       }, null, 2) + '\n');
