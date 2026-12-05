@@ -22,4 +22,4 @@ RESUME_BROWSER=webkit PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts
 
 既有 `scripts/lobby-browser-check.mjs` 第 140 行假定返回大厅后小侦探会结束并允许重新开局，与本次续局要求冲突。该脚本在本次派工允许路径之外，新脚本覆盖这一流程。
 
-私库入口 `private/game-link.js` 仍在加载大厅前联网校验授权，并主动把尚未结束的三款游戏记为 `reload`。私库入口续局依赖该文件的授权与加载流程调整，本次派工禁止修改 `private/**`。本次未提交、未发布。
+私库入口 `private/game-link.js` 在最终候选中已改为：授权仍验证且页面资产可加载时，可用当前标签缓存的额度恢复既有快照，不再在加载时主动记 `reload` 结束。新开局仍需在线授权。详见 `docs/private-acceptance-fix.md`。公共大厅续局证据仍以本文件与 `scripts/new-games-resume-browser.mjs` 为准。
