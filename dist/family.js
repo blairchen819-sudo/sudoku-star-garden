@@ -1,4 +1,4 @@
-import { newDino, validSettings } from './dino.js';
+import { newDino, normalizeDino } from './dino.js';
 import { readSave } from './progress.js';
 
 export const FAMILY_SAVE_KEY = 'sudoku-star-garden-v6';
@@ -17,10 +17,12 @@ export function readFamily(raw, legacy) {
     }
     return { ...game, dino: newDino(), parent: { pin: null, failures: 0, retryAt: 0, attempt: null }, clockFloor: 0, wallFloor: 0 };
   }
-  if (!game.dino || !validSettings(game.dino.settings) || !game.parent ||
+  const dino = normalizeDino(game.dino);
+  if (!dino || !game.parent ||
     !Number.isSafeInteger(game.clockFloor) || game.clockFloor < 0 ||
     !Number.isSafeInteger(game.wallFloor) || game.wallFloor < 0) throw new Error('Invalid family save');
-  return game;
+  // Keep in-flight runs from older 9-card decks, but route later deals through the new banks.
+  return { ...game, dino };
 }
 
 // performance.now remains monotonic within a document. Across documents the

@@ -1,17 +1,42 @@
 import { allowance, currentQuestion, dinoAction, startDino } from './dino.js';
+import {
+  DINO_CARD_BY_ID, DINO_CARDS, DINO_CARD_TOTAL, cardImage, collectedCount, setCompanion,
+} from './dino-album.js';
 import { localId } from './family.js';
 import { monthKey } from './rewards.js';
 
 const get = id => document.getElementById(id);
+
+function prefersReducedMotion() {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+}
+
+function thumbNode(id, owned) {
+  const meta = cardImage(id);
+  if (owned && meta?.file) {
+    const image = document.createElement('img');
+    image.src = `./${meta.file}`;
+    image.alt = DINO_CARD_BY_ID[id].name;
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    return image;
+  }
+  const fallback = document.createElement('div');
+  fallback.className = 'fallback';
+  fallback.textContent = owned ? '在博物馆查看图片' : '？';
+  return fallback;
+}
 
 export function setupDino({ getDino, now, update, lockSettings }) {
   let visible = false;
   let busy = false;
   let ticking = false;
   let renderedQuestion = '';
+  let detailId = null;
   const cards = get('dino-cards');
   const notice = get('dino-notice');
   const result = get('dino-result');
+  const album = get('dino-album');
   const chooseSudoku = get('choose-sudoku');
   const chooseDino = get('choose-dino');
 
@@ -26,6 +51,7 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     const library = get('library-dialog');
     if (modal.open) modal.close();
     if (library.open) library.close();
+    if (album.open && !showDino) album.close();
     visible = showDino;
     get('sudoku').hidden = visible;
     get('dino').hidden = !visible;
@@ -46,6 +72,168 @@ export function setupDino({ getDino, now, update, lockSettings }) {
   chooseDino.addEventListener('click', () => choose(true));
   window.addEventListener('hashchange', () => setGame(location.hash === '#dino'));
 
+  function renderDraw(draw) {
+    const box = get('dino-draw');
+    const open = get('dino-open-from-result');
+    if (!draw) {
+      box.hidden = true;
+      open.hidden = true;
+      box.replaceChildren();
+      return;
+    }
+    const card = DINO_CARD_BY_ID[draw.id];
+    const media = document.createElement('div');
+    media.append(thumbNode(draw.id, true));
+    const copy = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = draw.first ? `发现了${card.name}！` : `又抽到${card.name}`;
+    const line = document.createElement('small');
+    line.textContent = draw.first
+      ? `首次收入图鉴 · 现在有 1 张`
+      : `重复卡 · 现在一共 ${draw.count} 张`;
+    const fact = document.createElement('small');
+    fact.textContent = card.fact;
+    copy.append(title, line, fact);
+    box.replaceChildren(media, copy);
+    box.hidden = false;
+    open.hidden = false;
+  }
+
+  function renderAlbumGrid() {
+    const dino = getDino();
+    const counts = dino.album?.counts || {};
+    get('dino-album-progress').textContent = `已收集 ${collectedCount(dino.album)} / ${DINO_CARD_TOTAL}`;
+    const grid = get('dino-album-grid');
+    grid.replaceChildren(...DINO_CARDS.map(card => {
+      const owned = Boolean(counts[card.id]);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'dino-album-card';
+      button.dataset.owned = String(owned);
+      button.addEventListener('click', () => showDetail(card.id));
+      const media = document.createElement('div');
+      media.className = 'dino-album-thumb';
+      media.append(thumbNode(card.id, owned));
+      const name = document.createElement('strong');
+      name.textContent = owned ? card.name : '未发现';
+      const meta = document.createElement('small');
+      meta.textContent = owned ? `${card.era} · ${card.diet} · ×${counts[card.id]}` : '结算后有机会抽到';
+      button.append(media, name, meta);
+      return button;
+    }));
+  }
+
+  function showDetail(id) {
+    detailId = id;
+    const dino = getDino();
+    const card = DINO_CARD_BY_ID[id];
+    const owned = Boolean(dino.album?.counts?.[id]);
+    const license = cardImage(id);
+    const panel = get('dino-album-detail');
+    panel.hidden = false;
+    const hero = document.createElement('div');
+    hero.className = 'dino-album-hero';
+    hero.append(thumbNode(id, owned));
+    const body = document.createElement('div');
+    const title = document.createElement('h3');
+    title.textContent = owned ? card.name : '还未发现';
+    const genus = document.createElement('small');
+    genus.textContent = owned && card.genus ? card.genus : '';
+    const traits = document.createElement('p');
+    traits.textContent = owned ? `${card.era} · ${card.diet} · ${card.region}` : '继续玩凑十，结算时会抽卡。';
+    const fact = document.createElement('p');
+    fact.textContent = owned ? card.fact : '';
+    const credit = document.createElement('small');
+    if (owned && license) {
+      credit.textContent = `插画：${license.author} · ${license.license}`;
+    } else if (owned) {
+      credit.textContent = '本地暂无同馆开放授权图，请到博物馆页面查看。';
+    }
+    const actions = document.createElement('div');
+    actions.className = 'dino-album-actions';
+    const museum = document.createElement('a');
+    museum.href = card.museumUrl;
+    museum.target = '_blank';
+    museum.rel = 'noopener noreferrer';
+    museum.textContent = owned && !license?.file ? '在博物馆查看图片' : '馆方详情';
+    actions.append(museum);
+    if (owned) {
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.textContent = dino.album.companion === id ? '当前陪玩' : '选作陪玩';
+      pick.disabled = dino.album.companion === id;
+      pick.addEventListener('click', () => {
+        update((game) => {
+          game.dino.album = setCompanion(game.dino.album, id);
+          return null;
+        }).then(() => {
+          renderAlbumGrid();
+          showDetail(id);
+          refresh();
+        });
+      });
+      actions.append(pick);
+    }
+    if (owned && license?.licenseUrl) {
+      const rights = document.createElement('a');
+      rights.href = license.licenseUrl;
+      rights.target = '_blank';
+      rights.rel = 'noopener noreferrer';
+      rights.textContent = '授权说明';
+      actions.append(rights);
+    }
+    body.append(title, genus, traits, fact, credit, actions);
+    panel.replaceChildren(hero, body);
+  }
+
+  function openAlbum(focusId) {
+    renderAlbumGrid();
+    if (focusId) showDetail(focusId);
+    else {
+      detailId = null;
+      get('dino-album-detail').hidden = true;
+      get('dino-album-detail').replaceChildren();
+    }
+    if (!album.open) album.showModal();
+  }
+
+  get('dino-album-open').addEventListener('click', () => openAlbum());
+  get('dino-album-close').addEventListener('click', () => album.close());
+  get('dino-open-from-result').addEventListener('click', () => {
+    const drawId = getDino().last?.draw?.id;
+    openAlbum(drawId);
+  });
+
+  function refreshTrail(run, at) {
+    const buddy = get('dino-trail-buddy');
+    const reduced = prefersReducedMotion();
+    buddy.dataset.reduced = String(reduced);
+    if (!run) {
+      buddy.style.left = '0%';
+      return;
+    }
+    const total = Math.max(1, run.settings.seconds * 1000);
+    const remain = Math.max(0, run.deadline - at);
+    const progress = 1 - remain / total;
+    buddy.style.left = `${Math.min(100, Math.max(0, progress * 100))}%`;
+    const companion = run && getDino().album?.companion;
+    if (companion && DINO_CARD_BY_ID[companion]) {
+      const license = cardImage(companion);
+      if (license?.file) {
+        buddy.replaceChildren();
+        const image = document.createElement('img');
+        image.src = `./${license.file}`;
+        image.alt = '';
+        image.width = 28;
+        image.height = 28;
+        image.style.width = '28px';
+        image.style.height = '28px';
+        image.style.objectFit = 'contain';
+        buddy.append(image);
+      } else buddy.textContent = '🦕';
+    } else buddy.textContent = '🦕';
+  }
+
   function refresh() {
     if (!visible) return;
     const dino = getDino();
@@ -58,21 +246,33 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     get('dino-lobby').hidden = Boolean(run);
     get('dino-play').hidden = !run;
     for (const id of ['dino-two', 'dino-three']) get(id).disabled = !available || busy || Boolean(run);
+    const companion = get('dino-companion');
+    if (!run && dino.album?.companion && DINO_CARD_BY_ID[dino.album.companion]) {
+      companion.hidden = false;
+      companion.textContent = `陪玩：${DINO_CARD_BY_ID[dino.album.companion].name}`;
+    } else {
+      companion.hidden = true;
+      companion.textContent = '';
+    }
     if (!run) {
       get('dino-limits').textContent = available
-        ? `每局 ${dino.settings.seconds} 秒，最多 ${dino.settings.questions} 题。`
+        ? `每局 ${dino.settings.seconds} 秒，最多 ${dino.settings.questions} 题。已收集 ${collectedCount(dino.album)} / ${DINO_CARD_TOTAL}。`
         : '今天的次数用完啦。明天再来玩，或去玩星星数独。';
       result.hidden = !dino.last;
       if (dino.last) {
-        const { score, base, bonus, reason, feedback, at } = dino.last;
+        const { score, base, bonus, reason, feedback, at: settledAt, draw } = dino.last;
         const headline = {
           time: '时间到啦！超时答题得 0 分。', ended: '这局结束啦！', completed: '这局玩完啦！', quota: '今天的题数用完啦！',
         }[reason];
         const summary = score
-          ? `本局 ${score} 分（基础 ${base} + 速度 ${bonus}），已记入 ${Number(monthKey(at).slice(-2))} 月积分。`
+          ? `本局 ${score} 分（基础 ${base} + 速度 ${bonus}），已记入 ${Number(monthKey(settledAt).slice(-2))} 月积分。`
           : '本局 0 分，下次再试试。';
         const message = [headline, reason !== 'time' ? feedback?.text : '', summary].filter(Boolean).join(' ');
-        if (result.textContent !== message) result.textContent = message;
+        get('dino-result-text').textContent = message;
+        renderDraw(draw);
+      } else {
+        get('dino-result-text').textContent = '';
+        renderDraw(null);
       }
       return;
     }
@@ -80,9 +280,10 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     const number = run.questions.length;
     const questionId = `${run.id}:${number}`;
     get('dino-position').textContent = `第 ${number} / ${run.settings.questions} 题 · 选 ${run.count} 张`;
-    get('dino-time').textContent = `剩 ${time} 秒`;
+    get('dino-time').textContent = `${time}`;
     get('dino-time').dataset.urgent = String(time <= 10);
     get('dino-score').textContent = `本局 ${run.score} 分`;
+    refreshTrail(run, at);
     const filled = question.selected.length === run.count;
     const pieces = question.selected.map(index => question.cards[index]);
     while (pieces.length < run.count) pieces.push('□');
@@ -106,8 +307,6 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     const feedbackText = time ? run.feedback?.text ?? '再点一下选过的牌，就能换一张。' : '时间到啦，正在结算。';
     if (feedback.textContent !== feedbackText) feedback.textContent = feedbackText;
     feedback.dataset.kind = run.feedback?.kind ?? '';
-    // Keep the submission control operable until settlement so a tap racing
-    // expiry is handled by the transaction, where it can explain the zero.
     get('dino-submit').disabled = question.selected.length !== run.count;
     get('dino-next').disabled = !time;
     get('dino-next').textContent = number === run.settings.questions ? '完成这局' : '下一题';
@@ -136,11 +335,10 @@ export function setupDino({ getDino, now, update, lockSettings }) {
 
   function start(count) {
     const id = `dino:${localId()}`;
-    const offset = crypto.getRandomValues(new Uint32Array(1))[0] % 9;
     return act((game, at, rollback) => {
       if (!visible) return null;
       if (rollback) return '设备时间往回调了。请家长核对时间，再来开局。';
-      return startDino(game.dino, count, at, id, offset);
+      return startDino(game.dino, count, at, id);
     });
   }
 
@@ -166,5 +364,5 @@ export function setupDino({ getDino, now, update, lockSettings }) {
   window.addEventListener('focus', syncTimer);
   document.addEventListener('visibilitychange', syncTimer);
   setGame(location.hash === '#dino');
-  return { refresh };
+  return { refresh, openAlbum };
 }

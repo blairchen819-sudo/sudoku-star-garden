@@ -1,0 +1,242 @@
+{
+  "triceratops": {
+    "file": "media/dino/triceratops.webp",
+    "author": "TotalDino",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Triceratops_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/triceratops.html"
+  },
+  "stegosaurus": {
+    "file": "media/dino/stegosaurus.webp",
+    "author": "TotalDino",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Stegosaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/stegosaurus.html"
+  },
+  "ankylosaurus": {
+    "file": "media/dino/ankylosaurus.webp",
+    "author": "TotalDino",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Ankylosaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/ankylosaurus.html"
+  },
+  "parasaurolophus": {
+    "file": "media/dino/parasaurolophus.webp",
+    "author": "TotalDino",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Parasaurolophus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/parasaurolophus.html"
+  },
+  "brachiosaurus": {
+    "file": "media/dino/brachiosaurus.webp",
+    "author": "TotalDino",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Brachiosaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/brachiosaurus.html"
+  },
+  "diplodocus": {
+    "file": "media/dino/diplodocus.webp",
+    "author": "TotalDino",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Diplodocus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/diplodocus.html"
+  },
+  "apatosaurus": {
+    "file": "media/dino/apatosaurus.webp",
+    "author": "TotalDino",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Apatosaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/apatosaurus.html"
+  },
+  "iguanodon": {
+    "file": "media/dino/iguanodon.webp",
+    "author": "Davide Bonadonna",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Iguanodon_bernissartensis_(Davide_Bonadonna,_cropped).png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/iguanodon.html"
+  },
+  "maiasaura": {
+    "file": "media/dino/maiasaura.webp",
+    "author": "TotalDino",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Maiasaura_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/maiasaura.html"
+  },
+  "velociraptor": {
+    "file": "media/dino/velociraptor.webp",
+    "author": "TotalDino",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Velociraptor_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/velociraptor.html"
+  },
+  "kentrosaurus": {
+    "file": "media/dino/kentrosaurus.webp",
+    "author": "TotalDino",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Kentrosaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/Kentrosaurus.html"
+  },
+  "edmontosaurus": {
+    "file": "media/dino/edmontosaurus.webp",
+    "author": "Connor Ashbridge",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Edmontosaurus_annectens.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/edmontosaurus.html"
+  },
+  "styracosaurus": {
+    "file": "media/dino/styracosaurus.webp",
+    "author": "TotalDino",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Styracosaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/styracosaurus.html"
+  },
+  "carnotaurus": {
+    "file": "media/dino/carnotaurus.webp",
+    "author": "TotalDino",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Carnotaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/carnotaurus.html"
+  },
+  "tyrannosaurus": {
+    "file": "media/dino/tyrannosaurus.webp",
+    "author": "myfavoritedinosaur.com and LadyofHats",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Tyrannosaurus_Rex_colored.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/tyrannosaurus.html"
+  },
+  "protoceratops": {
+    "file": "media/dino/protoceratops.webp",
+    "author": "PaleoNeolitic",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Protoceratops_hellenikorhinus_Restoration.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/protoceratops.html"
+  },
+  "allosaurus": {
+    "file": "media/dino/allosaurus.webp",
+    "author": "DataBase Center for Life Science (DBCLS)",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:202009_Allosaurus_fragilis.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/allosaurus.html"
+  },
+  "psittacosaurus": {
+    "file": "media/dino/psittacosaurus.webp",
+    "author": "TotalDino",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Psittacosaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/psittacosaurus.html"
+  },
+  "pachycephalosaurus": {
+    "file": "media/dino/pachycephalosaurus.webp",
+    "author": "DataBase Center for Life Science (DBCLS)",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:202004_Pachycephalosaurus_wyomingensis.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/pachycephalosaurus.html"
+  },
+  "lambeosaurus": {
+    "file": "media/dino/lambeosaurus.webp",
+    "author": "TotalDino",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Lambeosaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/lambeosaurus.html"
+  },
+  "coelophysis": {
+    "file": "media/dino/coelophysis.webp",
+    "author": "TotalDino",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Coelophysis_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/coelophysis.html"
+  },
+  "plateosaurus": {
+    "file": "media/dino/plateosaurus.webp",
+    "author": "TotalDino",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Plateosaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/plateosaurus.html"
+  },
+  "dilophosaurus": {
+    "file": "media/dino/dilophosaurus.webp",
+    "author": "Petr Menshikov",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Dilophosaurus_2020.jpg",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/dilophosaurus.html"
+  },
+  "microraptor": {
+    "file": "media/dino/microraptor.webp",
+    "author": "Fred Wierum",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Microraptor_Restoration_(cropped).png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/microraptor.html"
+  },
+  "sinornithosaurus": {
+    "file": "media/dino/sinornithosaurus.webp",
+    "author": "Michael B. H. (FunkMonk)",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Sinornithosaurus_(flipped).jpg",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/sinornithosaurus.html"
+  },
+  "mamenchisaurus": {
+    "file": "media/dino/mamenchisaurus.webp",
+    "author": "TotalDino",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Mamenchisaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/mamenchisaurus.html"
+  },
+  "baryonyx": {
+    "file": "media/dino/baryonyx.webp",
+    "author": "Andrey Atuchin",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Baryonyx_Andrey_Atuchin.jpg",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/baryonyx.html"
+  },
+  "therizinosaurus": {
+    "file": "media/dino/therizinosaurus.webp",
+    "author": "PaleoNeolitic",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Therizinosaurus_Restoration.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/therizinosaurus.html"
+  },
+  "spinosaurus": {
+    "file": "media/dino/spinosaurus.webp",
+    "author": "TotalDino",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Spinosaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/spinosaurus.html"
+  },
+  "argentinosaurus": {
+    "file": "media/dino/argentinosaurus.webp",
+    "author": "TotalDino",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "imageSource": "https://commons.wikimedia.org/wiki/File:Argentinosaurus_TD.png",
+    "factSource": "https://www.nhm.ac.uk/discover/dino-directory/argentinosaurus.html"
+  }
+}

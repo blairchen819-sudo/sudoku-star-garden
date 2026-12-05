@@ -36,9 +36,9 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory dist
 
 ## 恐龙凑十
 
-选「入门」用两张牌凑成 10，选「进阶」用三张。先说出想法，点够牌，再点「确定这组牌」。可以再找同题的另一组，或点「下一题」。同一张牌只能选一次，有两张相同数字的实体牌时可以各选一张。相同数字组合调换顺序或换同数字的牌仍是同一个答案。
+选「入门」用两张牌凑成 10，选「进阶」用三张。先说出想法，点够牌，再点「确定这组牌」。可以再找同题的另一组，或点「下一题」。同一张牌只能选一次，有两张相同数字的实体牌时可以各选一张。相同数字组合调换顺序或换同数字的牌仍是同一个答案。入门与进阶题库各 120 题，本机按档洗牌出题；刷新或切换游戏会接回原局。
 
-每个新答案得 10 分。若发题后已用 `t` 秒，速度分是 `max(0, 5 − floor(t / 2))`，从 5 分降到 0 分。错误、重复和超时提交都得 0 分。时间到、结束或玩完时整局只结算一次。题量和开局次数按北京时间日期计算，显示到页面即用掉一题。刷新、换游戏或关掉页面不会暂停倒计时或退还额度。
+每个新答案得 10 分。若发题后已用 `t` 秒，速度分是 `max(0, 5 − floor(t / 2))`，从 5 分降到 0 分。错误、重复和超时提交都得 0 分。时间到、结束或玩完时整局只结算一次，并抽一张恐龙卡：入门只抽通用 15 种，进阶可抽全部 30 种（独占组约七成）。重复卡只加张数，不加分。大厅可开「恐龙图鉴」，也可选已收集的恐龙做陪玩。题量和开局次数按北京时间日期计算，显示到页面即用掉一题。刷新、换游戏或关掉页面不会暂停倒计时或退还额度。
 
 默认每局 60 秒、最多 5 题。每天可发 15 题、开 3 局。家长可分别修改。每局时长和题量下局生效，每日额度保存后立即生效，已经发出的题可以继续玩。遇到时钟回拨，恐龙凑十会提前结算原局并暂缓开新局，直到时间恢复。
 
@@ -70,8 +70,10 @@ node scripts/puzzle-library-regroup.mjs verify
 浏览器检查使用无头 WebKit。保持本机服务运行，开发机单独安装 Playwright 和 WebKit，然后执行以下命令。日志与截图可保存在 `output/playwright/`，`SUDOKU_URL` 可指定另一个本地地址。
 
 ```sh
+node scripts/dino-puzzle-bank.mjs verify
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/dino-browser-check.mjs
+PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/dino-cards-browser-check.mjs
 ```
 
-浏览器验收使用独立上下文和临时 PIN，验证记录见[凑十工程验收](docs/dino-verification.md)。
+浏览器验收使用独立上下文和临时 PIN，验证记录见[凑十工程验收](docs/dino-verification.md)与[图鉴题库验收](docs/dino-cards-verification.md)。

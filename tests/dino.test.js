@@ -7,16 +7,27 @@ import { monthlyProgress } from '../dist/rewards.js';
 const at = Date.parse('2026-12-31T15:59:55Z');
 const fresh = () => readFamily(null, true);
 
+function pairIndexes(cards) {
+  const pairs = [];
+  for (let left = 0; left < cards.length; left += 1) {
+    for (let right = left + 1; right < cards.length; right += 1) {
+      if (cards[left] + cards[right] === 10) pairs.push([left, right]);
+    }
+  }
+  return pairs;
+}
+
 test('both banks have real multi-answer questions and every deal is solvable', () => {
   for (const count of [2, 3]) {
     let multi = 0;
-    for (let offset = 0; offset < 9; offset += 1) {
+    for (let sample = 0; sample < 12; sample += 1) {
       const game = fresh();
-      startDino(game.dino, count, at, 'dino:bank', offset);
+      const rolls = Array.from({ length: 40 }, (_, index) => sample * 17 + index * 3);
+      startDino(game.dino, count, at, `dino:bank:${count}:${sample}`, rolls);
       const { cards } = currentQuestion(game.dino.run);
       const answers = solutions(cards, count);
       assert.equal(cards.length, 6);
-      assert.ok(answers.size >= 1);
+      assert.ok(answers.size >= 2);
       if (answers.size > 1) multi += 1;
     }
     assert.ok(multi >= 2);
@@ -30,24 +41,27 @@ test('speed decreases by full two-second steps and is clamped at zero', () => {
 
 test('expiry beats queued submit and records the absolute Shanghai day/month only once', () => {
   const game = fresh();
-  startDino(game.dino, 2, at, 'dino:deadline', 1);
+  startDino(game.dino, 2, at, 'dino:deadline', [0, 0, 1, 2, 3, 4, 5]);
   const { run } = game.dino;
   const question = currentQuestion(run);
-  const answer = (selected, time) => {
+  const pairs = pairIndexes(question.cards);
+  assert.ok(pairs.length >= 2);
+  const answer = (selected, time, rolls) => {
     question.selected = selected;
-    return dinoAction(game, { id: run.id, number: 1, selected: selected.join(',') }, { type: 'submit' }, time);
+    return dinoAction(game, { id: run.id, number: 1, selected: selected.join(',') }, { type: 'submit' }, time, rolls);
   };
-  assert.equal(answer([0, 2], at + 800), null);
+  assert.equal(answer(pairs[0], at + 800), null);
   assert.equal(run.score, 15);
   assert.equal(allowance(game.dino, at + 4999).questions, 14);
   assert.equal(allowance(game.dino, at + 5000).questions, 15);
-  assert.match(answer([1, 3], run.deadline), /时间到.*0 分/);
+  assert.match(answer(pairs[1], run.deadline, [0]), /时间到.*0 分/);
   assert.equal(game.dino.run, null);
   assert.equal(game.dino.last.at, run.deadline);
   assert.equal(monthlyProgress(game.rewards, at).earned, 0);
   assert.equal(monthlyProgress(game.rewards, run.deadline).earned, 15);
   assert.equal(settleExpired(game, run.deadline + 8000), false);
   assert.equal(Object.values(game.rewards.months).flatMap(month => month.completions).length, 1);
+  assert.ok(game.dino.last.draw?.id);
 });
 
 test('a rollback is recognized within the document and across a reload', () => {
@@ -86,14 +100,23 @@ test('PIN attempts are reserved across callers, delayed after repeated errors an
 test('finding every answer on the final question automatically settles the whole round', () => {
   const game = fresh();
   game.dino.settings.questions = 1;
-  startDino(game.dino, 2, at, 'dino:complete', 1);
-  for (const selected of [[0, 2], [1, 3]]) {
+  startDino(game.dino, 2, at, 'dino:complete', [0, 0, 1, 2, 3, 4, 5]);
+  const question = currentQuestion(game.dino.run);
+  const unique = new Map();
+  for (const selected of pairIndexes(question.cards)) {
+    const key = selected.map(index => question.cards[index]).sort((a, b) => a - b).join('+');
+    if (!unique.has(key)) unique.set(key, selected);
+  }
+  assert.ok(unique.size >= 2);
+  for (const selected of unique.values()) {
+    if (!game.dino.run) break;
     currentQuestion(game.dino.run).selected = selected;
     assert.equal(dinoAction(game, { id: 'dino:complete', number: 1, selected: selected.join(',') },
-      { type: 'submit' }, at), null);
+      { type: 'submit' }, at, [0]), null);
   }
   assert.equal(game.dino.run, null);
   assert.equal(game.dino.last.reason, 'completed');
-  assert.equal(game.dino.last.score, 30);
-  assert.equal(monthlyProgress(game.rewards, at).available, 30);
+  assert.ok(game.dino.last.score >= 20);
+  assert.equal(monthlyProgress(game.rewards, at).available, game.dino.last.score);
+  assert.ok(game.dino.last.draw?.id);
 });

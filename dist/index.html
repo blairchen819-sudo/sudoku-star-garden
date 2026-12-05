@@ -75,7 +75,10 @@
         <h1 id="dino-title">恐龙凑十</h1>
         <p>先说出你的想法，再点数字牌，凑成 10。</p>
       </div>
-      <p id="dino-quota"></p>
+      <div class="dino-header-tools">
+        <p id="dino-quota"></p>
+        <button id="dino-album-open" type="button">恐龙图鉴</button>
+      </div>
     </header>
     <section id="dino-lobby" class="dino-panel" aria-label="选择难度">
       <div class="dino-modes">
@@ -83,13 +86,24 @@
         <button id="dino-three" type="button"><strong>进阶</strong><span>选 3 张凑成 10</span></button>
       </div>
       <p id="dino-limits"></p>
-      <div id="dino-result" role="status" hidden></div>
+      <p id="dino-companion" class="dino-companion" hidden></p>
+      <div id="dino-result" role="status" hidden>
+        <p id="dino-result-text"></p>
+        <div id="dino-draw" class="dino-draw" hidden></div>
+        <button id="dino-open-from-result" type="button" hidden>打开图鉴</button>
+      </div>
     </section>
     <section id="dino-play" class="dino-panel" aria-label="凑十题目" hidden>
       <div class="dino-ribbon">
         <p id="dino-position"></p>
-        <p id="dino-time" role="timer"></p>
         <p id="dino-score"></p>
+      </div>
+      <div class="dino-trail" aria-hidden="true">
+        <div class="dino-trail-track">
+          <span class="dino-trail-prints"></span>
+          <span id="dino-trail-buddy" class="dino-trail-buddy">🦕</span>
+        </div>
+        <p id="dino-time" role="timer">剩 0 秒</p>
       </div>
       <p id="dino-equation"></p>
       <div id="dino-cards" role="group" aria-label="数字牌"></div>
@@ -102,12 +116,21 @@
     </section>
     <p id="dino-notice" role="status" hidden></p>
     <details class="dino-rules">
-      <summary>积分怎么算</summary>
+      <summary>积分和抽卡怎么算</summary>
       <p>每个新答案得 10 分，再加速度分。每题刚发出时速度分是 5 分，每过满 2 秒少 1 分，最低 0 分。</p>
       <p>速度分 = max(0, 5 − ⌊这题已用秒数 ÷ 2⌋)。换顺序或换同数字的牌还是同一组。错答、重复和超时都是 0 分。</p>
-      <p>一局结束后，积分会和数独积分一起存进本月余额。换游戏或关页面，计时继续。</p>
+      <p>一局结束后会抽一张恐龙卡：入门只抽通用 15 种；进阶可抽全部 30 种。重复的卡只加张数，不加分。积分会和数独积分一起存进本月余额。</p>
     </details>
   </main>
+  <dialog id="dino-album" aria-labelledby="dino-album-title">
+    <div class="dino-album-head">
+      <h2 id="dino-album-title">恐龙图鉴</h2>
+      <p id="dino-album-progress"></p>
+      <button type="button" id="dino-album-close">关闭</button>
+    </div>
+    <div id="dino-album-grid" class="dino-album-grid"></div>
+    <div id="dino-album-detail" class="dino-album-detail" hidden></div>
+  </dialog>
   <dialog id="modal" aria-labelledby="modal-title">
     <h2 id="modal-title"></h2>
     <div id="modal-content"></div>
