@@ -1,0 +1,45 @@
+{
+  "baseline": "1862b336ddb44bc6d4d992a4123b8106a952e7da",
+  "rows": 7000,
+  "stableEntriesSha256": "ad5a6bf98118b2ec2f87539259e7ed12a1cb1412e645767ce244b7c6088a3e56",
+  "uniqueSolutionsVerified": 7000,
+  "symmetryDedupVerified": 7000,
+  "legacyVariantInvarianceChecks": 868,
+  "levels": {
+    "warmup": {
+      "count": 1000,
+      "clueMinimum": 7,
+      "clueMaximum": 10
+    },
+    "easy6": {
+      "count": 1500,
+      "clueMinimum": 10,
+      "clueMaximum": 20
+    },
+    "medium6": {
+      "count": 900,
+      "clueMinimum": 9,
+      "clueMaximum": 10
+    },
+    "hard6": {
+      "count": 600,
+      "clueMinimum": 8,
+      "clueMaximum": 9
+    },
+    "easy": {
+      "count": 1500,
+      "clueMinimum": 26,
+      "clueMaximum": 48
+    },
+    "medium": {
+      "count": 900,
+      "clueMinimum": 24,
+      "clueMaximum": 26
+    },
+    "hard": {
+      "count": 600,
+      "clueMinimum": 21,
+      "clueMaximum": 24
+    }
+  }
+}

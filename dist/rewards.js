@@ -1,35 +1,44 @@
-export const DEFAULT_GOAL = 100;
-export const POINT_LIMIT = 999999;
+export const MONTHLY_GOAL = 800;
 export const NAME_LIMIT = 60;
 
 const beijing = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit',
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
 });
 const dateLabel = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric',
 });
 
+const beijingDate = (time) => Object.fromEntries(beijing.formatToParts(time).map(({ type, value }) => [type, value]));
+
 export function monthKey(now = Date.now()) {
-  const parts = beijing.formatToParts(now);
-  const year = parts.find(part => part.type === 'year').value;
-  const month = parts.find(part => part.type === 'month').value.padStart(2, '0');
+  const { year, month } = beijingDate(now);
   return `${year}-${month}`;
+}
+
+export function weekKey(now = Date.now()) {
+  const { year, month, day } = beijingDate(now);
+  // Use a UTC date for civil calendar arithmetic on the Beijing date.
+  const monday = new Date(0);
+  monday.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+  return monday.getTime();
 }
 
 export const beijingDay = (time) => dateLabel.format(time);
 
 export function newRewards() {
-  return { goal: DEFAULT_GOAL, gifts: [], months: {} };
+  return { gifts: [], months: {} };
 }
 
-export const validPoints = (points) => Number.isSafeInteger(points) && points > 0 && points <= POINT_LIMIT;
+export const validPoints = (points) => Number.isSafeInteger(points) && points > 0;
 const validName = (name) => typeof name === 'string' && name === name.trim() && name.length > 0 && name.length <= NAME_LIMIT;
 
 export function validRewards(rewards) {
-  if (!validPoints(rewards?.goal) || !Array.isArray(rewards.gifts) ||
+  if (!Array.isArray(rewards?.gifts) ||
     !rewards.months || Object.getPrototypeOf(rewards.months) !== Object.prototype) return false;
   return rewards.gifts.every((gift, index) => gift && gift.id === index + 1 &&
-    validName(gift.name) && validPoints(gift.cost) && typeof gift.active === 'boolean') &&
+    validName(gift.name) && validPoints(gift.cost) && typeof gift.active === 'boolean' &&
+    (!Object.hasOwn(gift, 'revision') || validPoints(gift.revision))) &&
     Object.entries(rewards.months).every(([month, record]) => {
       const validTime = (time) => Number.isSafeInteger(time) && time >= 0 &&
         time <= 8640000000000000 && monthKey(time) === month;
@@ -54,10 +63,25 @@ export function monthlyProgress(rewards, now = Date.now()) {
   const { completions = [], redemptions = [] } = rewards.months[month] ?? {};
   const earned = completions.reduce((total, entry) => total + entry.points, 0);
   const spent = redemptions.reduce((total, entry) => total + entry.cost, 0);
-  return { month, earned, available: earned - spent, goal: rewards.goal, unlocked: earned >= rewards.goal, redemptions };
+  const week = weekKey(now);
+  const redeemedGiftIds = new Set();
+  for (const record of Object.values(rewards.months)) {
+    for (const { giftId, at } of record.redemptions) {
+      if (weekKey(at) === week) redeemedGiftIds.add(giftId);
+    }
+  }
+  return {
+    month, week, earned, available: earned - spent, goal: MONTHLY_GOAL,
+    unlocked: earned >= MONTHLY_GOAL, redemptions, redeemedGiftIds,
+  };
+}
+
+function reviseGift(gift, changes) {
+  Object.assign(gift, changes, { revision: (gift.revision ?? 0) + 1 });
 }
 
 export function setGift(rewards, id, name, cost) {
+  if (typeof name !== 'string') return false;
   name = name.trim();
   if (!validName(name) || !validPoints(cost)) return false;
   if (id === null) {
@@ -65,27 +89,33 @@ export function setGift(rewards, id, name, cost) {
   } else {
     const gift = rewards.gifts.find(entry => entry.id === id);
     if (!gift) return false;
-    Object.assign(gift, { name, cost });
+    if (gift.name !== name || gift.cost !== cost) reviseGift(gift, { name, cost });
   }
   return true;
 }
 
-function redemptionCount(progress, id) {
-  return progress.redemptions.filter(entry => entry.giftId === id).length;
+export function setGiftActive(rewards, id, active) {
+  const gift = rewards.gifts[id - 1];
+  if (gift?.id !== id || typeof active !== 'boolean') return false;
+  if (gift.active !== active) reviseGift(gift, { active });
+  return true;
 }
 
 export function redemptionOffer(progress, gift) {
-  return { month: progress.month, giftId: gift.id, name: gift.name, cost: gift.cost,
-    previous: redemptionCount(progress, gift.id) };
+  return { month: progress.month, week: progress.week, giftId: gift.id, name: gift.name, cost: gift.cost,
+    revision: gift.revision };
 }
 
 export function redeemGift(rewards, offer, at = Date.now()) {
   const progress = monthlyProgress(rewards, at);
   const gift = rewards.gifts.find(entry => entry.id === offer.giftId);
   if (progress.month !== offer.month) return '新月份开始啦，请查看本月积分后重新选择礼物。';
-  if (!gift?.active || gift.name !== offer.name || gift.cost !== offer.cost) return '礼物有变化，请重新选择。';
-  if (redemptionCount(progress, gift.id) !== offer.previous) return '这份礼物已有一笔新兑换，请先看看记录。';
-  if (!progress.unlocked) return '先解锁本月挑战，就能兑换礼物。';
+  if (progress.week !== offer.week) return '新的一周开始啦，请重新选择礼物。';
+  if (!gift?.active || gift.revision !== offer.revision || gift.name !== offer.name || gift.cost !== offer.cost) {
+    return '礼物有变化，请重新选择。';
+  }
+  if (progress.redeemedGiftIds.has(gift.id)) return '本周已兑换，下周一可以再兑换。';
+  if (!progress.unlocked) return '本月累计达到 800 分才能兑换礼物。';
   if (progress.available < gift.cost) return '本月可用积分不足。';
   getMonth(rewards, progress.month).redemptions.push({ giftId: gift.id, name: gift.name, cost: gift.cost, at });
   return null;

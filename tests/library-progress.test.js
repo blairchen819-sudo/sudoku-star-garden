@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
-import { loadLibrary } from '../dist/library.js';
+import { catalogLevelForId, loadLibrary } from '../dist/library.js';
 import {
   advanceRound, awardCompletion, editCell, ensureRound, libraryUsage, newGame, newRound,
-  puzzleForRound, readSave,
+  puzzleForRound, readSave, resumeSavedRound,
 } from '../dist/progress.js';
 import { monthlyProgress, recordCompletion } from '../dist/rewards.js';
 
@@ -18,6 +18,99 @@ function finish(game, level, at) {
   round.values = [...solution];
   return awardCompletion(game, level, solution, at);
 }
+
+test('v3 rehomes colliding boards, preserves awarded rounds and excludes historical wins across bands', async () => {
+  const [oldEasy, oldMedium, oldHard] = await Promise.all(['easy6', 'medium6', 'hard6'].map(loadLibrary));
+  const [activeRow, completedRow, rewardRow] = oldEasy.filter(([id]) => id.startsWith('lib-hard6-'));
+  const parkedRow = oldEasy.find(([id]) => id.startsWith('lib-easy6-'));
+  const finishedRow = oldEasy.find(([id]) => id.startsWith('lib-medium6-'));
+  const roundsFrom = ([id, clues]) => ({
+    id, values: Array.from(clues, Number), marks: Array.from(clues, () => 0),
+    hints: 0, undo: [], award: 0, unlocked: [],
+  });
+  const active = roundsFrom(activeRow);
+  const blank = active.values.indexOf(0);
+  assert.ok(editCell(active, blank, 0, 3));
+  active.hints = 1;
+  assert.ok(editCell(active, blank, Number(activeRow[2][blank])));
+  const parked = roundsFrom(parkedRow);
+  assert.ok(editCell(parked, parked.values.indexOf(0), 0, 6));
+  const finished = roundsFrom(finishedRow);
+  finished.values = Array.from(finishedRow[2], Number);
+  finished.award = 35;
+  finished.unlocked = ['弯弯月亮'];
+  const legacy = newRound('medium', 65);
+  legacy.hints = 2;
+  const v3 = { ...newGame(), version: 3, level: 'hard6', lastLevels: { 6: 'hard6', 9: 'medium' },
+    score: 129, wins: 3, hardWins: 2, completed: [finished.id, completedRow[0]] };
+  delete v3.queuedRounds;
+  Object.assign(v3.rounds, { hard6: active, easy6: parked, medium6: finished, medium: legacy });
+  recordCompletion(v3.rewards, finished.id, 35, december);
+  recordCompletion(v3.rewards, completedRow[0], 50, december);
+  recordCompletion(v3.rewards, rewardRow[0], 44, january);
+
+  let game = reload(v3);
+  assert.equal(game.version, 4);
+  assert.equal(game.level, 'easy6');
+  assert.deepEqual(game.lastLevels, { 6: 'easy6', 9: 'medium' });
+  assert.deepEqual(game.rounds.easy6, active);
+  assert.deepEqual(game.queuedRounds.easy6, [parked]);
+  assert.deepEqual(game.rounds.medium, legacy);
+  assert.deepEqual(game.rewards, v3.rewards);
+  assert.deepEqual([game.score, game.wins, game.hardWins], [129, 3, 2]);
+  assert.deepEqual(game.completed, [finished.id, completedRow[0], rewardRow[0]]);
+  assert.equal(catalogLevelForId(active.id), 'easy6');
+  assert.deepEqual(libraryUsage(game, 'easy6'), { total: 1500, solved: 3, remaining: 1497 });
+  assert.deepEqual(libraryUsage(game, 'medium6'), { total: oldMedium.length, solved: 0, remaining: oldMedium.length });
+  assert.deepEqual(libraryUsage(game, 'hard6'), { total: oldHard.length, solved: 0, remaining: oldHard.length });
+
+  assert.ok(resumeSavedRound(game, 'easy6'));
+  assert.deepEqual(game.rounds.easy6, parked);
+  game = reload(game);
+  assert.ok(advanceRound(game, 'easy6'));
+  assert.deepEqual(game.rounds.easy6, active);
+  assert.equal(game.queuedRounds.easy6, undefined);
+  const stale = structuredClone(game.rounds.easy6);
+  assert.ok(finish(game, 'easy6', january));
+  assert.equal(game.rounds.easy6.award, 10);
+  assert.deepEqual([game.score, game.wins, game.hardWins], [139, 4, 2]);
+  assert.equal(monthlyProgress(game.rewards, december).earned, 85);
+  assert.equal(monthlyProgress(game.rewards, january).earned, 54);
+  game = reload(game);
+  assert.equal(ensureRound(game, 'easy6').id, active.id);
+  assert.equal(libraryUsage(game, 'easy6').solved, 4);
+  game.rounds.easy6 = stale;
+  assert.equal(finish(game, 'easy6', january), false);
+
+  v3.level = 'medium6';
+  const showingVictory = reload(v3);
+  assert.deepEqual(ensureRound(showingVictory, 'easy6'), finished);
+  assert.equal(finish(showingVictory, 'easy6', january), false);
+  assert.ok(advanceRound(showingVictory, 'easy6'));
+  assert.deepEqual(showingVictory.rounds.easy6, parked);
+  assert.ok(advanceRound(showingVictory, 'easy6'));
+  assert.deepEqual(showingVictory.rounds.easy6, active);
+});
+
+test('every regrouped catalog tier awards fixed points with zero, one and two hints', async () => {
+  for (const [level, points] of [['easy6', 10], ['medium6', 20], ['hard6', 40], ['easy', 30], ['medium', 50], ['hard', 100]]) {
+    await loadLibrary(level);
+    let game = newGame();
+    ensureRound(game, level);
+    for (const hints of [0, 1, 2]) {
+      game.rounds[level].hints = hints;
+      assert.ok(finish(game, level, december), level);
+      assert.equal(game.rounds[level].award, points, level);
+      game = reload(game);
+      assert.equal(finish(game, level, january), false, level);
+      if (hints < 2) assert.ok(advanceRound(game, level), level);
+    }
+    assert.equal(game.score, 3 * points, level);
+    assert.equal(monthlyProgress(game.rewards, december).earned, 3 * points, level);
+    assert.equal(monthlyProgress(game.rewards, january).earned, 0, level);
+    assert.equal(libraryUsage(game, level).solved, 3, level);
+  }
+});
 
 test('the first audited round of each tier starts independently and persists by ID', async () => {
   const game = newGame();
@@ -77,7 +170,7 @@ test('real v2 reward history restores exact IDs across months and keeps only pla
   assert.equal(libraryUsage(game, 'warmup').solved, 0);
   await loadLibrary('easy6');
   assert.ok(advanceRound(game, 'easy6'));
-  assert.match(game.rounds.easy6.id, /^lib-easy6-/);
+  assert.equal(catalogLevelForId(game.rounds.easy6.id), 'easy6');
   assert.deepEqual(reload(game), game);
 });
 
@@ -138,7 +231,7 @@ test('a stale attempt at an already recorded puzzle cannot award points or track
   assert.ok(finish(game, level, december));
   game.rounds[level] = stale;
   assert.equal(finish(game, level, january), false);
-  assert.equal(game.score, 20);
+  assert.equal(game.score, 30);
   assert.equal(game.wins, 1);
   assert.deepEqual(game.completed, [round.id]);
   assert.equal(monthlyProgress(game.rewards, january).earned, 0);
