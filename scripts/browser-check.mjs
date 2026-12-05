@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { puzzleFor } from '../dist/puzzles.js';
-import { LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, V4_SAVE_KEY, newRound, SAVE_KEY } from '../dist/progress.js';
+import { LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, V4_SAVE_KEY, newGame, newRound, SAVE_KEY } from '../dist/progress.js';
 import { loadLibrary, catalogPuzzle, LIBRARY_TOTALS } from '../dist/library.js';
 import legacyEasySix from '../dist/library/easy6.js';
 import legacyMediumSix from '../dist/library/medium6.js';
@@ -231,6 +231,21 @@ async function solve(page, level, stopBefore = -1) {
   }
 }
 
+async function checkHelpAndFeedback(page, level) {
+  const { boxRows, boxCols } = LEVELS[level];
+  const cells = page.locator('#board button');
+  const before = await cells.allTextContents();
+  assert.equal(await page.locator('#hint, #hints-left').count(), 0);
+  assert.equal(await page.getByRole('button', { name: /提示/ }).count(), 0);
+  await button(page, '怎么玩').tap();
+  await text(page, '#modal-content', new RegExp(`${boxRows}×${boxCols} 的小宫`));
+  assert.doesNotMatch(await page.locator('#modal-content').innerText(), /提示/);
+  await page.keyboard.press('Escape');
+  await button(page, '检查').tap();
+  await text(page, '#status', /目前填的都对/);
+  assert.deepEqual(await cells.allTextContents(), before);
+}
+
 async function checkNewSixTier(page, { level, label, lower, upper }) {
   await button(page, label).tap();
   await page.locator(`#board[data-level="${level}"][data-puzzle-id]`).waitFor();
@@ -267,6 +282,7 @@ try {
     const { page, context } = await open(width, height);
     const warmupLayout = await checkLayout(page, width, height, allVisible);
     assert.equal(await page.locator('#board button').count(), 16);
+    if (name === 'ipad-portrait') await checkHelpAndFeedback(page, 'warmup');
     await button(page, '6×6').tap();
     await page.locator('#board[data-size="6"]').waitFor();
     const sixLayout = await checkLayout(page, width, height, allVisible);
@@ -280,6 +296,7 @@ try {
     await key(page, six.solution[sixBlank]).tap();
     await text(page, `#board [data-index="${sixBlank}"]`, new RegExp(`^${six.solution[sixBlank]}$`));
     await page.screenshot({ path: resolve(output, `${name}-6x6.png`), fullPage: true });
+    if (name === 'ipad-portrait') await checkHelpAndFeedback(page, 'easy6');
     if (name === 'ipad-portrait' || name === 'ipad-landscape') {
       const expected = {};
       for (const tier of sixTiers) {
@@ -326,6 +343,7 @@ try {
     const entered = await cell(page, blank).innerText();
     assert.equal(entered, String(puzzle.solution[blank]));
     if (allVisible) assert.equal(await page.evaluate(() => window.scrollY), 0, 'touch entry stays in the first viewport');
+    if (name === 'ipad-portrait') await checkHelpAndFeedback(page, 'hard');
     measurements.push({
       name, width, height,
       modes: { 4: warmupLayout, 6: sixLayout, 9: nineLayout },
@@ -336,6 +354,7 @@ try {
     await context.close();
   }
   await writeFile(resolve(output, 'layout-measurements.json'), JSON.stringify(measurements, null, 2) + '\n');
+  console.log('PASS all board sizes · no hint control or help text · check feedback leaves cells unchanged');
 
   const { page, context } = await open(834, 1194, null, { key: V2_SAVE_KEY, value: v2Fixture() });
   await cell(page, 0).tap();
@@ -366,28 +385,28 @@ try {
   await button(page, '热身').tap();
   await chosen(page, '热身');
   assert.match(await cell(page, 1).getAttribute('aria-label'), /笔记 2、3/);
-  await button(page, '提示 2').tap();
+  assert.equal(await button(page, '笔记').getAttribute('aria-pressed'), 'false');
+  await cell(page, 1).tap();
+  await key(page, 2).tap();
   assert.equal(await cell(page, 1).innerText(), '2');
   await page.reload();
   assert.equal(await cell(page, 1).innerText(), '2');
   await button(page, '↶ 撤销').tap();
   assert.match(await cell(page, 1).getAttribute('aria-label'), /笔记 2、3/);
-  await button(page, '提示 1').tap();
-  assert.equal(await button(page, '提示 0').isDisabled(), true);
   await solve(page, 'warmup');
-  await text(page, '#score', /^4$/);
-  await text(page, '#status', /过关啦！获得 4 分.*第一颗星/);
+  await text(page, '#score', /^10$/);
+  await text(page, '#status', /过关啦！获得 10 分.*第一颗星/);
   await page.screenshot({ path: resolve(output, 'warmup-win.png'), fullPage: true });
   await button(page, '贴纸册').tap();
   await text(page, '#modal-content', /已收集 1 \/ 6/);
   await page.screenshot({ path: resolve(output, 'stickers.png'), fullPage: true });
   await button(page, '关闭').tap();
   await page.reload();
-  await text(page, '#score', /^4$/);
+  await text(page, '#score', /^10$/);
   assert.equal(await button(page, '↶ 撤销').isDisabled(), true);
   assert.equal(await key(page, 2).isDisabled(), true);
   assert.equal(await button(page, '检查').isDisabled(), true);
-  console.log('PASS fixed clues · duplicate/check feedback · erase/undo · notes · hints · mid-game reload · 4×4 reward/sticker · win reload/no rescoring');
+  console.log('PASS fixed clues · duplicate/check feedback · erase/undo · notes · mid-game reload · 4×4 reward/sticker · win reload/no rescoring');
 
   await button(page, '换一题').tap();
   await changedBoard(page, puzzleFor('warmup').id);
@@ -424,9 +443,9 @@ try {
   await page.setViewportSize({ width: 1194, height: 834 });
   await checkLayout(page, 1194, 834, true);
   await solve(page, 'easy');
-  await text(page, '#score', /^34$/);
+  await text(page, '#score', /^40$/);
   await page.reload();
-  await text(page, '#score', /^34$/);
+  await text(page, '#score', /^40$/);
   await text(page, '#status', /过关啦！获得 30 分/);
   await page.screenshot({ path: resolve(output, 'easy-win-landscape.png'), fullPage: true });
   await button(page, '热身').tap();
@@ -434,10 +453,36 @@ try {
   await text(page, '#progress-text', /^已填 0/);
   await button(page, '简单').tap();
   await chosen(page, '简单');
-  await text(page, '#score', /^34$/);
+  await text(page, '#score', /^40$/);
   await text(page, '#status', /过关啦！获得 30 分/);
   console.log('PASS new-game confirmation/cancel · help/Escape · keyboard · 9×9 landscape complete · level resume · 9×9 one-time reward');
   await context.close();
+
+  const previous = newGame();
+  const warmup = puzzleFor('warmup');
+  const previousRound = previous.rounds.warmup = newRound('warmup');
+  const oldBlank = warmup.clues.indexOf(0);
+  previousRound.hints = 2;
+  previousRound.values[oldBlank] = warmup.solution[oldBlank];
+  previousRound.undo.push({ index: oldBlank, value: 0, marks: 0 });
+  const previousSession = await open(834, 1194, undefined, { key: SAVE_KEY, value: previous });
+  const previousPage = previousSession.page;
+  assert.equal(await boardId(previousPage), warmup.id);
+  assert.equal(await cell(previousPage, oldBlank).innerText(), String(warmup.solution[oldBlank]));
+  await button(previousPage, '↶ 撤销').tap();
+  assert.equal(await cell(previousPage, oldBlank).innerText(), '');
+  await button(previousPage, '换一题').tap();
+  await button(previousPage, '继续这题').tap();
+  await solve(previousPage, 'warmup');
+  await text(previousPage, '#score', /^4$/);
+  await previousPage.reload();
+  await text(previousPage, '#status', /过关啦！获得 4 分/);
+  const previousSave = await localSave(previousPage);
+  assert.equal(previousSave.rounds.warmup.hints, 2);
+  assert.deepEqual(Object.values(previousSave.rewards.months).flatMap(month => month.completions)
+    .map(({ roundId, points }) => ({ roundId, points })), [{ roundId: warmup.id, points: 4 }]);
+  await previousSession.context.close();
+  console.log('PASS V5 warmup with hint history · filled cell and undo restored · discard confirmation · original 4-point award recorded once');
 
   const shared = await open(834, 1194, null, { key: V2_SAVE_KEY, value: v2Fixture() });
   const other = await shared.context.newPage();
@@ -535,8 +580,6 @@ try {
   await button(child, '简单').tap();
   await chosen(child, '简单');
   await child.setViewportSize({ width: 1194, height: 834 });
-  await cell(child, (await currentPuzzle(child, 'easy6')).clues.indexOf(0)).tap();
-  await button(child, '提示 2').tap();
   await solve(child, 'easy6');
   await text(child, '#score', /^1600$/);
   await text(child, '#status', /过关啦！获得 10 分/);
@@ -686,7 +729,6 @@ try {
   assert.equal(await boardId(v3Page), inFlight.id);
   await text(v3Page, '#score', /^20$/);
   assert.equal(await cell(v3Page, movedBlank).innerText(), String(inFlight.solution[movedBlank]));
-  await button(v3Page, '提示 1').waitFor();
   await openLibrary(v3Page);
   await libraryCounts(v3Page, 'easy6', 0);
   await closeLibrary(v3Page);
@@ -742,7 +784,6 @@ try {
   const oldTab = oldShared.page;
   assert.equal(await boardId(oldTab), playing.id);
   assert.equal(await cell(oldTab, earlierInsertion).innerText(), String(playing.solution[earlierInsertion]));
-  await button(oldTab, '提示 1').waitFor();
   await checkNewSixUsage(oldTab);
 
   const peer = await oldShared.context.newPage();
@@ -785,7 +826,7 @@ try {
   await changedBoard(reopened, newMedium);
   assert.ok(catalogPuzzle('medium6', await boardId(reopened)));
   await oldShared.context.close();
-  console.log('PASS production v4 save · old medium board, entered value and hint restored · two-tab old completion scores current 20 exactly once · old history retained and excluded from new counts · refresh, next and reopening stay on new catalog despite stale baseline write');
+  console.log('PASS production v4 save · old medium board and entered value restored · two-tab old completion scores current 20 exactly once · old history retained and excluded from new counts · refresh, next and reopening stay on new catalog despite stale baseline write');
 
   const fallbackSave = v2Fixture();
   const fallbackTime = new Date('2026-12-15T00:00:00Z');

@@ -141,7 +141,7 @@
   .controls { padding-top: 54px; min-width: 0; }
   .toolbox { border: 1px solid #ddd0ef; padding: 12px; border-radius: 21px; background: var(--lavender); }
   .tools, .actions { display: grid; gap: 6px; }
-  .tools { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tools button { padding: 0 3px; white-space: nowrap; }
   .actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .keypad { display: grid; grid-template-columns: repeat(5, minmax(44px, 1fr)); gap: 7px; margin: 11px 0; }

@@ -9,7 +9,7 @@ export const V4_SAVE_KEY = 'sudoku-star-garden-v4';
 // Keep the v4 payload, while preventing tabs with the previous catalog from
 // interpreting new IDs as missing and replacing them in the active snapshot.
 export const SAVE_KEY = 'sudoku-star-garden-v5';
-export const HINT_LIMIT = 2;
+const LEGACY_HINT_LIMIT = 2;
 const historicalPoints = { warmup: 10, easy: 20, medium: 35, hard: 50, easy6: 20, medium6: 35, hard6: 50 };
 const levels = Object.keys(LEVELS);
 export const STICKERS = [
@@ -81,7 +81,7 @@ function validRound(level, round, puzzle, maximum = Math.max(LEVELS[level].point
     round.values.every(validValue) &&
     Array.isArray(round.marks) && round.marks.length === length &&
     round.marks.every((value, i) => integer(value, maskLimit) && (!round.values[i] || !value)) &&
-    integer(round.hints, HINT_LIMIT) && integer(round.award, maximum) &&
+    integer(round.hints, LEGACY_HINT_LIMIT) && integer(round.award, maximum) &&
     (!round.award || (solution ? solution.every((value, i) => value === round.values[i]) : round.values.every(Boolean))) &&
     Array.isArray(round.unlocked) && round.unlocked.every((name) => STICKERS.some((sticker) => sticker.name === name)) &&
     Array.isArray(round.undo) && round.undo.length <= 150 &&
@@ -296,6 +296,7 @@ export function awardCompletion(game, level, solution, at = Date.now()) {
     !solution.every((value, i) => value === round.values[i]) ||
     game.completed.includes(round.id)) return false;
   const previouslyLocked = STICKERS.filter(({ field, target }) => game[field] < target);
+  // Older in-progress warmups still settle with their recorded hint usage.
   round.award = LEVELS[level].points - (level === 'warmup' ? round.hints * 3 : 0);
   game.score += round.award;
   game.wins += 1;

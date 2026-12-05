@@ -1,7 +1,7 @@
 import { LEVELS } from './puzzles.js';
 import { loadLibrary, loadSavedPuzzle } from './library.js';
 import {
-  LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, V4_SAVE_KEY, SAVE_KEY, HINT_LIMIT, STICKERS, newGame, readSave,
+  LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, V4_SAVE_KEY, SAVE_KEY, STICKERS, newGame, readSave,
   puzzleForRound, ensureRound, advanceRound, resumeSavedRound, libraryUsage, editCell, undoEdit, awardCompletion,
 } from './progress.js';
 import { setupRewards } from './reward-view.js';
@@ -217,7 +217,7 @@ function renderNoRound(message) {
   board.replaceChildren();
   keypad.replaceChildren();
   get('progress').parentElement.hidden = true;
-  for (const id of ['undo', 'erase', 'notes', 'hint', 'check']) get(id).disabled = true;
+  for (const id of ['undo', 'erase', 'notes', 'check']) get(id).disabled = true;
   get('new').classList.remove('primary');
   document.body.classList.remove('victory');
   renderLevelChoice(LEVELS[game.level].size);
@@ -335,7 +335,7 @@ function render() {
   const geometry = LEVELS[game.level];
   const { size } = geometry;
   const { clues, solution } = activePuzzle();
-  const { values, marks, hints, undo, award } = activeRound();
+  const { values, marks, undo, award } = activeRound();
   const places = clues.map((_, i) => place(i, geometry));
   for (const [i, cell] of cells.entries()) {
     const wrong = showCheck && Boolean(values[i]) && values[i] !== solution[i];
@@ -349,8 +349,6 @@ function render() {
   get('erase').disabled = locked || (!values[selected] && !marks[selected]);
   get('notes').disabled = Boolean(award);
   get('notes').setAttribute('aria-pressed', String(pencil));
-  get('hint').disabled = Boolean(award) || hints >= HINT_LIMIT;
-  get('hints-left').textContent = HINT_LIMIT - hints;
   get('check').disabled = Boolean(award);
   get('new').classList.toggle('primary', Boolean(award));
   const blanks = clues.filter((value) => !value).length;
@@ -436,19 +434,6 @@ get('notes').addEventListener('click', () => {
   render();
   say(pencil ? '笔记打开了，可以记下几个可能的数字。' : '笔记关上了，现在可以填数字。');
 });
-get('hint').addEventListener('click', () => queueBoardAction(() => {
-  if (!refreshFromStorage()) return;
-  const round = activeRound();
-  if (round.award || round.hints >= HINT_LIMIT) return;
-  const { solution } = activePuzzle();
-  if (round.values[selected] === solution[selected]) {
-    selected = solution.findIndex((value, i) => round.values[i] !== value);
-  }
-  if (selected < 0) return;
-  round.hints += 1;
-  pencil = false;
-  applyMove(editCell(round, selected, solution[selected]), '提示帮你填好了一格。');
-}));
 get('check').addEventListener('click', () => {
   if (!refreshFromStorage()) return;
   const round = activeRound();
@@ -571,9 +556,8 @@ get('library-close').addEventListener('click', () => libraryDialog.close());
 libraryDialog.addEventListener('close', () => get('library').focus());
 get('help').addEventListener('click', () => {
   const { size, boxRows, boxCols, points } = LEVELS[game.level];
-  const scoring = size === 4 ? `完成这档题得 ${points} 分，每用一次提示扣 3 分。`
-    : `完成这档题得 ${points} 分，使用提示也得 ${points} 分。`;
-  openModal('怎么玩？', `点一个空格，再填 1 到 ${size}。每一行、每一列、每个 ${boxRows}×${boxCols} 的小宫里，数字都只能出现一次。笔记可以记下猜测，每题有两次提示。${scoring}`);
+  const scoring = size === 4 ? `新开一局热身题，完成得 ${points} 分。` : `完成这档题得 ${points} 分。`;
+  openModal('怎么玩？', `点一个空格，再填 1 到 ${size}。每一行、每一列、每个 ${boxRows}×${boxCols} 的小宫里，数字都只能出现一次。笔记可以记下猜测。${scoring}`);
 });
 get('collection').addEventListener('click', () => {
   refreshFromStorage();
