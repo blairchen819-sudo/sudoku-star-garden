@@ -1,11 +1,14 @@
 import { LEVELS, puzzleFor } from './puzzles.js';
 import { newRewards, recordCompletion, validRewards } from './rewards.js';
-import { catalogLevelForId, catalogPuzzle, libraryEntries, LIBRARY_TOTALS } from './library.js';
+import { catalogLevelForId, catalogPuzzle, hasCatalogPuzzle, libraryEntries, LIBRARY_TOTALS } from './library.js';
 
 export const LEGACY_SAVE_KEY = 'sudoku-star-garden-v1';
 export const V2_SAVE_KEY = 'sudoku-star-garden-v2';
 export const V3_SAVE_KEY = 'sudoku-star-garden-v3';
-export const SAVE_KEY = 'sudoku-star-garden-v4';
+export const V4_SAVE_KEY = 'sudoku-star-garden-v4';
+// Keep the v4 payload, while preventing tabs with the previous catalog from
+// interpreting new IDs as missing and replacing them in the active snapshot.
+export const SAVE_KEY = 'sudoku-star-garden-v5';
 export const HINT_LIMIT = 2;
 const historicalPoints = { warmup: 10, easy: 20, medium: 35, hard: 50, easy6: 20, medium6: 35, hard6: 50 };
 const levels = Object.keys(LEVELS);
@@ -221,11 +224,11 @@ function nextLibraryRound(game, level, current) {
 // until the player opens them and the audited clues are available.
 export function ensureRound(game, level) {
   const round = game.rounds[level];
-  if (!round) return game.rounds[level] = takeQueuedRound(game, level) ?? nextLibraryRound(game, level);
+  if (!round) return game.rounds[level] = nextAutomaticRound(game, level);
   const puzzle = puzzleForRound(level, round);
   if (puzzle && validRound(level, round, puzzle)) return round;
   const reset = puzzle && !game.completed.includes(round.id)
-    ? roundWithPuzzle(puzzle) : takeQueuedRound(game, level) ?? nextLibraryRound(game, level);
+    ? roundWithPuzzle(puzzle) : nextAutomaticRound(game, level);
   game.rounds[level] = reset;
   return reset;
 }
@@ -251,15 +254,20 @@ export function resumeSavedRound(game, level) {
 }
 
 export function advanceRound(game, level) {
-  const next = takeQueuedRound(game, level) ?? nextLibraryRound(game, level, game.rounds[level]);
+  const next = nextAutomaticRound(game, level, game.rounds[level]);
   if (!next) return false;
   game.rounds[level] = next;
   return true;
 }
 
+function nextAutomaticRound(game, level, current) {
+  const saved = LEVELS[level].size === 6 ? null : takeQueuedRound(game, level);
+  return saved ?? nextLibraryRound(game, level, current);
+}
+
 export function libraryUsage(game, level) {
   const total = LIBRARY_TOTALS[level];
-  const solved = game.completed.filter(id => catalogLevelForId(id) === level).length;
+  const solved = game.completed.filter(id => hasCatalogPuzzle(level, id)).length;
   return { total, solved, remaining: total - solved };
 }
 

@@ -5,8 +5,10 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { puzzleFor } from '../dist/puzzles.js';
-import { LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, newRound, SAVE_KEY } from '../dist/progress.js';
+import { LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, V4_SAVE_KEY, newRound, SAVE_KEY } from '../dist/progress.js';
 import { loadLibrary, catalogPuzzle, LIBRARY_TOTALS } from '../dist/library.js';
+import legacyEasySix from '../dist/library/easy6.js';
+import legacyMediumSix from '../dist/library/medium6.js';
 import { newRewards, recordCompletion, setGift } from '../dist/rewards.js';
 import { LEVELS } from '../dist/puzzles.js';
 
@@ -17,6 +19,12 @@ const output = resolve(dirname(fileURLToPath(import.meta.url)), '../output/playw
 const browser = await webkit.launch({ headless: true });
 const problems = [];
 const requests = new Set();
+const sixTiers = [
+  { level: 'easy6', label: '简单', lower: 17, upper: 19, total: 1500 },
+  { level: 'medium6', label: '进阶', lower: 14, upper: 16, total: 900 },
+  { level: 'hard6', label: '挑战', lower: 11, upper: 13, total: 600 },
+];
+const oldTierEntries = { easy6: legacyEasySix, medium6: legacyMediumSix };
 const dimensions = [
   ['ipad-portrait', 834, 1194, true],
   ['ipad-landscape', 1194, 834, true],
@@ -41,7 +49,7 @@ async function open(width, height, init, seed, prepareContext) {
       if (!occupiedKeys.some(candidate => localStorage.getItem(candidate))) {
         localStorage.setItem(key, JSON.stringify(value));
       }
-    }, { ...seed, occupiedKeys: [seed.key, V3_SAVE_KEY, SAVE_KEY] });
+    }, { ...seed, occupiedKeys: [seed.key, V3_SAVE_KEY, V4_SAVE_KEY, SAVE_KEY] });
   }
   const page = await context.newPage();
   page.on('pageerror', (error) => problems.push(error.message));
@@ -179,9 +187,14 @@ async function currentPuzzle(page, level) {
   const id = await board.getAttribute('data-puzzle-id');
   if (id.startsWith('v1-')) return puzzleFor(level, Number(id.split('-').at(-1)));
   await loadLibrary(level);
-  const puzzle = catalogPuzzle(level, id);
+  const entry = oldTierEntries[level]?.find(([oldId]) => oldId === id);
+  const puzzle = catalogPuzzle(level, id) ?? (entry && puzzleFromEntry(entry));
   assert.ok(puzzle, `Expected ${level}, received ${id}`);
   return puzzle;
+}
+
+function puzzleFromEntry([id, clues, solution]) {
+  return { id, clues: Array.from(clues, Number), solution: Array.from(solution, Number) };
 }
 
 const chosen = (page, label) => button(page, label).and(page.locator('[aria-pressed="true"]')).waitFor();
@@ -218,6 +231,33 @@ async function solve(page, level, stopBefore = -1) {
   }
 }
 
+async function checkNewSixTier(page, { level, label, lower, upper }) {
+  await button(page, label).tap();
+  await page.locator(`#board[data-level="${level}"][data-puzzle-id]`).waitFor();
+  const puzzle = await currentPuzzle(page, level);
+  assert.ok(catalogPuzzle(level, puzzle.id), 'Active board must belong to the new catalog');
+  const given = puzzle.clues.filter(Boolean).length;
+  assert.ok(given >= lower && given <= upper, `${label} has ${given} givens`);
+  assert.equal(await page.locator('#board .fixed').count(), given);
+  await text(page, '#given-count', new RegExp(`\\b${given}\\b`));
+  if (level === 'easy6') {
+    assert.equal(given, 19);
+    await text(page, '#given-count', /容易上手/);
+  }
+  return puzzle;
+}
+
+async function checkNewSixUsage(page, easySolved = 0) {
+  await openLibrary(page);
+  for (const { level, lower, upper, total } of sixTiers) {
+    assert.equal(LIBRARY_TOTALS[level], total);
+    await libraryCounts(page, level, level === 'easy6' ? easySolved : 0);
+    const row = page.locator(`#library-usage tr[data-level="${level}"]`);
+    assert.match(await row.innerText(), new RegExp(`${lower}\\s*[–—-]\\s*${upper}`));
+  }
+  await closeLibrary(page);
+}
+
 try {
   await mkdir(output, { recursive: true });
   const measurements = [];
@@ -240,6 +280,38 @@ try {
     await key(page, six.solution[sixBlank]).tap();
     await text(page, `#board [data-index="${sixBlank}"]`, new RegExp(`^${six.solution[sixBlank]}$`));
     await page.screenshot({ path: resolve(output, `${name}-6x6.png`), fullPage: true });
+    if (name === 'ipad-portrait' || name === 'ipad-landscape') {
+      const expected = {};
+      for (const tier of sixTiers) {
+        const puzzle = await checkNewSixTier(page, tier);
+        expected[tier.level] = puzzle.clues.filter(Boolean).length;
+        await page.screenshot({ path: resolve(output, `${name}-new-${tier.level}.png`), fullPage: true });
+      }
+      await checkNewSixUsage(page);
+      await button(page, '简单').tap();
+      await page.locator('#board[data-level="easy6"]').waitFor();
+      await page.reload();
+      await page.locator('#board[data-level="easy6"]').waitFor();
+      assert.equal(await boardId(page), six.id);
+      assert.equal(await cell(page, sixBlank).innerText(), String(six.solution[sixBlank]));
+      await solve(page, 'easy6');
+      await text(page, '#status', /过关啦！获得 10 分/);
+      await text(page, '#score', /^10$/);
+      await checkNewSixUsage(page, 1);
+      await page.reload();
+      await text(page, '#status', /过关啦！获得 10 分/);
+      await checkNewSixUsage(page, 1);
+      await button(page, '换一题').tap();
+      await changedBoard(page, six.id);
+      const next = await currentPuzzle(page, 'easy6');
+      assert.ok(catalogPuzzle('easy6', next.id));
+      assert.equal(next.clues.filter(Boolean).length, 19, 'next early easy puzzle keeps 19 givens');
+      await text(page, '#score', /^10$/);
+      const paths = [...requests].map(request => new URL(request).pathname);
+      assert.ok(!paths.some(path => /\/library\/(easy6|medium6|hard6)\.js$/.test(path)),
+        'normal new games must not fetch an old 6×6 catalog');
+      console.log(`PASS ${name} new 6×6 · givens ${expected.easy6}/${expected.medium6}/${expected.hard6} · tier ranges and 1500/900/600 totals · touch win +10, solved +1 · tier switch/reload/next · no old catalog fetch`);
+    }
     await button(page, '9×9').tap();
     await page.locator('#board[data-size="9"]').waitFor();
     await button(page, '挑战').tap();
@@ -574,11 +646,8 @@ try {
   await migration.context.close();
   console.log('PASS browser restores legacy total and zero monthly balance · an old tab write cannot replace the migrated save');
 
-  const oldEasyCatalog = await loadLibrary('easy6');
-  const crossBand = historical => {
-    const [id] = oldEasyCatalog.find(([entryId]) => entryId.startsWith(`lib-${historical}-`));
-    return catalogPuzzle('easy6', id);
-  };
+  const crossBand = historical => puzzleFromEntry(
+    legacyEasySix.find(([id]) => id.startsWith(`lib-${historical}-`)));
   const settled = crossBand('easy6');
   const inFlight = crossBand('hard6');
   const otherInFlight = crossBand('medium6');
@@ -619,24 +688,104 @@ try {
   assert.equal(await cell(v3Page, movedBlank).innerText(), String(inFlight.solution[movedBlank]));
   await button(v3Page, '提示 1').waitFor();
   await openLibrary(v3Page);
-  await libraryCounts(v3Page, 'easy6', 1);
+  await libraryCounts(v3Page, 'easy6', 0);
   await closeLibrary(v3Page);
+  await button(v3Page, '换一题').tap();
+  await button(v3Page, '保留这题并继续另一题').tap();
+  await changedBoard(v3Page, inFlight.id);
+  assert.equal(await boardId(v3Page), queued.id);
+  assert.match(await cell(v3Page, queuedBlank).getAttribute('aria-label'), /笔记 1/);
+  await v3Page.reload();
+  await v3Page.locator('#board[data-level="easy6"]').waitFor();
+  assert.equal(await boardId(v3Page), queued.id);
+  assert.match(await cell(v3Page, queuedBlank).getAttribute('aria-label'), /笔记 1/);
+  await button(v3Page, '换一题').tap();
+  await button(v3Page, '保留这题并继续另一题').tap();
+  await changedBoard(v3Page, queued.id);
+  assert.equal(await boardId(v3Page), inFlight.id);
   await v3Page.reload();
   await solve(v3Page, 'easy6');
   await text(v3Page, '#status', /获得 10 分/);
   await text(v3Page, '#score', /^30$/);
   await openLibrary(v3Page);
-  await libraryCounts(v3Page, 'easy6', 2);
+  await libraryCounts(v3Page, 'easy6', 0);
   await closeLibrary(v3Page);
   await button(v3Page, '换一题').tap();
+  await button(v3Page, '换新题').tap();
   await changedBoard(v3Page, inFlight.id);
-  assert.equal(await boardId(v3Page), queued.id);
-  assert.match(await cell(v3Page, queuedBlank).getAttribute('aria-label'), /笔记 1/);
+  const v3Next = await boardId(v3Page);
+  assert.ok(catalogPuzzle('easy6', v3Next), 'ordinary next after an old win goes straight to the new catalog');
+  assert.equal((await localSave(v3Page)).queuedRounds.easy6[0].id, queued.id);
   await text(v3Page, '#score', /^30$/);
   assert.deepEqual((await localSave(v3Page)).rewards.months['2026-12'].completions[0],
     { roundId: settled.id, points: 20, at: december.getTime() });
   await migratedV3.context.close();
-  console.log('PASS v3 on-disk regroup · same-band collision preserves historical 20 points and both active boards · moved solve awards 10 once and updates new-band count');
+  console.log('PASS v3 on-disk regroup · same-tier explicit resume and reload keep both old boards · historical +20 and old completion +10 preserved, new solved count stays 0 · ordinary next uses the new catalog');
+
+  const [established, playing] = legacyMediumSix.slice(0, 2).map(puzzleFromEntry);
+  const oldV4 = {
+    ...oldV3, version: 4, level: 'medium6', score: 20, wins: 1,
+    lastLevels: { 6: 'medium6', 9: 'easy' }, completed: [established.id], rewards: newRewards(),
+    rounds: Object.fromEntries(Object.keys(LEVELS).map(level => [level, null])), queuedRounds: {},
+  };
+  const unfinished = savedCatalogRound(playing, 0);
+  const lastOldBlank = playing.clues.lastIndexOf(0);
+  for (const [index, clue] of playing.clues.entries()) {
+    if (!clue && index !== lastOldBlank) unfinished.values[index] = playing.solution[index];
+  }
+  const earlierInsertion = playing.clues.indexOf(0);
+  unfinished.undo.push({ index: earlierInsertion, value: 0, marks: 0 });
+  unfinished.hints = 1;
+  oldV4.rounds.medium6 = unfinished;
+  recordCompletion(oldV4.rewards, established.id, 20, december.getTime());
+  const oldShared = await open(1194, 834, undefined, { key: V4_SAVE_KEY, value: oldV4 });
+  const oldTab = oldShared.page;
+  assert.equal(await boardId(oldTab), playing.id);
+  assert.equal(await cell(oldTab, earlierInsertion).innerText(), String(playing.solution[earlierInsertion]));
+  await button(oldTab, '提示 1').waitFor();
+  await checkNewSixUsage(oldTab);
+
+  const peer = await oldShared.context.newPage();
+  await peer.goto(url);
+  await peer.locator('#board[data-level="medium6"]').waitFor();
+  for (const tab of [oldTab, peer]) {
+    assert.equal(await boardId(tab), playing.id);
+    await cell(tab, lastOldBlank).tap();
+  }
+  await Promise.all([oldTab, peer].map(tab =>
+    key(tab, playing.solution[lastOldBlank]).evaluate(node => node.click())));
+  for (const tab of [oldTab, peer]) {
+    await text(tab, '#status', /过关啦！获得 20 分/);
+    await text(tab, '#score', /^40$/);
+  }
+  const savedV4 = await localSave(oldTab);
+  assert.deepEqual(savedV4.completed, [established.id, playing.id]);
+  const completions = Object.values(savedV4.rewards.months).flatMap(month => month.completions);
+  assert.equal(completions.filter(entry => entry.roundId === playing.id && entry.points === 20).length, 1);
+  await oldTab.reload();
+  await text(oldTab, '#status', /过关啦！获得 20 分/);
+  await checkNewSixUsage(oldTab);
+  await button(oldTab, '换一题').tap();
+  await changedBoard(oldTab, playing.id);
+  const newMedium = await boardId(oldTab);
+  assert.ok(catalogPuzzle('medium6', newMedium));
+  await peer.waitForFunction(id => document.getElementById('board').dataset.puzzleId === id, newMedium);
+  await peer.evaluate(({ key, save }) => {
+    // Model an already-open baseline version writing its independent namespace.
+    localStorage.setItem(key, JSON.stringify({ ...save, score: 21 }));
+  }, { key: V4_SAVE_KEY, save: oldV4 });
+  await Promise.all([oldTab.close(), peer.close()]);
+
+  const reopened = await oldShared.context.newPage();
+  await reopened.goto(url);
+  await reopened.locator('#board[data-level="medium6"]').waitFor();
+  assert.equal(await boardId(reopened), newMedium);
+  await text(reopened, '#score', /^40$/);
+  await button(reopened, '换一题').tap();
+  await changedBoard(reopened, newMedium);
+  assert.ok(catalogPuzzle('medium6', await boardId(reopened)));
+  await oldShared.context.close();
+  console.log('PASS production v4 save · old medium board, entered value and hint restored · two-tab old completion scores current 20 exactly once · old history retained and excluded from new counts · refresh, next and reopening stay on new catalog despite stale baseline write');
 
   const fallbackSave = v2Fixture();
   const fallbackTime = new Date('2026-12-15T00:00:00Z');
@@ -675,7 +824,8 @@ try {
       ? () => Object.defineProperty(navigator, 'locks', { value: undefined }) : undefined);
     const loaded = await page.evaluate(() => performance.getEntriesByType('resource')
       .map(entry => new URL(entry.name).pathname).filter(pathname => pathname.includes('/library/')));
-    assert.deepEqual(loaded.filter(path => !path.endsWith('/membership.js')).sort(),
+    const membershipFiles = ['/library/membership.js', '/library/membership6-new.js'];
+    assert.deepEqual(loaded.filter(path => !membershipFiles.includes(path)).sort(),
       ['/library/manifest.js', '/library/warmup.js']);
     await openLibrary(page);
     assert.equal(await page.locator('#library-usage tr').count(), 7);

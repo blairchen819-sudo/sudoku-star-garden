@@ -45,3 +45,19 @@ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/browser-check.mjs
 ```
 
 工作树的 `output/playwright/` 内保留 `unit-library.txt`、`catalog-library.txt`、`browser-library.txt`、`library-portrait.png` 和 `library-landscape.png`。该仓库无 GitHub 工作流，GitHub CI 不适用。正式站点发布及真实设备验收由 Peter 负责，工程候选只在此工作树提交。
+
+## 6×6 新题库工程验证
+
+工单 W2-261205-2EB15B54。Orca 原生 Codex PM 会话 `2bdad3a0-c986-4061-bd49-489944c7966e`，工作树 `Star-Sudoku-New-Six-Bank`，分支 `feat/sudoku-new-six-bank`，基线 `8d2ca3729c87be785798a6549c12516375b38070`。Lucy V2 的原工单登记了此工作树、PM 会话和 Peter 的固定原生回报窗口。
+
+| 验证 | 结果 |
+| --- | --- |
+| 全量题库 | 按 [新库审核](puzzle-library-six.md) 运行审核与复现。两条命令输出均与 [机器报告](puzzle-library-six-audit.json) 逐字节相同。原重分档工具复验旧数据通过。按补充验收替换简单档第 1,260 题，新旧均为 18 个给定数。隔离放回原题时，审核按预期报错。其余 2,999 道题逐题比对无变动。 |
+| 单元 | `npm test` 37 项通过。覆盖给定数配额、简单档全部只用裸单、题号、迁移、计分、礼物、月周边界和续玩。 |
+| 无头 WebKit 26.4 | iPad 834×1194 和 1194×834 均从实际入口按档开局，验证三个给定数区间和题库总数、简单首题给定 19 个数字、触屏获 10 分、新库已解加一、切档、刷新和下一题。另测小 iPad、短横屏、分屏和手机，以及原 4×4、9×9 与礼物流程。 |
+| 旧存档与并发 | 同一原点运行基线和候选，真实基线页面生成留有提示的进阶旧题。候选恢复题面及提示，完成得 20 分，新库进阶仍为已解 0/900，换新题后刷新仍在新库。旧页面继续写入 V4 后，候选仍保有新题和 20 分。另测 V3 同档暂存恢复、V4 双标签结算及 Web Locks / IndexedDB 写入回退。 |
+| 独立 Claude Code 只读复盘 | Claude Code 2.1.332 经 CCSwitch 使用 Qwen3.8 Flash，medium。审阅迁移与跨标签、旧题结算和新库派发、配额与裸单、唯一解与保宫不变量，以及原玩法的代码和验收证据。结论为无阻断项，指出旧标签必须刷新才读取新版存档。工具模式收到 HTTP 400 后改用只读源码和日志输入，测试实际由工程环境运行。成功复盘的 CLI 记录为输入 6、缓存写入 21,657、输出 9,269 tokens。原始报告在 `output/playwright/claude-six-final-bundle.json`。 |
+
+浏览器复跑命令见 README。本地证据在 `output/playwright/`，包括 `unit-six-bank.log`、`browser-check-six-bank-final.log`、`browser-live-baseline-upgrade.log` 及两种 iPad 方向的三档截图。WebKit 使用隔离测试配置验证密码门槛，Peter 负责正式站点的发布与真实设备验收。
+
+新版在首次恢复时将原存档迁入新存储键。仍加载旧版脚本的标签继续写原键，刷新标签后即可使用新版存档。
