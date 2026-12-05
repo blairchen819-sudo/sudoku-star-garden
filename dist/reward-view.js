@@ -2,7 +2,8 @@ import {
   NAME_LIMIT, beijingDay, monthKey, monthlyProgress, redeemGift, redemptionOffer, setGift, setGiftActive, weekKey,
 } from './rewards.js';
 
-const SETTINGS_DIGEST = 'a36e7e3674783a4a8162feda69281b9ef02ffd109544aeb87ec2ee3b33c3382a';
+import { beginPinAttempt, pinDigest, validPin, verifyPinAttempt } from './family.js';
+import { DINO_FIELDS, DINO_LIMITS, validSettings } from './dino.js';
 
 const get = (id) => document.getElementById(id);
 
@@ -41,7 +42,7 @@ function monthLabel(month) {
   return `${year} 年 ${Number(number)} 月`;
 }
 
-export function setupRewards({ getRewards, synchronize, canRedeem, update }) {
+export function setupRewards({ getFamily, synchronize, canRedeem, update, localId }) {
   const dialog = get('reward-dialog');
   const content = get('reward-content');
   const title = get('reward-title');
@@ -49,6 +50,7 @@ export function setupRewards({ getRewards, synchronize, canRedeem, update }) {
   let shownMonth;
   let shownWeek;
   let settingsSession;
+  const getRewards = () => getFamily().rewards;
 
   function draw(next, heading, notice) {
     if (next !== 'settings' && next !== 'editor') settingsSession = undefined;
@@ -64,7 +66,8 @@ export function setupRewards({ getRewards, synchronize, canRedeem, update }) {
     dialog.showModal();
   }
 
-  const settingsAllowed = (session) => dialog.open && Boolean(session) && session === settingsSession;
+  const settingsAllowed = (session, family = getFamily()) =>
+    dialog.open && Boolean(session) && session === settingsSession && session.salt === family.parent.pin?.salt;
 
   function summary(progress) {
     const box = element('div', '', 'month-summary');
@@ -82,20 +85,36 @@ export function setupRewards({ getRewards, synchronize, canRedeem, update }) {
   }
 
   function history(rewards, currentMonth) {
-    content.append(element('h3', '兑换记录'));
-    const months = Object.keys(rewards.months).filter(month => rewards.months[month].redemptions.length);
-    if (!rewards.months[currentMonth]?.redemptions.length) {
-      content.append(element('p', '本月还没有兑换记录。'));
-    }
-    for (const month of months.sort().reverse()) {
-      content.append(element('h4', monthLabel(month)));
+    content.append(element('h3', '积分流水'));
+    if (!rewards.months[currentMonth]) content.append(element('p', '本月还没有积分记录。'));
+    for (const [month, record] of Object.entries(rewards.months).sort(([a], [b]) => b.localeCompare(a))) {
+      const entries = [
+        ...[...record.redemptions].reverse().map(({ at, name, cost }) => ({
+          at, name: `兑换 · ${name}`, change: `−${cost} 分（使用 ${cost} 分）`,
+        })),
+        ...[...record.completions].reverse().map(({ at, points, source }) => ({
+          at, name: source === 'dino' ? '恐龙凑十' : '星星数独', change: `+${points} 分`,
+        })),
+      ].sort((a, b) => b.at - a.at);
+      if (!entries.length) continue;
+      const group = element('details');
+      group.open = month === currentMonth;
+      group.append(element('summary', monthLabel(month)));
       const list = element('ul', '', 'reward-list');
-      for (const { name, cost, at } of [...rewards.months[month].redemptions].reverse()) {
-        const item = element('li');
-        item.append(element('strong', name), element('small', `${beijingDay(at)} · 使用 ${cost} 分`));
-        list.append(item);
+      const more = button('再看 30 条', appendEntries);
+      let shown = 0;
+      function appendEntries() {
+        for (const { name, change, at } of entries.slice(shown, shown + 30)) {
+          const item = element('li');
+          item.append(element('strong', name), element('small', `${beijingDay(at)} · ${change}`));
+          list.append(item);
+        }
+        shown += 30;
+        more.hidden = shown >= entries.length;
       }
-      content.append(list);
+      group.append(list, more);
+      appendEntries();
+      content.append(group);
     }
   }
 
@@ -105,7 +124,7 @@ export function setupRewards({ getRewards, synchronize, canRedeem, update }) {
     draw('challenge', '每月挑战');
     summary(progress);
     const actions = element('div', '', 'reward-actions');
-    actions.append(button('查看礼物', () => gifts()), button('礼物设置', () => settingsGate(challenge)));
+    actions.append(button('查看礼物', () => gifts()), button('家长设置', () => settingsGate(challenge)));
     content.append(actions);
     history(rewards, progress.month);
   }
@@ -145,7 +164,7 @@ export function setupRewards({ getRewards, synchronize, canRedeem, update }) {
     }
     if (active.length) content.append(list);
     const actions = element('div', '', 'reward-actions');
-    actions.append(button('礼物设置', () => settingsGate(gifts)));
+    actions.append(button('家长设置', () => settingsGate(gifts)));
     content.append(actions);
     history(rewards, progress.month);
   }
@@ -158,7 +177,9 @@ export function setupRewards({ getRewards, synchronize, canRedeem, update }) {
       confirm.disabled = true;
       cancel.disabled = true;
       const isCurrent = () => dialog.open && confirm.isConnected;
-      const result = await update(rewards => isCurrent() ? redeemGift(rewards, offer) : '兑换确认已关闭。', true);
+      const id = `redeem:${localId()}`;
+      const result = await update(family => isCurrent()
+        ? redeemGift(family.rewards, offer, Date.now(), id) : '兑换确认已关闭。');
       if (isCurrent()) gifts(result || `已兑换「${offer.name}」！`);
     }, true);
     const cancel = button('返回礼物', () => gifts());
@@ -167,68 +188,137 @@ export function setupRewards({ getRewards, synchronize, canRedeem, update }) {
     cancel.focus();
   }
 
-  function settingsGate(back) {
-    draw('settings-gate', '礼物设置');
+  function settingsGate(back, notice) {
+    const pin = getFamily().parent.pin;
+    const creating = !pin;
+    draw('settings-gate', creating ? '家长首次设置 PIN' : '家长设置', notice);
+    if (creating) content.append(element('p', '请家长先在这台设备上设置 6–12 位数字 PIN。设置和记录只存本机。浏览器开发者权限或清除站点数据可以绕过本机家长锁。'));
     const form = element('form', '', 'reward-form');
-    form.id = 'reward-settings-gate';
-    const password = field(form, '设置密码', 'password', '');
-    password.id = 'reward-settings-password';
-    password.autocomplete = 'off';
-    const submit = element('button', '解锁设置', 'primary');
+    const password = field(form, '家长 PIN', 'password', '', 12);
+    const repeat = creating ? field(form, '再输一次 PIN', 'password', '', 12) : null;
+    for (const input of [password, repeat].filter(Boolean)) {
+      input.inputMode = 'numeric';
+      input.autocomplete = 'off';
+    }
+    const submit = element('button', creating ? '建立 PIN' : '解锁设置', 'primary');
     const actions = element('div', '', 'reward-actions');
     actions.append(button('返回', () => back()), submit);
     form.append(actions);
-    form.addEventListener('submit', async (event) => {
+    form.addEventListener('submit', async event => {
       event.preventDefault();
-      if (!dialog.open || !form.isConnected || submit.disabled) return;
-      const input = new TextEncoder().encode(`sudoku-star-garden-gift-settings-v1:${password.value}`);
+      const isCurrent = () => dialog.open && form.isConnected;
+      if (!isCurrent() || submit.disabled) return;
+      const value = password.value;
+      const matching = !repeat || repeat.value === value;
       password.value = '';
-      submit.disabled = true;
-      message.textContent = '';
-      let result;
-      try {
-        const hash = await globalThis.crypto.subtle.digest('SHA-256', input);
-        result = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-      } catch {
-        if (dialog.open && form.isConnected) message.textContent = '当前页面无法验证设置密码。';
-        return;
-      } finally {
-        input.fill(0);
-        submit.disabled = false;
-      }
-      if (!dialog.open || !form.isConnected) return;
-      if (result !== SETTINGS_DIGEST) {
-        message.textContent = '密码不正确，请重试。';
+      if (repeat) repeat.value = '';
+      if (creating && (!validPin(value) || !matching)) {
+        message.textContent = '请输入 6–12 位数字，两次输入需要相同。';
         password.focus();
         return;
       }
-      settingsSession = Symbol();
-      settings(settingsSession);
+      submit.disabled = true;
+      message.textContent = '';
+      try {
+        if (creating) {
+          const salt = localId();
+          const digest = await pinDigest(value, salt);
+          const error = await update(family => {
+            if (!isCurrent()) return '设置已关闭。';
+            if (family.parent.pin) return '另一个页面已经建立 PIN，请验证后进入。';
+            family.parent.pin = { salt, digest };
+            return null;
+          });
+          if (isCurrent()) {
+            if (error && !getFamily().parent.pin) message.textContent = error;
+            else settingsGate(back, error || 'PIN 已建立。请再输入一次来解锁。');
+          }
+          return;
+        }
+        const attempt = localId();
+        let error = await update((family, at) => {
+          if (!isCurrent()) return '设置已关闭。';
+          return beginPinAttempt(family.parent, attempt, at);
+        });
+        if (!error && isCurrent()) {
+          const digest = await pinDigest(value, pin.salt);
+          error = await update(family => {
+            if (!isCurrent()) return '设置已关闭。';
+            return verifyPinAttempt(family.parent, attempt, digest);
+          });
+        }
+        if (!isCurrent()) return;
+        if (error) {
+          message.textContent = error;
+          password.focus();
+        } else {
+          settingsSession = { salt: pin.salt };
+          settings(settingsSession);
+        }
+      } catch {
+        if (isCurrent()) message.textContent = '当前页面无法验证 PIN，请用正式网址或本机测试地址打开。';
+      } finally {
+        submit.disabled = false;
+      }
     });
     content.append(form);
     password.focus();
   }
 
+  function dinoSettings(session) {
+    const form = element('form', '', 'reward-form');
+    const controls = Object.entries(DINO_FIELDS).map(([key, label]) => {
+      const input = field(form, label, 'number', getFamily().dino.settings[key]);
+      [input.min, input.max] = DINO_LIMITS[key];
+      return [key, input];
+    });
+    const submit = element('button', '保存恐龙设置', 'primary');
+    form.append(submit);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const isCurrent = family => form.isConnected && settingsAllowed(session, family);
+      if (!isCurrent() || submit.disabled) return;
+      const settings = Object.fromEntries(controls.map(([key, input]) => [key, input.valueAsNumber]));
+      submit.disabled = true;
+      const error = await update(family => {
+        if (!isCurrent(family)) return '家长设置已锁定。';
+        if (!validSettings(settings)) return '请检查每项设置的数字范围。';
+        family.dino.settings = settings;
+        return null;
+      });
+      if (isCurrent()) {
+        message.textContent = error || '恐龙设置已保存。';
+        dialog.scrollTop = 0;
+        submit.disabled = false;
+      }
+    });
+    return form;
+  }
+
   function settings(session, notice) {
     if (!settingsAllowed(session)) return;
     const rewards = getRewards();
-    draw('settings', '礼物设置', notice);
+    draw('settings', '家长设置', notice);
+    content.append(element('h3', '恐龙凑十'),
+      element('p', '每局时长和题数从下一局开始生效。每日额度立即生效，已经发出的题可以继续玩。'),
+      dinoSettings(session), element('h3', '礼物管理'));
     const list = element('ul', '', 'reward-list');
     for (const gift of rewards.gifts) {
       const item = element('li');
-      item.append(element('strong', gift.name), element('small', `${gift.cost} 分${gift.active ? '' : ' · 已停用'}`));
+      item.append(element('strong', gift.name), element('small', `${gift.cost} 分${gift.active ? '' : ' · 已下架'}`));
       const actions = element('div', '', 'reward-actions');
-      const toggle = button(gift.active ? '停用' : '启用', async () => {
+      const toggle = button(gift.active ? '下架' : '上架', async () => {
         toggle.disabled = true;
-        const isCurrent = () => settingsAllowed(session) && toggle.isConnected;
-        const result = await update(latest => {
-          if (!isCurrent()) return '礼物设置已锁定。';
+        const isCurrent = family => settingsAllowed(session, family) && toggle.isConnected;
+        const result = await update(family => {
+          if (!isCurrent(family)) return '礼物设置已锁定。';
+          const latest = family.rewards;
           const current = latest.gifts[gift.id - 1];
           if (!current || current.revision !== gift.revision) return '礼物已更新，请重新选择。';
           setGiftActive(latest, gift.id, !gift.active);
           return null;
         });
-        if (isCurrent()) settings(session, result || (gift.active ? '礼物已停用。' : '礼物已启用。'));
+        if (isCurrent()) settings(session, result || (gift.active ? '礼物已下架。' : '礼物已上架。'));
       });
       actions.append(button('编辑', () => editor(session, gift)), toggle);
       item.append(actions);
@@ -251,13 +341,14 @@ export function setupRewards({ getRewards, synchronize, canRedeem, update }) {
     form.append(actions);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const isCurrent = () => settingsAllowed(session) && form.isConnected;
+      const isCurrent = family => settingsAllowed(session, family) && form.isConnected;
       if (!isCurrent() || submit.disabled) return;
       const giftName = name.value;
       const points = cost.valueAsNumber;
       submit.disabled = true;
-      const result = await update(rewards => {
-        if (!isCurrent()) return '礼物设置已锁定。';
+      const result = await update(family => {
+        if (!isCurrent(family)) return '礼物设置已锁定。';
+        const { rewards } = family;
         if (gift) {
           const current = rewards.gifts[gift.id - 1];
           if (!current || current.revision !== gift.revision) return '礼物已更新，请返回设置重新选择。';
@@ -283,32 +374,30 @@ export function setupRewards({ getRewards, synchronize, canRedeem, update }) {
     content.replaceChildren();
   }
 
-  get('reward-close').addEventListener('click', () => {
+  function dismiss() {
     lockSettings();
-    dialog.close();
-  });
+    if (dialog.open) dialog.close();
+  }
+
+  get('reward-close').addEventListener('click', dismiss);
   dialog.addEventListener('cancel', lockSettings);
   dialog.addEventListener('close', () => {
     if (!dialog.open) lockSettings();
   });
-  window.addEventListener('pagehide', () => {
-    if (!dialog.open) return;
-    lockSettings();
-    dialog.close();
-  });
+  window.addEventListener('pagehide', dismiss);
 
   function refresh(calendarOnly = false) {
     if (!dialog.open) return;
     const { view } = dialog.dataset;
     if (view !== 'challenge' && view !== 'gifts') return;
     if (calendarOnly) {
-      const now = Date.now();
-      if (shownMonth === monthKey(now) && shownWeek === weekKey(now)) return;
+      const at = Date.now();
+      if (shownMonth === monthKey(at) && shownWeek === weekKey(at)) return;
     }
     if (view === 'challenge') challenge();
     else gifts();
   }
   window.addEventListener('focus', () => refresh(true));
   window.setInterval(() => refresh(true), 30_000);
-  return refresh;
+  return { refresh, dismiss };
 }

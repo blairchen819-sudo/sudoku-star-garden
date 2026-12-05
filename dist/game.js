@@ -1,10 +1,16 @@
 import { LEVELS } from './puzzles.js';
-import { loadLibrary, loadSavedPuzzle } from './library.js';
+import { loadLibrary, loadSavedPuzzle, preloadLibraries } from './library.js';
 import {
-  LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, V4_SAVE_KEY, SAVE_KEY, STICKERS, newGame, readSave,
+  LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, V4_SAVE_KEY, SAVE_KEY, STICKERS,
   puzzleForRound, ensureRound, advanceRound, resumeSavedRound, libraryUsage, editCell, undoEdit, awardCompletion,
 } from './progress.js';
 import { setupRewards } from './reward-view.js';
+import { createFamilyClock, FAMILY_SAVE_KEY, localId, readFamily } from './family.js';
+import { settleExpired } from './dino.js';
+import { setupDino } from './dino-view.js';
+
+const familyClock = createFamilyClock();
+void preloadLibraries();
 
 const get = (id) => document.getElementById(id);
 const board = get('board');
@@ -16,20 +22,23 @@ const status = get('status');
 
 let game;
 let rawSave = null;
-const saveKeys = [SAVE_KEY, V4_SAVE_KEY, V3_SAVE_KEY, V2_SAVE_KEY, LEGACY_SAVE_KEY];
+let familySaved = false;
+const saveKeys = [FAMILY_SAVE_KEY, SAVE_KEY, V4_SAVE_KEY, V3_SAVE_KEY, V2_SAVE_KEY, LEGACY_SAVE_KEY];
 function loadSnapshot() {
   for (const key of saveKeys) {
     const snapshot = localStorage.getItem(key);
-    if (snapshot !== null) return snapshot;
+    if (snapshot !== null) return { snapshot, legacy: key !== FAMILY_SAVE_KEY };
   }
-  return null;
+  return { snapshot: null, legacy: true };
 }
 try {
-  rawSave = loadSnapshot();
-  game = readSave(rawSave);
+  const { snapshot, legacy } = loadSnapshot();
+  rawSave = snapshot;
+  game = readFamily(snapshot, legacy);
+  familySaved = !legacy;
 } catch {
   rawSave = null;
-  game = newGame();
+  game = readFamily(null, true);
   get('save-warning').hidden = false;
 }
 
@@ -47,6 +56,7 @@ const activePuzzle = () => activeRound() && puzzleForRound(game.level, activeRou
 const locks = navigator.locks;
 const database = locks ? null : openWriteDatabase();
 let safeWrites = Boolean(locks);
+let serializedWrite = false;
 database?.then(connection => {
   safeWrites = Boolean(connection);
   refreshRewards();
@@ -67,9 +77,15 @@ function openWriteDatabase() {
 }
 
 async function write(action) {
-  if (locks) return locks.request(V2_SAVE_KEY, () => action(true));
+  function run(serialized) {
+    serializedWrite = serialized;
+    try { return action(serialized); }
+    finally { serializedWrite = false; }
+  }
+
+  if (locks) return locks.request(V2_SAVE_KEY, () => run(true));
   const connection = await database;
-  if (!connection) return action(false);
+  if (!connection) return run(false);
   // A readwrite transaction keeps the localStorage read and write in one
   // turn across tabs, including on HTTP where Web Locks is unavailable.
   return new Promise((resolve, reject) => {
@@ -77,18 +93,19 @@ async function write(action) {
       const transaction = connection.transaction('writes', 'readwrite');
       const request = transaction.objectStore('writes').get(V2_SAVE_KEY);
       request.onsuccess = () => {
-        try { resolve(action(true)); }
+        try { resolve(run(true)); }
         catch (error) { reject(error); }
       };
-      request.onerror = () => resolve(action(false));
+      request.onerror = () => resolve(run(false));
     } catch {
-      resolve(action(false));
+      resolve(run(false));
     }
   });
 }
 
 async function prepareLevel(key, saved = []) {
   try {
+    void preloadLibraries();
     await Promise.all([loadLibrary(key), ...saved.map(({ id }) => loadSavedPuzzle(key, id))]);
     return true;
   } catch {
@@ -141,8 +158,12 @@ function makeButton(label) {
 
 function save() {
   try {
+    if (!serializedWrite) throw new Error('Cross-tab storage unavailable');
+    const current = localStorage.getItem(FAMILY_SAVE_KEY);
+    if ((current !== null || familySaved) && current !== rawSave) throw new Error('Current family save could not be read');
     const snapshot = JSON.stringify(game);
-    localStorage.setItem(SAVE_KEY, snapshot);
+    localStorage.setItem(FAMILY_SAVE_KEY, snapshot);
+    familySaved = true;
     rawSave = snapshot;
     get('save-warning').hidden = true;
     return true;
@@ -154,9 +175,23 @@ function save() {
 
 function refreshFromStorage() {
   try {
-    const incoming = loadSnapshot();
+    const { snapshot: incoming, legacy } = loadSnapshot();
+    if (familySaved && legacy) {
+      get('save-warning').hidden = false;
+      return false;
+    }
     if (incoming && incoming !== rawSave) {
-      const updated = readSave(incoming);
+      const updated = readFamily(incoming, legacy);
+      familySaved = !legacy;
+      const boardChanged = updated.level !== game.level ||
+        JSON.stringify(updated.rounds) !== JSON.stringify(game.rounds) ||
+        JSON.stringify(updated.queuedRounds) !== JSON.stringify(game.queuedRounds) ||
+        updated.completed.length !== game.completed.length;
+      if (!boardChanged) {
+        game = updated;
+        rawSave = incoming;
+        return true;
+      }
       const sameRound = ready && updated.level === game.level && updated.rounds[updated.level]?.id === activeRound()?.id;
       const incomingRound = updated.rounds[updated.level];
       const validatedSameRound = sameRound && ensureRound(updated, updated.level) === incomingRound;
@@ -176,14 +211,17 @@ function refreshFromStorage() {
     }
   } catch {
     get('save-warning').hidden = false;
+    return true;
   }
   return true;
 }
 
 window.addEventListener('storage', ({ key }) => {
-  if (key === null || saveKeys.includes(key)) {
+  if (key === null || key === FAMILY_SAVE_KEY || (saveKeys.includes(key) && !localStorage.getItem(FAMILY_SAVE_KEY))) {
+    const previousRewards = JSON.stringify(game.rewards);
     refreshFromStorage();
-    refreshRewards();
+    if (JSON.stringify(game.rewards) !== previousRewards) refreshRewards();
+    dinoView.refresh();
   }
 });
 
@@ -606,30 +644,56 @@ board.addEventListener('keydown', (event) => {
   }
 });
 
-const refreshRewards = setupRewards({
-  getRewards: () => game.rewards,
-  synchronize: refreshFromStorage,
-  canRedeem: () => safeWrites,
-  update: (change, redemption = false) => write((serialized) => {
-    if (redemption && !serialized) return '这台浏览器暂时无法安全兑换，请稍后再试。';
-    refreshFromStorage();
-    const previous = game.rewards;
-    game.rewards = structuredClone(previous);
-    const error = change(game.rewards);
-    if (!error && save()) return null;
-    game.rewards = previous;
-    return error || '这台浏览器暂时无法保存，请稍后再试。';
-  }),
-});
-
-await showActiveRound();
-if (rawSave) {
-  await write(() => {
+async function updateFamily(change, { checkpoint = true } = {}) {
+  return write(serialized => {
+    if (!serialized) return '这台浏览器暂时无法安全保存，请稍后再试。';
     refreshFromStorage();
     try {
-      if (localStorage.getItem(SAVE_KEY) === null) save();
+      // Never act on a cached snapshot after a storage or validation failure.
+      if (loadSnapshot().snapshot !== rawSave) return '存档暂时无法读取，请刷新后重试。';
+      const previous = game;
+      const next = { ...game, dino: structuredClone(game.dino), parent: structuredClone(game.parent),
+        rewards: structuredClone(game.rewards) };
+      const { now, wall, rollback } = familyClock(next.clockFloor, next.wallFloor);
+      if (checkpoint || next.dino.run) {
+        next.clockFloor = now;
+        next.wallFloor = wall;
+      }
+      settleExpired(next, now, rollback);
+      const result = change(next, now, rollback);
+      if (next.clockFloor === previous.clockFloor && next.wallFloor === previous.wallFloor &&
+        JSON.stringify(next.dino) === JSON.stringify(previous.dino) &&
+        JSON.stringify(next.parent) === JSON.stringify(previous.parent) &&
+        JSON.stringify(next.rewards) === JSON.stringify(previous.rewards) &&
+        localStorage.getItem(FAMILY_SAVE_KEY) !== null) return result;
+      game = next;
+      if (!save()) {
+        game = previous;
+        return '这台浏览器暂时无法保存，请稍后再试。';
+      }
+      if (JSON.stringify(next.rewards) !== JSON.stringify(previous.rewards)) refreshRewards();
+      return result;
     } catch {
-      get('save-warning').hidden = false;
+      return '这台浏览器暂时无法保存，请稍后再试。';
     }
   });
 }
+
+const effectiveNow = () => familyClock(game.clockFloor, game.wallFloor).now;
+const rewardView = setupRewards({
+  getFamily: () => game,
+  synchronize: refreshFromStorage,
+  canRedeem: () => safeWrites,
+  update: updateFamily,
+  localId,
+});
+const refreshRewards = rewardView.refresh;
+const dinoView = setupDino({
+  getDino: () => game.dino,
+  now: effectiveNow,
+  update: updateFamily,
+  lockSettings: rewardView.dismiss,
+});
+await updateFamily(() => null, { checkpoint: false });
+dinoView.refresh();
+await showActiveRound();

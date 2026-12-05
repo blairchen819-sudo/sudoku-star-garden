@@ -10,6 +10,11 @@ const dateLabel = new Intl.DateTimeFormat('zh-CN', {
 
 const beijingDate = (time) => Object.fromEntries(beijing.formatToParts(time).map(({ type, value }) => [type, value]));
 
+export function dayKey(now = Date.now()) {
+  const { year, month, day } = beijingDate(now);
+  return `${year}-${month}-${day}`;
+}
+
 export function monthKey(now = Date.now()) {
   const { year, month } = beijingDate(now);
   return `${year}-${month}`;
@@ -54,8 +59,11 @@ function getMonth(rewards, month) {
   return rewards.months[month] ??= { completions: [], redemptions: [] };
 }
 
-export function recordCompletion(rewards, roundId, points, at) {
-  getMonth(rewards, monthKey(at)).completions.push({ roundId, points, at });
+export function recordCompletion(rewards, roundId, points, at, source = 'sudoku') {
+  const id = `earn:${roundId}`;
+  if (Object.values(rewards.months).some(record => record.completions.some(entry => entry.roundId === roundId))) return false;
+  getMonth(rewards, monthKey(at)).completions.push({ id, source, roundId, points, at });
+  return true;
 }
 
 export function monthlyProgress(rewards, now = Date.now()) {
@@ -106,7 +114,10 @@ export function redemptionOffer(progress, gift) {
     revision: gift.revision };
 }
 
-export function redeemGift(rewards, offer, at = Date.now()) {
+export function redeemGift(rewards, offer, at = Date.now(), id) {
+  if (id && Object.values(rewards.months).some(record => record.redemptions.some(entry => entry.id === id))) {
+    return '这笔兑换已经记录啦。';
+  }
   const progress = monthlyProgress(rewards, at);
   const gift = rewards.gifts.find(entry => entry.id === offer.giftId);
   if (progress.month !== offer.month) return '新月份开始啦，请查看本月积分后重新选择礼物。';
@@ -117,6 +128,6 @@ export function redeemGift(rewards, offer, at = Date.now()) {
   if (progress.redeemedGiftIds.has(gift.id)) return '本周已兑换，下周一可以再兑换。';
   if (!progress.unlocked) return '本月累计达到 800 分才能兑换礼物。';
   if (progress.available < gift.cost) return '本月可用积分不足。';
-  getMonth(rewards, progress.month).redemptions.push({ giftId: gift.id, name: gift.name, cost: gift.cost, at });
+  getMonth(rewards, progress.month).redemptions.push({ giftId: gift.id, name: gift.name, cost: gift.cost, at, ...(id ? { id } : {}) });
   return null;
 }

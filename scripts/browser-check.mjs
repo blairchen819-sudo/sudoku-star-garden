@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -11,6 +11,7 @@ import legacyEasySix from '../dist/library/easy6.js';
 import legacyMediumSix from '../dist/library/medium6.js';
 import { newRewards, recordCompletion, setGift } from '../dist/rewards.js';
 import { LEVELS } from '../dist/puzzles.js';
+import { FAMILY_SAVE_KEY } from '../dist/family.js';
 
 const require = createRequire(import.meta.url);
 const { webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -18,6 +19,15 @@ const url = process.env.SUDOKU_URL || 'http://127.0.0.1:8765/';
 const output = resolve(dirname(fileURLToPath(import.meta.url)), '../output/playwright');
 const browser = await webkit.launch({ headless: true });
 const problems = [];
+const capturing = new WeakSet();
+
+// WebKit blocks the empty inline stylesheet Playwright inserts for capture.
+// Keep CSP enabled and ignore this tool-generated warning only during capture.
+async function screenshot(page, options) {
+  capturing.add(page);
+  try { await page.screenshot(options); }
+  finally { capturing.delete(page); }
+}
 const requests = new Set();
 const sixTiers = [
   { level: 'easy6', label: '简单', lower: 17, upper: 19, total: 1500 },
@@ -49,12 +59,14 @@ async function open(width, height, init, seed, prepareContext) {
       if (!occupiedKeys.some(candidate => localStorage.getItem(candidate))) {
         localStorage.setItem(key, JSON.stringify(value));
       }
-    }, { ...seed, occupiedKeys: [seed.key, V3_SAVE_KEY, V4_SAVE_KEY, SAVE_KEY] });
+    }, { ...seed, occupiedKeys: [seed.key, V3_SAVE_KEY, V4_SAVE_KEY, SAVE_KEY, FAMILY_SAVE_KEY] });
   }
   const page = await context.newPage();
   page.on('pageerror', (error) => problems.push(error.message));
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(message.text());
+    if (message.type() !== 'error') return;
+    if (capturing.has(page) && message.text().startsWith('Refused to apply a stylesheet because its hash,')) return;
+    problems.push(message.text());
   });
   page.on('response', (response) => {
     if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`);
@@ -92,7 +104,7 @@ async function checkLayout(page, width, height, allVisible) {
       toolbox: bounds(document.querySelector('.toolbox')),
       status: bounds(document.querySelector('.orbit-card')),
       progress: bounds(document.querySelector('.progress')),
-      targets: [...document.querySelectorAll('button:not(.cell):not(dialog button):not([hidden])')].map(bounds),
+      targets: [...document.querySelectorAll('button:not(.cell):not(dialog button):not([hidden])')].filter(button => !button.closest('[hidden]')).map(bounds),
     };
   });
   assert.equal(layout.viewportWidth, width);
@@ -150,35 +162,17 @@ function seedEarned(game, at, points, firstSerial = 1) {
   game.score += points;
 }
 
-const passwordPrefix = 'sudoku-star-garden-gift-settings-v1:';
-const configuredDigest = 'a36e7e3674783a4a8162feda69281b9ef02ffd109544aeb87ec2ee3b33c3382a';
-const testPassword = process.env.SUDOKU_GIFT_TEST_PASSWORD || randomUUID();
-const testDigest = createHash('sha256').update(passwordPrefix + testPassword, 'utf8').digest('hex');
-const usesOwnerPassword = Boolean(process.env.SUDOKU_GIFT_TEST_PASSWORD);
-if (usesOwnerPassword && testDigest !== configuredDigest) throw new Error('Test password does not match the configured digest');
+// Temporary local PIN generated for this isolated browser run only.
+const testPin = String(randomInt(100_000_000, 999_999_999));
+const anotherPin = () => String(Number(testPin) + 1);
 
-async function prepareGiftGate(context) {
-  if (usesOwnerPassword) return;
-  await context.route('**/reward-view.js', async route => {
-    const response = await route.fetch();
-    const source = await response.text();
-    assert.ok(source.includes(configuredDigest), 'Gate source must contain the configured digest');
-    await route.fulfill({ response, body: source.replace(configuredDigest, testDigest) });
-  });
-}
-
-async function enterGiftPassword(page, value) {
-  const field = page.locator('#reward-content input[type="password"]');
-  await field.waitFor();
-  await field.evaluate((input, password) => {
-    input.value = password;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  }, value);
+async function enterPin(page, value) {
+  await page.getByLabel('家长 PIN', { exact: true }).fill(value);
   await button(page, '解锁设置').tap();
 }
 
 async function unlockGiftSettings(page) {
-  await enterGiftPassword(page, testPassword);
+  await enterPin(page, testPin);
   await button(page, '新增礼物').waitFor();
 }
 
@@ -212,7 +206,7 @@ async function libraryCounts(page, level, solved) {
 const openLibrary = page => button(page, '题库').tap();
 const closeLibrary = page => page.locator('#library-close').tap();
 const boardId = page => page.locator('#board').getAttribute('data-puzzle-id');
-const localSave = page => page.evaluate(key => JSON.parse(localStorage.getItem(key)), SAVE_KEY);
+const localSave = page => page.evaluate(key => JSON.parse(localStorage.getItem(key)), FAMILY_SAVE_KEY);
 
 async function changedBoard(page, previous) {
   await page.waitForFunction(id => {
@@ -295,14 +289,14 @@ try {
     await cell(page, sixBlank).tap();
     await key(page, six.solution[sixBlank]).tap();
     await text(page, `#board [data-index="${sixBlank}"]`, new RegExp(`^${six.solution[sixBlank]}$`));
-    await page.screenshot({ path: resolve(output, `${name}-6x6.png`), fullPage: true });
+    await screenshot(page, { path: resolve(output, `${name}-6x6.png`), fullPage: true });
     if (name === 'ipad-portrait') await checkHelpAndFeedback(page, 'easy6');
     if (name === 'ipad-portrait' || name === 'ipad-landscape') {
       const expected = {};
       for (const tier of sixTiers) {
         const puzzle = await checkNewSixTier(page, tier);
         expected[tier.level] = puzzle.clues.filter(Boolean).length;
-        await page.screenshot({ path: resolve(output, `${name}-new-${tier.level}.png`), fullPage: true });
+        await screenshot(page, { path: resolve(output, `${name}-new-${tier.level}.png`), fullPage: true });
       }
       await checkNewSixUsage(page);
       await button(page, '简单').tap();
@@ -325,9 +319,10 @@ try {
       assert.equal(next.clues.filter(Boolean).length, 19, 'next early easy puzzle keeps 19 givens');
       await text(page, '#score', /^10$/);
       const paths = [...requests].map(request => new URL(request).pathname);
-      assert.ok(!paths.some(path => /\/library\/(easy6|medium6|hard6)\.js$/.test(path)),
-        'normal new games must not fetch an old 6×6 catalog');
-      console.log(`PASS ${name} new 6×6 · givens ${expected.easy6}/${expected.medium6}/${expected.hard6} · tier ranges and 1500/900/600 totals · touch win +10, solved +1 · tier switch/reload/next · no old catalog fetch`);
+      for (const tier of sixTiers) {
+        assert.ok(paths.some(path => path.endsWith('/' + tier.level + '.js')));
+      }
+      console.log(`PASS ${name} new 6×6 · givens ${expected.easy6}/${expected.medium6}/${expected.hard6} · tier ranges and 1500/900/600 totals · touch win +10, solved +1 · tier switch/reload/next · fixed public catalog set`);
     }
     await button(page, '9×9').tap();
     await page.locator('#board[data-size="9"]').waitFor();
@@ -349,7 +344,7 @@ try {
       modes: { 4: warmupLayout, 6: sixLayout, 9: nineLayout },
       touchEntry: { 6: { index: sixBlank, value: six.solution[sixBlank] }, 9: { index: blank, value: Number(entered) } },
     });
-    await page.screenshot({ path: resolve(output, `${name}.png`), fullPage: true });
+    await screenshot(page, { path: resolve(output, `${name}.png`), fullPage: true });
     console.log(`PASS ${name} ${width}×${height} · 4×4 / 6×6 / 9×9 · 44px controls · touch entry`);
     await context.close();
   }
@@ -396,10 +391,10 @@ try {
   await solve(page, 'warmup');
   await text(page, '#score', /^10$/);
   await text(page, '#status', /过关啦！获得 10 分.*第一颗星/);
-  await page.screenshot({ path: resolve(output, 'warmup-win.png'), fullPage: true });
+  await screenshot(page, { path: resolve(output, 'warmup-win.png'), fullPage: true });
   await button(page, '贴纸册').tap();
   await text(page, '#modal-content', /已收集 1 \/ 6/);
-  await page.screenshot({ path: resolve(output, 'stickers.png'), fullPage: true });
+  await screenshot(page, { path: resolve(output, 'stickers.png'), fullPage: true });
   await button(page, '关闭').tap();
   await page.reload();
   await text(page, '#score', /^10$/);
@@ -447,7 +442,7 @@ try {
   await page.reload();
   await text(page, '#score', /^40$/);
   await text(page, '#status', /过关啦！获得 30 分/);
-  await page.screenshot({ path: resolve(output, 'easy-win-landscape.png'), fullPage: true });
+  await screenshot(page, { path: resolve(output, 'easy-win-landscape.png'), fullPage: true });
   await button(page, '热身').tap();
   await chosen(page, '热身');
   await text(page, '#progress-text', /^已填 0/);
@@ -508,7 +503,7 @@ try {
       snapshot.level = 'warmup';
       localStorage.setItem(saveKey, JSON.stringify(snapshot));
     }));
-  }, { saveKey: SAVE_KEY, lockKey: V2_SAVE_KEY });
+  }, { saveKey: FAMILY_SAVE_KEY, lockKey: V2_SAVE_KEY });
   await other.waitForFunction(() => typeof window.releaseSudokuTestLock === 'function');
   try {
     await text(shared.page, '#status', /题库加载中/);
@@ -527,18 +522,26 @@ try {
   const monthlySave = v2Fixture();
   seedEarned(monthlySave, december.getTime(), 790);
   seedEarned(monthlySave, january.getTime(), 800, 100);
-  const monthly = await open(834, 1194, undefined, { key: V2_SAVE_KEY, value: monthlySave }, prepareGiftGate);
+  const monthly = await open(834, 1194, undefined, { key: V2_SAVE_KEY, value: monthlySave });
   const child = monthly.page;
   const rewardDialog = child.locator('#reward-dialog');
   await child.clock.setFixedTime(december);
   await button(child, '每月挑战').tap();
   await text(child, '.month-summary', /2026 年 12 月.*北京时间/s);
   await text(child, '.month-summary', /本月累计 790 \/ 800 分/);
-  await button(child, '礼物设置').tap();
-  await enterGiftPassword(child, randomUUID());
-  await text(child, '#reward-message', /密码不正确/);
+  await button(child, '家长设置').tap();
+  await child.getByLabel('家长 PIN', { exact: true }).fill(testPin);
+  await child.getByLabel('再输一次 PIN', { exact: true }).fill(testPin);
+  await button(child, '建立 PIN').tap();
+  await text(child, '#reward-message', /PIN 已建立/);
+  assert.equal(await button(child, '新增礼物').count(), 0);
+  await enterPin(child, anotherPin());
+  await text(child, '#reward-message', /PIN 不正确/);
   assert.equal(await button(child, '新增礼物').count(), 0);
   assert.deepEqual((await localSave(child)).rewards.gifts, []);
+  await enterPin(child, testPin);
+  await text(child, '#reward-message', /试得太快/);
+  await child.clock.setFixedTime(new Date(december.getTime() + 3000));
   await unlockGiftSettings(child);
   assert.equal(await button(child, '保存目标').count(), 0);
   await button(child, '新增礼物').tap();
@@ -549,8 +552,8 @@ try {
   await button(child, '返回礼物').tap();
   assert.equal(await button(child, '兑换 选故事').isDisabled(), true);
   await text(child, '#reward-content', /再得 10 分解锁/);
-  await child.screenshot({ path: resolve(output, 'gifts-locked.png'), fullPage: true });
-  await button(child, '礼物设置').tap();
+  await screenshot(child, { path: resolve(output, 'gifts-locked.png'), fullPage: true });
+  await button(child, '家长设置').tap();
   await child.locator('#reward-content input[type="password"]').waitFor();
   await unlockGiftSettings(child);
   await rewardDialog.getByRole('button', { name: '关闭', exact: true }).tap();
@@ -583,7 +586,7 @@ try {
   await solve(child, 'easy6');
   await text(child, '#score', /^1600$/);
   await text(child, '#status', /过关啦！获得 10 分/);
-  await child.screenshot({ path: resolve(output, 'six-win-landscape.png'), fullPage: true });
+  await screenshot(child, { path: resolve(output, 'six-win-landscape.png'), fullPage: true });
   await child.reload();
   await text(child, '#status', /过关啦！获得 10 分/);
   await button(child, '9×9').tap();
@@ -594,7 +597,7 @@ try {
 
   const second = await monthly.context.newPage();
   await second.goto(url);
-  assert.equal(await second.evaluate(() => Date.now()), december.getTime());
+  assert.equal(await second.evaluate(() => Date.now()), december.getTime() + 3000);
   assert.equal(await child.evaluate(() => Boolean(navigator.locks)), true);
   await button(child, '礼物').tap();
   await button(child, '兑换 选故事').tap();
@@ -631,42 +634,45 @@ try {
   await child.reload();
   await button(child, '礼物').tap();
   await text(child, '.month-summary', /本月累计 800 \/ 800 分.*礼物已解锁.*可兑换余额 792 分/s);
-  await child.screenshot({ path: resolve(output, 'gifts-redeemed.png'), fullPage: true });
+  await screenshot(child, { path: resolve(output, 'gifts-redeemed.png'), fullPage: true });
   await child.clock.setFixedTime(january);
   await rewardDialog.getByRole('button', { name: '关闭', exact: true }).tap();
   await button(child, '礼物').tap();
   await text(child, '.month-summary', /2027 年 1 月.*本月累计 800 \/ 800 分.*可兑换余额 800 分/s);
+  await child.locator('#reward-content details').last().evaluate(node => { node.open = true; });
   await text(child, '#reward-content', /选故事.*使用 8 分/s);
   assert.equal(await button(child, '兑换 选故事').isDisabled(), true);
-  await button(child, '礼物设置').tap();
+  await button(child, '家长设置').tap();
   await unlockGiftSettings(child);
   await button(child, '编辑').tap();
   await child.getByLabel('礼物名称').fill('选电影');
   await child.getByLabel('兑换所需积分').fill('9');
   await button(child, '保存礼物').tap();
   await text(child, '#reward-content', /选电影/);
-  await button(child, '停用').tap();
-  await text(child, '#reward-content', /已停用/);
-  await button(child, '启用').tap();
-  await text(child, '#reward-message', /已启用/);
+  await button(child, '下架').tap();
+  await text(child, '#reward-content', /已下架/);
+  await button(child, '上架').tap();
+  await text(child, '#reward-message', /已上架/);
   await button(child, '返回礼物').tap();
   assert.equal(await button(child, '兑换 选电影').isDisabled(), true);
+  await child.locator('#reward-content details').last().evaluate(node => { node.open = true; });
   await text(child, '#reward-content', /选故事.*使用 8 分/s);
   await child.clock.setFixedTime(nextWeek);
   await child.evaluate(() => window.dispatchEvent(new Event('focus')));
   await button(child, '兑换 选电影').tap();
   await button(child, '确认兑换').tap();
   await text(child, '.month-summary', /本月累计 800 \/ 800 分.*可兑换余额 791 分/s);
+  await child.locator('#reward-content details').last().evaluate(node => { node.open = true; });
   await text(child, '#reward-content', /选电影.*使用 9 分.*选故事.*使用 8 分/s);
   await child.reload();
   await button(child, '礼物').tap();
   assert.equal(await button(child, '兑换 选电影').isDisabled(), true);
-  await button(child, '礼物设置').tap();
+  await button(child, '家长设置').tap();
   await child.locator('#reward-content input[type="password"]').waitFor();
   await rewardDialog.getByRole('button', { name: '关闭', exact: true }).tap();
   await text(child, '#score', /^1600$/);
   await monthly.context.close();
-  console.log(`PASS gift settings rejects wrong password and relocks · ${usesOwnerPassword ? 'configured credential' : 'isolated synthetic digest'} unlocks and edits · actual touch solve reaches 800 · closing queued confirmation cancels it · two-tab redemption debits once · rename/reactivation and same-week month rollover preserve claim · next Beijing week redeems again`);
+  console.log(`PASS gift settings rejects wrong password and relocks · temporary local PIN unlocks and edits · actual touch solve reaches 800 · closing queued confirmation cancels it · two-tab redemption debits once · rename/reactivation and same-week month rollover preserve claim · next Beijing week redeems again`);
 
   const legacyGame = v2Fixture();
   const { lastLevels, rewards, ...legacy } = legacyGame;
@@ -759,8 +765,8 @@ try {
   assert.ok(catalogPuzzle('easy6', v3Next), 'ordinary next after an old win goes straight to the new catalog');
   assert.equal((await localSave(v3Page)).queuedRounds.easy6[0].id, queued.id);
   await text(v3Page, '#score', /^30$/);
-  assert.deepEqual((await localSave(v3Page)).rewards.months['2026-12'].completions[0],
-    { roundId: settled.id, points: 20, at: december.getTime() });
+  const { roundId, points, at, source } = (await localSave(v3Page)).rewards.months['2026-12'].completions[0];
+  assert.deepEqual({ roundId, points, at, source }, { roundId: settled.id, points: 20, at: december.getTime(), source: 'sudoku' });
   await migratedV3.context.close();
   console.log('PASS v3 on-disk regroup · same-tier explicit resume and reload keep both old boards · historical +20 and old completion +10 preserved, new solved count stays 0 · ordinary next uses the new catalog');
 
@@ -863,18 +869,19 @@ try {
   ]) {
     const { page, context } = await open(width, height, disableLocks
       ? () => Object.defineProperty(navigator, 'locks', { value: undefined }) : undefined);
+    await page.waitForLoadState('networkidle');
     const loaded = await page.evaluate(() => performance.getEntriesByType('resource')
       .map(entry => new URL(entry.name).pathname).filter(pathname => pathname.includes('/library/')));
-    const membershipFiles = ['/library/membership.js', '/library/membership6-new.js'];
-    assert.deepEqual(loaded.filter(path => !membershipFiles.includes(path)).sort(),
-      ['/library/manifest.js', '/library/warmup.js']);
+    const publicAssets = ['manifest', 'membership', 'membership6-new', ...Object.keys(LEVELS),
+      ...sixTiers.map(tier => tier.level + '-new')];
+    assert.deepEqual([...new Set(loaded)].sort(), publicAssets.map(file => '/library/' + file + '.js').sort());
     await openLibrary(page);
     assert.equal(await page.locator('#library-usage tr').count(), 7);
     await text(page, '#library-dialog', /当前浏览器/);
     await libraryCounts(page, 'warmup', 0);
     const closeBounds = await page.locator('#library-close').boundingBox();
     assert.ok(closeBounds.height >= 44 && closeBounds.width >= 44);
-    await page.screenshot({ path: resolve(output, `library-${orientation}.png`), fullPage: true });
+    await screenshot(page, { path: resolve(output, `library-${orientation}.png`), fullPage: true });
     await closeLibrary(page);
 
     const dec = new Date('2026-12-31T15:59:59.999Z');
@@ -902,6 +909,7 @@ try {
 
     await page.clock.setFixedTime(jan);
     await page.reload();
+    await page.locator('#board[data-puzzle-id]').waitFor();
     assert.equal(await boardId(page), first.id);
     await text(page, '#status', /过关啦/);
     await openLibrary(page);
@@ -915,7 +923,7 @@ try {
     await openLibrary(page);
     await libraryCounts(page, 'warmup', 1);
     await context.close();
-    console.log(`PASS iPad ${orientation} · catalog loads only active tier · touch library/solve/next · ${disableLocks ? 'IndexedDB' : 'Web Locks'} same-round finish scores once · observer counts · reload and Beijing rollover`);
+    console.log(`PASS iPad ${orientation} · fixed catalog requests · touch library/solve/next · ${disableLocks ? 'IndexedDB' : 'Web Locks'} same-round finish scores once · observer counts · reload and Beijing rollover`);
   }
 
   const roster = await loadLibrary('warmup');
