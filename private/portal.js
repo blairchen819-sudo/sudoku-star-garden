@@ -1,4 +1,4 @@
-import { privateApi } from './private-client.js';
+import { clearProfileQueues, localGrantClosed, privateApi } from './private-client.js';
 import { clearGameGrant, grantKey } from './game-link.js';
 import { categories, shanghaiDate } from './events.js';
 import { GAME_NAMES } from '/play/family.js';
@@ -30,9 +30,9 @@ function run(work) {
 }
 
 const currentGrant = () => JSON.parse(sessionStorage.getItem(grantKey) ?? 'null');
-function clearCurrentGrant() {
+function clearCurrentGrant(discardQueue = true) {
   const grant = currentGrant();
-  if (grant) clearGameGrant(grant);
+  if (grant) clearGameGrant(grant, { discardQueue });
 }
 const path = () => '/profiles/' + profile.id;
 function showProfile() {
@@ -42,7 +42,7 @@ function showProfile() {
     $('consent').disabled = Boolean(profile.consent);
     $('revoke').disabled = $('launch').disabled = !profile.consent;
   }
-  filters.hidden = !profile;
+  filters.hidden = $('limits').hidden = !profile;
 }
 $('login').onsubmit = run(async () => {
   const form = $('login');
@@ -56,14 +56,18 @@ $('login').onsubmit = run(async () => {
   const grant = await privateApi()('/login', 'POST', input);
   parent = privateApi({ token: grant.token });
   [profile] = await parent('/profiles');
-  if (currentGrant()?.profile !== profile?.id) clearCurrentGrant();
+  if (currentGrant()?.profile !== profile?.id) clearCurrentGrant(false);
   $('parent').hidden = false;
   showProfile();
+  if (profile) showLimits(await parent(path() + '/limits'));
 });
 for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
   $(id).onclick = run(async () => {
-    await parent(path() + '/consent', 'PUT', { enabled });
-    if (!enabled) clearCurrentGrant();
+    const result = await parent(path() + '/consent', 'PUT', { enabled });
+    if (!enabled) {
+      clearProfileQueues(localStorage, profile.id, result);
+      clearCurrentGrant();
+    }
     profile.consent = enabled;
     showProfile();
   });
@@ -71,7 +75,7 @@ for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
 $('launch').onclick = run(async () => {
   if (!profile.consent) return;
   const previous = currentGrant();
-  if (!previous || Date.parse(previous.expires_at) <= Date.now()) {
+  if (!previous || localGrantClosed(localStorage, previous) || Date.parse(previous.expires_at) <= Date.now()) {
     clearCurrentGrant();
     const grant = await parent(path() + '/game-session', 'POST');
     sessionStorage.setItem(grantKey, JSON.stringify({ ...grant, profile: profile.id }));
@@ -103,9 +107,46 @@ $('export').onclick = run(async () => {
 });
 $('delete').onclick = run(async () => {
   if (!confirm('永久删除这个合成档案及其流水？')) return;
-  await parent(path(), 'DELETE');
+  const deleted = await parent(path(), 'DELETE');
+  clearProfileQueues(localStorage, profile.id, deleted);
   clearCurrentGrant();
   profile = null;
   result.textContent = '';
   showProfile();
 });
+
+function showLimits(snapshot) {
+  $('limit-rows').replaceChildren(...Object.entries(snapshot.games).map(([game, state]) => {
+    const form = document.createElement('form');
+    form.dataset.game = game;
+    const title = document.createElement('strong');
+    title.textContent = GAME_NAMES[game] + ' ';
+    form.append(title);
+    for (const [name, label] of [['daily_limit', '每日次数'], ['observation_limit', '其中观察次数'], ['paused', '暂停']]) {
+      const field = document.createElement('label');
+      field.textContent = label + ' ';
+      const input = document.createElement('input');
+      Object.assign(input, name === 'paused' ? { name, type: 'checkbox', checked: state.paused } :
+        { name, type: 'number', min: 0, max: 100, step: 1, required: true, value: state[name] });
+      field.append(input);
+      form.append(field);
+    }
+    const button = document.createElement('button');
+    button.textContent = '保存';
+    const balance = document.createElement('output');
+    function show(value, day) {
+      balance.textContent = ` ${day} 上海日 · ${value.paused ? '已暂停 · ' : ''}剩余 ${value.remaining.total} 次（观察 ${value.remaining.observation}）`;
+    }
+    show(state, snapshot.shanghai_date);
+    form.append(button, balance);
+    form.onsubmit = run(async () => {
+      const { daily_limit, observation_limit, paused } = form.elements;
+      const updated = await parent(path() + '/limits/' + game, 'PUT', {
+        daily_limit: daily_limit.valueAsNumber, observation_limit: observation_limit.valueAsNumber, paused: paused.checked,
+      });
+      show(updated.games[game], updated.shanghai_date);
+      $('status').textContent = '私库限额已保存。';
+    });
+    return form;
+  }));
+}

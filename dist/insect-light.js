@@ -15,29 +15,43 @@ export function planInsect({ mode = 'practice', difficulty = 'low', seen = [] } 
 
 export function createInsectLight(plan, options = {}) {
   const session = createSession(INSECT_GAME, plan, options);
-  const now = options.monotonicNow ?? (() => performance.now());
-  const totals = { go_opportunities: 0, omissions: 0, stop_opportunities: 0, commissions: 0 };
+  const now = options.monotonicNow ?? options.now ?? (() => performance.now());
+  let { index, active, nextAt, totals } = structuredClone(options.snapshot ?? {
+    index: 0, active: null, nextAt: 0,
+    totals: { go_opportunities: 0, omissions: 0, stop_opportunities: 0, commissions: 0 },
+  });
   const { sequence, window_ms, gap_ms } = plan;
   const timing = { presentation_ms: window_ms, response_window_ms: window_ms, gap_ms };
-  let index = 0;
-  let active = null;
   let ended = false;
-  let nextAt = -Infinity;
   const emit = (event, fields) => session.emit(event, { item_id: sequence.id, ...fields });
-  function finish(reason) {
+  function finish(reason, interruptedTrial = null) {
     ended = true;
     session.finish(reason, {
       item_id: sequence.id, ...totals,
       ...(reason === 'completed' ? {} : {
-        interrupted_trial: active ? active.trial : null,
-        unpresented_trials: sequence.goals.length - index - Number(Boolean(active)),
+        interrupted_trial: interruptedTrial,
+        unpresented_trials: sequence.goals.length - index,
       }),
     });
   }
+  function abandonTrial(reason) {
+    if (!active) return false;
+    emit('trial_result', {
+      trial: active.trial, target: active.target, ...timing, effective_opportunity: false,
+      response: active.tapped ? 'tap' : null, outcome: 'interrupted', reaction_ms: null,
+      interruption_reason: reason,
+    });
+    active = null;
+    index++;
+    nextAt = now() + gap_ms;
+    return true;
+  }
   return {
+    snapshot: () => structuredClone({ index, active, nextAt, totals }),
+    get waitRemaining() { return Math.max(0, nextAt - now()); },
     get ended() { return ended; },
     present() {
-      if (ended || active || now() < nextAt) return null;
+      if (ended || index >= sequence.goals.length || active || now() < nextAt) return null;
       active = { trial: index + 1, target: sequence.goals[index], start: now(), tapped: false, latency: null };
       emit('trial_presented', { trial: active.trial, target: active.target, ...timing });
       return active.target;
@@ -66,7 +80,8 @@ export function createInsectLight(plan, options = {}) {
         }
       }
       emit('trial_result', {
-        trial, target, effective_opportunity: !late, ...timing, response: tapped ? 'tap' : 'no_tap',
+        trial, target, effective_opportunity: !late, ...timing, response: tapped ? 'tap' : late ? null : 'no_tap',
+        ...(late ? { interruption_reason: 'response_window_expired' } : {}),
         outcome, reaction_ms: plan.mode === 'observation' && !late && go && tapped ? latency : null,
       });
       active = null;
@@ -75,14 +90,16 @@ export function createInsectLight(plan, options = {}) {
       if (index === sequence.goals.length) finish('completed');
       return true;
     },
+    suspend(reason) {
+      const trial = active?.trial;
+      if (ended || !abandonTrial(reason)) return;
+      if (index === sequence.goals.length) finish('page_hidden', trial);
+    },
     interrupt(reason = 'manual_exit') {
       if (ended) return;
-      if (active) emit('trial_result', {
-        trial: active.trial, target: active.target, ...timing, effective_opportunity: false,
-        response: active.tapped ? 'tap' : null, outcome: 'interrupted', reaction_ms: null,
-      });
-      finish(reason);
-      active = null;
+      const interruptedTrial = active?.trial ?? null;
+      abandonTrial(reason);
+      finish(reason, interruptedTrial);
     },
   };
 }

@@ -1,8 +1,15 @@
+import { eggBank, EGG_BANK_VERSION } from '../dist/library/egg-routes.js';
+import { planEgg } from '../dist/egg-delivery.js';
+import { DAILY_LIMIT, OBSERVATION_LIMIT } from '../dist/games-common.js';
+import { LEVELS, puzzleFor } from '../dist/puzzles.js';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { categories, dayMs, eventRow, games, id, int, isUtc, modes, requireThat, shape, shanghaiDate } from './events.js';
 
+const dinoSignature = value => typeof value === 'string' && /^[1-9](\+[1-9]){6,7}$/.test(value) &&
+  value.split('+').sort().join('+') === value;
+const canonicalMode = mode => mode === 'practice' ? 'play' : mode;
 const schema = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
 const digest = token => createHash('sha256').update(token).digest('hex');
 const passwordHash = (password, salt) => scryptSync(password, salt, 64);
@@ -53,7 +60,7 @@ export function openStore(filename, clock = Date.now) {
     const expires_at = iso(clock() + (profile ? dayMs : 8 * 3600000));
     run('INSERT INTO sessions VALUES (?, ?, ?, ?, ?)', digest(token), family, profile?.id ?? null,
       profile?.epoch ?? null, expires_at);
-    return { token, expires_at, ...(profile ? { queue_scope: digest(token) } : {}) };
+    return { token, expires_at, ...(profile ? { queue_scope: digest(token), profile: profile.id, epoch: profile.epoch } : {}) };
   }
 
   function login(body) {
@@ -94,7 +101,8 @@ export function openStore(filename, clock = Date.now) {
       if (Boolean(profile.consent) !== body.enabled) {
         run('UPDATE profiles SET consent = ?, epoch = epoch + 1 WHERE id = ?', Number(body.enabled), profileId);
       }
-      return { enabled: body.enabled };
+      return { enabled: body.enabled, epoch: profile.epoch + Number(Boolean(profile.consent) !== body.enabled),
+        queue_scopes: body.enabled ? [] : queueScopes(profileId) };
     });
   }
 
@@ -106,48 +114,177 @@ export function openStore(filename, clock = Date.now) {
     });
   }
 
-  function roundState(round, resumed) {
-    const counts = get(`SELECT SUM(mode IN ('play','observation')) AS total,
-      SUM(mode = 'observation') AS observation FROM rounds
-      WHERE profile_id = ? AND game = ? AND start_shanghai_date = ?`,
-    round.profile_id, round.game, round.start_shanghai_date);
+  function quota(profile, game, day) {
+    const settings = get('SELECT daily_limit, observation_limit, paused FROM game_limits WHERE profile_id = ? AND game = ?',
+      profile, game) ?? { daily_limit: DAILY_LIMIT, observation_limit: OBSERVATION_LIMIT, paused: 0 };
+    const counts = get(`SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE mode = 'observation') AS observation
+      FROM rounds WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`,
+      profile, game, day);
+    const total = Math.max(0, settings.daily_limit - counts.total);
+    return { ...settings, paused: Boolean(settings.paused), remaining: {
+      total, observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
+    } };
+  }
+
+  function limits(profile, day = shanghaiDate(now())) {
+    return { shanghai_date: day, games: Object.fromEntries(games.map(game => [game, quota(profile, game, day)])) };
+  }
+
+  function setLimit(session, profile, game, body) {
+    const limit = value => Number.isInteger(value) && value >= 0 && value <= 100;
+    shape(body, { daily_limit: limit, observation_limit: limit, paused: value => typeof value === 'boolean' });
+    requireThat(games.includes(game) && Object.keys(body).length === 3 && body.observation_limit <= body.daily_limit);
+    return transaction(() => {
+      profileFor(session, profile);
+      run(`INSERT INTO game_limits VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile_id, game) DO UPDATE
+        SET daily_limit = excluded.daily_limit, observation_limit = excluded.observation_limit, paused = excluded.paused`,
+      profile, game, body.daily_limit, body.observation_limit, Number(body.paused));
+      return limits(profile);
+    });
+  }
+
+  function exposures(profile, game, difficulty) {
+    return all(`SELECT item_id, started_shanghai_date, condition FROM observation_assignments
+      WHERE profile_id = ? AND game = ? AND difficulty = ? ORDER BY started_shanghai_date, rowid`, profile, game, difficulty);
+  }
+
+  function importEarlierEggRounds(profile, difficulty) {
+    const earlier = all(`SELECT e.round_id, e.item_id, e.condition, e.frozen_ref, e.presentation_order,
+        r.start_shanghai_date FROM events e JOIN rounds r USING (profile_id, round_id)
+        WHERE e.profile_id = ? AND e.game = 'egg-delivery' AND e.mode = 'observation' AND e.event_type = 'present'
+          AND e.bank_version = ? AND e.difficulty = ? AND e.round_id GLOB 'ui-*'
+        ORDER BY r.started_at_utc, e.seq`, profile, EGG_BANK_VERSION, difficulty);
+    for (const row of earlier) {
+      const pair = eggBank(difficulty).pairs.find(entry => entry.id === row.frozen_ref);
+      const route = pair?.routes[row.presentation_order - 1];
+      if (route?.id !== row.item_id || !['visible', 'preview-hidden'].includes(row.condition)) continue;
+      const plan = { mode: 'observation', difficulty, bank_version: EGG_BANK_VERSION, route, pair_id: pair.id,
+        condition: row.condition, presentation_order: row.presentation_order };
+      run('INSERT OR IGNORE INTO observation_assignments VALUES (?, ?, ?, ?, ?, ?, ?, ?)', profile, 'egg-delivery',
+        difficulty, row.round_id, row.item_id, row.start_shanghai_date, row.condition, JSON.stringify(plan));
+    }
+  }
+
+  function observationPlan(round, difficulty) {
+    const { profile_id: profile, game, start_shanghai_date: day } = round;
+    if (!['egg-delivery', 'sudoku'].includes(game)) return null;
+    if (game === 'egg-delivery') {
+      requireThat(['low', 'high'].includes(difficulty));
+      importEarlierEggRounds(profile, difficulty);
+      return planEgg({ mode: 'observation', difficulty, seen: exposures(profile, game, difficulty), date: day });
+    }
+    const seen = exposures(profile, game, difficulty);
+    requireThat(Object.hasOwn(LEVELS, difficulty));
+    const exposed = new Set(seen.map(row => row.item_id));
+    for (let serial = 0; serial < 128; serial++) {
+      const puzzle = puzzleFor(difficulty, serial);
+      if (exposed.has(puzzle.id)) continue;
+      return { item_id: puzzle.id, serial, mode: 'observation', difficulty, condition: 'frozen-board',
+        bank_version: 'sudoku-observation-v1', presentation_order: 1 };
+    }
+    return null;
+  }
+
+  function roundState(round, resumed, plan) {
+    const day = shanghaiDate(now());
     const { epoch, ...fields } = round;
-    return { ...fields, resumed, remaining: { total: 3 - counts.total, observation: 1 - counts.observation } };
+    const stream = get(`SELECT COALESCE(MAX(seq), 0) AS last_seq,
+      COUNT(*) FILTER (WHERE event_type = 'end') > 0 AS ended FROM events WHERE profile_id = ? AND round_id = ?`,
+      round.profile_id, round.round_id);
+    return { ...fields, ...stream, mode: canonicalMode(round.mode), resumed, ...quota(round.profile_id, round.game, day),
+      shanghai_date: day, ...(plan ? { plan } : {}) };
   }
 
   function allowRound(session, roundId) {
     run('INSERT OR IGNORE INTO session_rounds VALUES (?, ?, ?)', session.token_hash, session.profile_id, roundId);
   }
 
-  function start(session, body, startedAt = now()) {
-    shape(body, { round_id: id, game: v => games.includes(v), mode: v => modes.includes(v),
-      duration_ms: v => int(v) && v > 0 });
-    requireThat(body.round_id && body.game && body.mode);
+  function claimSignature(profile, roundId, signature) {
+    const result = run('INSERT OR IGNORE INTO dino_observation_seen VALUES (?, ?, ?)', profile, signature, roundId);
+    requireThat(result.changes || get('SELECT round_id FROM dino_observation_seen WHERE profile_id = ? AND signature = ?',
+      profile, signature)?.round_id === roundId, 'observation_seen', 409);
+  }
+
+  function claimDino(session, roundId, body) {
+    shape(body, { signature: dinoSignature });
+    requireThat(body.signature);
     return transaction(() => {
       checkGameConsent(session);
+      const row = get(`SELECT r.* FROM rounds r JOIN session_rounds s USING (profile_id, round_id)
+        WHERE s.token_hash = ? AND r.round_id = ? AND r.epoch = ? AND game = 'dino-ten' AND mode = 'observation'`,
+      session.token_hash, roundId, session.epoch);
+      requireThat(row, 'round_not_found', 404);
+      requireThat(!quota(session.profile_id, row.game, shanghaiDate(now())).paused, 'game_paused', 409);
+      requireThat(!row.deadline_utc || row.deadline_utc >= now(), 'round_expired', 409);
+      claimSignature(session.profile_id, roundId, body.signature);
+      return { assigned: true };
+    });
+  }
+
+  function dinoSeen(session) {
+    return all('SELECT signature FROM dino_observation_seen WHERE profile_id = ? ORDER BY signature',
+      session.profile_id).map(row => row.signature);
+  }
+
+  function attach(session, roundId) {
+    return transaction(() => {
+      checkGameConsent(session);
+      const round = get('SELECT * FROM rounds WHERE profile_id = ? AND round_id = ? AND epoch = ?',
+        session.profile_id, roundId, session.epoch);
+      requireThat(round, 'round_not_found', 404);
+      const assignment = get('SELECT plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?',
+        session.profile_id, roundId);
+      allowRound(session, roundId);
+      return roundState(round, true, assignment && JSON.parse(assignment.plan));
+    });
+  }
+
+  function start(session, body, acceptedAt) {
+    shape(body, { round_id: id, game: v => games.includes(v), mode: v => modes.includes(v),
+      duration_ms: v => int(v) && v > 0, difficulty: id, signature: dinoSignature });
+    requireThat(body.round_id && body.game && body.mode && body.mode !== 'teaching');
+    const mode = canonicalMode(body.mode);
+    requireThat(!body.signature || (body.game === 'dino-ten' && mode === 'observation'));
+    return transaction(() => {
+      const startedAt = acceptedAt ?? now();
+      checkGameConsent(session);
       const profile = session.profile_id;
+      const currentQuota = quota(profile, body.game, shanghaiDate(startedAt));
+      requireThat(!currentQuota.paused, 'game_paused', 409);
       const existing = get('SELECT * FROM rounds WHERE profile_id = ? AND round_id = ?', profile, body.round_id);
       if (existing) {
         requireThat(existing.epoch === session.epoch, 'round_revoked', 403);
         const duration = existing.deadline_utc ? Date.parse(existing.deadline_utc) - Date.parse(existing.started_at_utc) : null;
-        requireThat(existing.game === body.game && existing.mode === body.mode &&
+        requireThat(existing.game === body.game && canonicalMode(existing.mode) === mode &&
           duration === (body.duration_ms ?? null), 'round_conflict', 409);
         allowRound(session, body.round_id);
-        return roundState(existing, true);
+        const saved = get('SELECT difficulty, plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?', profile, body.round_id);
+        requireThat(!saved || body.difficulty === saved.difficulty, 'round_conflict', 409);
+        return roundState(existing, true, saved && JSON.parse(saved.plan));
       }
       const round = {
-        profile_id: profile, round_id: body.round_id, game: body.game, mode: body.mode,
+        profile_id: profile, round_id: body.round_id, game: body.game, mode,
         started_at_utc: startedAt, start_shanghai_date: shanghaiDate(startedAt),
         deadline_utc: body.duration_ms ? iso(Date.parse(startedAt) + body.duration_ms) : null,
         epoch: session.epoch,
       };
-      const { remaining } = roundState(round, false);
-      if (['play', 'observation'].includes(body.mode)) {
-        requireThat(remaining.total > 0 && (body.mode !== 'observation' || remaining.observation > 0), 'daily_limit', 409);
-      }
+      const { remaining } = currentQuota;
+      requireThat(remaining.total > 0 && (mode !== 'observation' || remaining.observation > 0), 'daily_limit', 409);
+      const assigned = mode === 'observation' && ['egg-delivery', 'sudoku'].includes(body.game);
+      const plan = assigned ? observationPlan(round, body.difficulty) : null;
+      requireThat(!assigned || plan, 'observation_unavailable', 409);
       run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?)', ...Object.values(round));
+      if (body.game === 'dino-ten' && mode === 'observation') {
+        requireThat(body.signature, 'missing_observation_signature');
+        claimSignature(profile, round.round_id, body.signature);
+      }
+      if (plan) {
+        run('INSERT INTO observation_assignments VALUES (?, ?, ?, ?, ?, ?, ?, ?)', profile, body.game,
+          body.difficulty, round.round_id, plan.item_id ?? plan.route.id, round.start_shanghai_date,
+          plan.condition, JSON.stringify(plan));
+      }
       allowRound(session, body.round_id);
-      return roundState(round, false);
+      return roundState(round, false, plan);
     });
   }
 
@@ -171,6 +308,21 @@ export function openStore(filename, clock = Date.now) {
       WHERE s.token_hash = ? AND r.round_id = ? AND r.epoch = ?`, session.token_hash, event.round_id, session.epoch);
     requireThat(round, 'round_not_found', 404);
     const row = eventRow(event, round, received);
+    if (round.game === 'dino-ten' && round.mode === 'observation' && row.event_type === 'present') {
+      const signature = JSON.parse(row.details)?.signature?.join('+');
+      requireThat(dinoSignature(signature) && get(`SELECT 1 FROM dino_observation_seen
+        WHERE profile_id = ? AND round_id = ? AND signature = ?`, round.profile_id, round.round_id, signature),
+      'observation_context_conflict', 409);
+    }
+    const assignment = get('SELECT item_id, plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?',
+      round.profile_id, round.round_id);
+    if (assignment) {
+      const plan = JSON.parse(assignment.plan);
+      requireThat(row.item_id === assignment.item_id && row.difficulty === plan.difficulty &&
+        row.bank_version === plan.bank_version && row.condition === plan.condition &&
+        row.frozen_ref === (plan.pair_id ?? assignment.item_id) &&
+        row.presentation_order === plan.presentation_order, 'observation_context_conflict', 409);
+    }
     const previous = get('SELECT * FROM events WHERE profile_id = ? AND event_id = ?', row.profile_id, row.event_id);
     if (previous) {
       row.received_at_utc = previous.received_at_utc;
@@ -193,7 +345,7 @@ export function openStore(filename, clock = Date.now) {
     profileFor(session, profileId);
     const values = Object.fromEntries(params);
     requireThat(params.size === Object.keys(values).length);
-    const filters = { game: v => games.includes(v), mode: v => modes.includes(v),
+    const filters = { game: v => games.includes(v), mode: v => modes.includes(v), phase: v => ['preview', 'formal', 'lesson', 'practice', 'settlement'].includes(v), difficulty: id,
       category: v => categories.includes(v), bank_version: id, condition: id, schema_version: v => ['1', '2'].includes(v) };
     shape(values, { ...filters, from: date, to: date, limit: v => /^\d{1,3}$/.test(v), offset: v => /^\d{1,8}$/.test(v) });
     const { from, to, limit = '100', offset = '0' } = values;
@@ -203,6 +355,10 @@ export function openStore(filename, clock = Date.now) {
     const binds = [profileId, from, to];
     for (const key of Object.keys(filters)) {
       if (values[key] === undefined) continue;
+      if (key === 'mode' && canonicalMode(values.mode) === 'play') {
+        conditions.push("e.mode IN ('play', 'practice')");
+        continue;
+      }
       conditions.push('e.' + key + ' = ?');
       binds.push(key === 'schema_version' ? Number(values[key]) : values[key]);
     }
@@ -214,7 +370,7 @@ export function openStore(filename, clock = Date.now) {
       WHERE ${where}
       ORDER BY COALESCE(e.occurred_at_utc, e.received_at_utc), e.round_id, e.seq
       LIMIT ? OFFSET ?`, ...binds, +limit + 1, +offset);
-    const groups = all(`SELECT game, mode, category, bank_version, condition, schema_version, COUNT(*) AS events,
+    const groups = all(`SELECT game, mode, category, bank_version, condition, difficulty, schema_version, COUNT(*) AS events,
         COUNT(*) FILTER (WHERE occurred_at_utc IS NULL) AS missing_time,
         COUNT(*) FILTER (WHERE outcome = 'missing') AS missing_outcome,
         COUNT(*) FILTER (WHERE outcome = 'interrupted') AS interrupted,
@@ -224,25 +380,60 @@ export function openStore(filename, clock = Date.now) {
         COUNT(*) FILTER (WHERE opportunity = 1 AND target = 'go' AND clicked = 0) AS misses,
         COUNT(*) FILTER (WHERE opportunity = 1 AND target = 'no_go') AS no_go_opportunities,
         COUNT(*) FILTER (WHERE opportunity = 1 AND target = 'no_go' AND clicked = 1) AS false_alarms
-      FROM (SELECT e.*, json_extract(details, '$.opportunity') AS opportunity,
+      FROM (SELECT e.game, CASE WHEN e.mode = 'practice' THEN 'play' ELSE e.mode END AS mode,
+        e.category, e.bank_version, e.condition, e.difficulty, e.schema_version, e.occurred_at_utc, e.outcome, json_extract(details, '$.opportunity') AS opportunity,
         json_extract(details, '$.target') AS target, json_extract(details, '$.clicked') AS clicked
         FROM events e WHERE ${where})
-      GROUP BY game, mode, category, bank_version, condition, schema_version
-      ORDER BY game, mode, category, bank_version, condition, schema_version`, ...binds);
+      GROUP BY game, mode, category, bank_version, condition, difficulty, schema_version
+      ORDER BY game, mode, category, bank_version, condition, difficulty, schema_version`, ...binds);
     const events = rows.slice(0, +limit).map(row => {
+      row.mode = canonicalMode(row.mode);
       for (const key of jsonColumns) row[key] = JSON.parse(row[key]);
       return row;
     });
-    return { events, groups, next_offset: rows.length > +limit ? +offset + +limit : null };
+    const assignmentFilters = ['a.profile_id = ?', 'a.started_shanghai_date BETWEEN ? AND ?'];
+    const assignmentBinds = [profileId, from, to];
+    for (const key of ['game', 'difficulty', 'condition', 'bank_version']) {
+      if (values[key] === undefined) continue;
+      assignmentFilters.push(key === 'bank_version' ? "json_extract(a.plan, '$.bank_version') = ?" : 'a.' + key + ' = ?');
+      assignmentBinds.push(values[key]);
+    }
+    const assignments = (values.mode && values.mode !== 'observation') ||
+      (values.category && values.category !== 'observation') || (values.phase && values.phase !== 'formal') ? [] :
+      all(`SELECT a.game, a.difficulty, a.round_id, a.item_id, a.started_shanghai_date, a.condition,
+        json_extract(a.plan, '$.bank_version') AS bank_version,
+        json_extract(a.plan, '$.pair_id') AS pair_id,
+        json_extract(a.plan, '$.presentation_order') AS presentation_order,
+        CASE WHEN r.round_id IS NULL THEN 'history_expired'
+          WHEN COUNT(*) FILTER (WHERE e.event_type = 'end' AND e.end_reason = 'completed') > 0 THEN 'completed'
+          WHEN COUNT(*) FILTER (WHERE e.event_type = 'end') > 0 THEN 'interrupted'
+          WHEN COUNT(*) FILTER (WHERE e.event_type = 'present') = 0 THEN 'missing_presentation'
+          ELSE 'missing_terminal' END AS evidence_state
+        FROM observation_assignments a LEFT JOIN rounds r USING (profile_id, round_id)
+        LEFT JOIN events e USING (profile_id, round_id) WHERE ${assignmentFilters.join(' AND ')}
+        GROUP BY a.profile_id, a.round_id ORDER BY a.started_shanghai_date, a.game, a.difficulty, a.rowid`,
+      ...assignmentBinds);
+    return { events, groups, assignments, next_offset: rows.length > +limit ? +offset + +limit : null };
+  }
+
+  function queueScopes(profile) {
+    return all('SELECT token_hash FROM sessions WHERE profile_id = ?', profile).map(row => row.token_hash);
   }
 
   return {
-    db, prune, transaction, createFamily, insertEvent, login, auth, consent, gameSession, start, submit, query,
+    db, setLimit,
+    gameLimits: session => limits(session.profile_id),
+    parentLimits(session, profile) {
+      profileFor(session, profile);
+      return limits(profile);
+    }, prune, transaction, createFamily, insertEvent, login, auth, consent, gameSession, start, attach, claimDino, dinoSeen, submit, query,
     profiles: session => all('SELECT id, consent FROM profiles WHERE family_id = ? ORDER BY id', session.family_id),
     deleteProfile(session, profileId) {
-      transaction(() => {
+      return transaction(() => {
         profileFor(session, profileId);
+        const queue_scopes = queueScopes(profileId);
         run('DELETE FROM profiles WHERE id = ?', profileId);
+        return { deleted: true, queue_scopes };
       });
     },
   };

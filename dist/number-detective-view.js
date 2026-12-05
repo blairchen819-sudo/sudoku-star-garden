@@ -2,11 +2,11 @@ import { button, gameFrame } from './games-common.js';
 import { createNumberDetective } from './number-detective.js';
 
 export function mountNumberDetective(root, plan, options = {}) {
-  const frame = gameFrame(root, '数字小侦探', () => interrupt());
+  const run = options.run ?? (action => action());
+  const frame = gameFrame(root, '数字小侦探', () => run(() => interrupt()));
   const game = createNumberDetective(plan, {
     ...options,
     onFinish(summary) {
-      document.removeEventListener('visibilitychange', visibility);
       frame.body.replaceChildren();
       frame.exit.disabled = true;
       frame.status.textContent = summary.completed ? '本局完成。' : '本局已中断。';
@@ -14,13 +14,15 @@ export function mountNumberDetective(root, plan, options = {}) {
     },
   });
   function interrupt(reason = 'manual_exit') { game.interrupt(reason); }
-  function visibility() { if (document.hidden) interrupt('page_hidden'); }
-  function answer(value) {
-    const result = game.choose(value);
-    if (!game.question || result === null) return;
-    frame.status.textContent = result ? '答对了。下一题。' : '这一题答错了。下一题。';
-    render();
-    frame.body.querySelector('h3').focus();
+  function answer(question, value) {
+    run(() => {
+      if (game.question !== question) return;
+      const result = game.choose(value);
+      if (!game.question || result === null) return;
+      frame.status.textContent = result ? '答对了。下一题。' : '这一题答错了。下一题。';
+      render();
+      frame.body.querySelector('h3').focus();
+    });
   }
   function render() {
     const question = game.question;
@@ -53,7 +55,11 @@ export function mountNumberDetective(root, plan, options = {}) {
       slider.min = 0;
       slider.max = max;
       slider.step = question.tick_interval;
-      slider.value = 0;
+      slider.value = game.draft;
+      slider.addEventListener('input', () => {
+        const value = slider.valueAsNumber;
+        run(() => { if (game.question === question) game.setDraft(value); });
+      });
       slider.setAttribute('aria-label', '数轴位置');
       axis.append(slider);
       const ticks = document.createElement('div');
@@ -65,7 +71,7 @@ export function mountNumberDetective(root, plan, options = {}) {
       }
       axis.append(ticks);
       prompt.after(axis);
-      const submit = button('确认位置', () => answer(slider.valueAsNumber));
+      const submit = button('确认位置', () => answer(question, slider.valueAsNumber));
       slider.addEventListener('keydown', event => {
         if (event.key === 'Enter') {
           event.preventDefault();
@@ -74,14 +80,12 @@ export function mountNumberDetective(root, plan, options = {}) {
       });
       controls.append(submit);
     }
-    for (const value of question.options ?? []) controls.append(button(String(value), () => answer(value)));
-    if (plan.mode === 'practice') controls.append(button('提示', () => {
+    for (const value of question.options ?? []) controls.append(button(String(value), () => answer(question, value)));
+    if (plan.mode === 'practice') controls.append(button('提示', () => run(() => {
       const hint = game.hint();
       if (hint) frame.status.textContent = hint;
-    }));
+    })));
   }
   render();
-  document.addEventListener('visibilitychange', visibility);
-  visibility();
-  return { interrupt };
+  return { interrupt, snapshot: game.snapshot, dispose() {} };
 }

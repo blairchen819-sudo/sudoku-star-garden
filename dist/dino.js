@@ -2,11 +2,13 @@ import { dayKey, recordCompletion } from './rewards.js';
 import { applyDraw, newAlbum, normalizeAlbum } from './dino-album.js';
 import { DINO_TWO_BANK } from './library/dino-two.js';
 import { DINO_THREE_BANK } from './library/dino-three.js';
+import { DINO_EXTENDED_BANKS, DINO_OBSERVATION_BANKS, DINO_WIDE_VERSION } from './library/dino-wide.js';
 
 /** Fixed round length: ten completed questions make one settled round. */
 export const DINO_QUESTIONS_PER_ROUND = 10;
 /** Shanghai natural-day cap on fully settled rounds (both modes combined). */
 export const DINO_DAILY_COMPLETE_ROUNDS = 3;
+export const DINO_OBSERVATION_QUESTIONS = 4;
 
 // Parent may only tune seconds. Legacy question/quota fields are rewritten on load
 // so residual low ceilings cannot truncate or bypass the fixed 10×3 rule.
@@ -24,6 +26,15 @@ export const DINO_RULE_COPY = Object.freeze({
 });
 
 const BANKS = Object.freeze({ 2: DINO_TWO_BANK, 3: DINO_THREE_BANK });
+const VARIANTS = Object.freeze({ classic: BANKS, extended: DINO_EXTENDED_BANKS, observation: DINO_OBSERVATION_BANKS });
+
+export function dinoCapacity(count, variant) {
+  return VARIANTS[variant]?.[count]?.length ?? 0;
+}
+
+export function dinoRoundLength(run) {
+  return run?.variant === 'observation' ? DINO_OBSERVATION_QUESTIONS : DINO_QUESTIONS_PER_ROUND;
+}
 
 export function newDino() {
   return {
@@ -33,6 +44,8 @@ export function newDino() {
     last: null,
     album: newAlbum(),
     queues: { 2: null, 3: null },
+    seenWide: [],
+    observationDay: null,
   };
 }
 
@@ -76,6 +89,8 @@ export function normalizeDino(dino) {
     run: dino.run ?? null,
     last: dino.last ?? null,
     album: normalizeAlbum(dino.album),
+    seenWide: Array.isArray(dino.seenWide) ? [...new Set(dino.seenWide.filter(key => typeof key === 'string'))] : [],
+    observationDay: dino.observationDay ?? null,
     queues: {
       2: normalizeQueue(dino.queues?.[2], 2),
       3: normalizeQueue(dino.queues?.[3], 3),
@@ -106,6 +121,54 @@ export function speedBonus(elapsedMs) {
 const keyOf = values => [...values].sort((a, b) => a - b).join('+');
 const sum = values => values.reduce((total, value) => total + value, 0);
 const multisetKey = cards => keyOf(cards);
+
+export function dinoObservationPlan(run) {
+  if (run?.variant !== 'observation') return undefined;
+  const first = run.questions[0];
+  return {
+    mode: 'observation',
+    bank_version: DINO_WIDE_VERSION,
+    condition: 'free-choice-no-hints',
+    difficulty: `pick-${run.count}-from-${first.cards.length}-two-solutions-five-values`,
+    pair_id: first.puzzleId,
+    item: first.puzzleId,
+    presentation_order: 1,
+  };
+}
+
+function observationEvent(run, question, now, fields) {
+  if (run.variant !== 'observation') return;
+  const plan = dinoObservationPlan(run);
+  const { cards } = question;
+  run.observationEvents.push({
+    phase: 'formal', category: 'observation', bank_version: plan.bank_version,
+    condition: plan.condition, difficulty: plan.difficulty,
+    item_id: question.puzzleId, frozen_ref: question.puzzleId,
+    presentation_order: run.questions.length, occurred_at_utc: new Date(now).toISOString(),
+    hint: { status: 'none' },
+    ...fields,
+    details: {
+      cards, card_count: run.count, signature: [...cards].sort((a, b) => a - b),
+      independent_combinations: question.answers.length, ...fields.details,
+    },
+  });
+}
+
+// Relay only the committed suffix after the host saves a transition.
+export function dinoObservationEvents(before, after) {
+  const current = after.run ?? after.last;
+  if (current?.variant !== 'observation') return [];
+  const earlier = before.run ?? before.last;
+  const offset = earlier?.id === current.id ? earlier.observationEvents?.length ?? 0 : 0;
+  const events = current.observationEvents?.slice(offset) ?? [];
+  if (offset === 0 && after.run && events[0]?.event_type === 'present') {
+    // First deal was staged before private reservation. Timestamp presentation
+    // at the bridge on delivery, once the committed cards can actually appear.
+    const { occurred_at_utc, ...present } = events[0];
+    return [present, ...events.slice(1)];
+  }
+  return events;
+}
 
 export function solutions(cards, count) {
   const found = new Set();
@@ -187,12 +250,21 @@ function reshuffleQueue(queue, bank, rolls) {
 
 function deal(dino, now, rolls) {
   const { run } = dino;
-  const bank = BANKS[run.count];
-  const queue = ensureQueue(dino, run.count, rolls);
-  if (queue.cursor >= queue.order.length) reshuffleQueue(queue, bank, rolls);
-  const entry = bank[queue.order[queue.cursor]];
-  queue.cursor += 1;
-  queue.lastKey = multisetKey(entry.cards);
+  const bank = VARIANTS[run.variant ?? 'classic'][run.count];
+  let entry;
+  if (!run.variant || run.variant === 'classic') {
+    const queue = ensureQueue(dino, run.count, rolls);
+    if (queue.cursor >= queue.order.length) reshuffleQueue(queue, bank, rolls);
+    entry = bank[queue.order[queue.cursor]];
+    queue.cursor += 1;
+    queue.lastKey = multisetKey(entry.cards);
+  } else {
+    dino.seenWide ??= [];
+    const seen = new Set(dino.seenWide);
+    entry = bank.find(row => !seen.has(multisetKey(row.cards)));
+    if (!entry) return false;
+    dino.seenWide.push(multisetKey(entry.cards));
+  }
   const cards = shuffleCards([...entry.cards], rolls);
   run.questions.push({
     puzzleId: entry.id,
@@ -201,23 +273,32 @@ function deal(dino, now, rolls) {
     selected: [],
     answers: [],
   });
+  observationEvent(run, currentQuestion(run), now, { event_type: 'present' });
   const usage = normalizeUsage(dino.usage, dayKey(now));
   usage.questions += 1;
   dino.usage = usage;
   return true;
 }
 
-export function startDino(dino, count, now, id, rolls) {
+export function startDino(dino, count, now, id, rolls, variant = 'classic') {
   if (dino.run) return '这局还在玩，接着找答案吧。';
-  if (!Object.hasOwn(BANKS, count)) return '请选择入门或进阶。';
+  if (!Object.hasOwn(BANKS, count) || !Object.hasOwn(VARIANTS, variant)) return '请选择玩法和难度。';
   const { completes, usage } = allowance(dino, now);
   if (!completes) return '今天的三局已经完成啦，明天再来玩吧。';
+  if (variant === 'observation' && dino.observationDay === usage.day) return '今天的观察机会已用完。';
+  if (variant !== 'classic') {
+    const seen = new Set(dino.seenWide);
+    const remaining = VARIANTS[variant][count].filter(row => !seen.has(multisetKey(row.cards))).length;
+    if (remaining < dinoRoundLength({ variant })) return '这一档的未见题不够开启新局。';
+  }
   dino.album = normalizeAlbum(dino.album);
-  const settings = normalizeSettings(dino.settings);
+  const settings = normalizeSettings(variant === 'observation' ? DINO_DEFAULTS : dino.settings);
   dino.run = {
-    id, count, settings, deadline: now + settings.seconds * 1000,
+    id, count, variant, settings, deadline: now + settings.seconds * 1000,
     questions: [], score: 0, base: 0, bonus: 0, feedback: null,
+    ...(variant === 'observation' ? { observationEvents: [] } : {}),
   };
+  if (variant === 'observation') dino.observationDay = usage.day;
   usage.starts += 1;
   dino.usage = usage;
   deal(dino, now, rolls);
@@ -247,18 +328,26 @@ export function finishDino(game, at, reason, rolls) {
   }
   // Atomic complete-only ledger: unfinished / timeout keep on-screen feedback but
   // never post redeemable points or spend a daily complete slot.
-  const credited = reason === 'completed' && score > 0;
+  const observation = run.variant === 'observation';
+  const eligible = reason === 'completed' && !observation;
+  const credited = eligible && score > 0;
   if (credited) recordCompletion(rewards, id, score, at, 'dino');
   dino.album = normalizeAlbum(dino.album);
-  const draw = settleDraw(dino, id, count, reason, rolls);
-  if (reason === 'completed') {
+  const draw = eligible ? settleDraw(dino, id, count, reason, rolls) : null;
+  if (eligible) {
     const usage = normalizeUsage(dino.usage, dayKey(at));
     usage.completes += 1;
     dino.usage = usage;
   }
+  observationEvent(run, currentQuestion(run), at, {
+    event_type: 'end',
+    end_reason: reason === 'completed' ? 'completed' : reason === 'time' ? 'timeout' : 'manual',
+    ...(reason === 'completed' ? {} : { outcome: 'interrupted' }),
+  });
   dino.last = {
     id, score, base, bonus, issued: questions.length, completed: completedQuestionCount(run),
-    at, reason, feedback, count, draw, credited,
+    at, reason, feedback, count, draw, credited, variant: run.variant ?? 'classic',
+    ...(observation ? { observationEvents: run.observationEvents } : {}),
   };
   dino.run = null;
   return true;
@@ -297,11 +386,11 @@ export function dinoAction(game, expected, action, now, rolls) {
     if (!questionCompleted(question)) {
       return '这题还没凑出 10。先答对一次，再下一题。';
     }
-    if (completedQuestionCount(run) >= DINO_QUESTIONS_PER_ROUND) {
+    if (completedQuestionCount(run) >= dinoRoundLength(run)) {
       finishDino(game, now, 'completed', rolls);
       return null;
     }
-    deal(dino, now, rolls);
+    if (!deal(dino, now, rolls)) return '这档的未见题已用完。';
     run.feedback = null;
     return null;
   }
@@ -310,28 +399,36 @@ export function dinoAction(game, expected, action, now, rolls) {
   const values = question.selected.map(index => question.cards[index]);
   const answer = keyOf(values);
   const total = sum(values);
+  const duplicate = question.answers.includes(answer);
+  const observation = run.variant === 'observation';
   question.selected = [];
   if (total !== 10) {
     run.feedback = { kind: 'wrong', text: `${values.join(' + ')} = ${total}，还没有凑成 10。这次 0 分。` };
-  } else if (question.answers.includes(answer)) {
+  } else if (duplicate) {
     run.feedback = { kind: 'repeat', text: '这组数字已经找过啦。换顺序或换同数字的牌，也算同一组。这次 0 分。' };
   } else {
-    const bonus = speedBonus(now - question.dealtAt);
-    const firstClear = question.answers.length === 0;
+    const bonus = observation ? 0 : speedBonus(now - question.dealtAt);
+    const base = observation ? 0 : 10;
     question.answers.push(answer);
-    run.score += 10 + bonus;
-    run.base += 10;
+    run.score += base + bonus;
+    run.base += base;
     run.bonus += bonus;
     const allFound = question.answers.length === solutions(question.cards, run.count).size;
-    const details = `答对啦！${values.join(' + ')} = 10。基础 10 分 + 速度 ${bonus} 分 = ${10 + bonus} 分。`;
+    const details = observation ? `答对啦！${values.join(' + ')} = 10。`
+      : `答对啦！${values.join(' + ')} = 10。基础 10 分 + 速度 ${bonus} 分 = ${10 + bonus} 分。`;
     run.feedback = {
       kind: 'correct',
       text: details + (allFound ? ' 这题的答案找齐啦！' : ' 还能找另一组！'),
     };
-    // First correct answer completes the question for the 10-count; settle on the 10th.
-    if (firstClear && completedQuestionCount(run) >= DINO_QUESTIONS_PER_ROUND) {
-      finishDino(game, now, 'completed', rolls);
-    }
+  }
+  observationEvent(run, question, now, {
+    event_type: 'answer', outcome: total === 10 && !duplicate ? 'correct' : 'incorrect',
+    response: { action: 'select', values }, details: { combination: values, duplicate },
+    feedback: { status: 'shown', timing: 'after', type: 'correctness' },
+    active_ms: Math.max(0, now - question.dealtAt),
+  });
+  if (total === 10 && !duplicate && completedQuestionCount(run) >= dinoRoundLength(run)) {
+    finishDino(game, now, 'completed', rolls);
   }
   return null;
 }

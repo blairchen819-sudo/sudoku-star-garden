@@ -1,4 +1,4 @@
-import { DAILY_LIMIT, shanghaiDate } from './games-common.js';
+import { createSession, DAILY_LIMIT, prepareOfflineGames, shanghaiDate } from './games-common.js';
 import { GAME_NAMES, beginPinAttempt, gameSetting, localId, pinDigest, remainingStarts,
   reserveStart, validPin, verifyPinAttempt } from './family.js';
 import { planEgg } from './egg-delivery.js';
@@ -35,7 +35,9 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   let route;
   let current;
   let revision = 0;
-  const activeKey = (privateGame?.savePrefix ?? "") + "star-garden-active-round";
+  const owner = localId();
+  if (!privateGame) prepareOfflineGames();
+  const savedRound = id => getFamily().protection.rounds.find(row => row.round_id === id);
 
   function quota(game) {
     return gameSetting(getFamily(), game).paused ? '家长已暂停'
@@ -64,19 +66,19 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       if (newQuota.textContent !== label) newQuota.textContent = label;
       form.querySelector('button').disabled = Boolean(current || error);
     }
-    if (current?.controller && (gameSetting(getFamily(), route).paused || now() >= current.deadline)) {
-      const active = current;
-      const reason = gameSetting(getFamily(), route).paused ? 'parent_pause' : 'timeout';
-      active.controller.interrupt(reason);
-      if (current === active && active.deadline === Infinity) leave(reason);
+    if (!current?.id || current.writing) return;
+    const round = savedRound(current.id);
+    if (!round || round.resume_owner !== owner || round.end_reason) {
+      detach();
+      notice.textContent = '这局已在另一个页面继续或结束。';
+    } else if (gameSetting(getFamily(), route).paused || now() >= round.deadline) {
+      void current.run(() => {}, { hidden: true });
     }
   }
 
-  function leave(reason) {
-    if (current) {
-      current.controller?.interrupt(reason);
-      current = undefined;
-    }
+  function detach() {
+    current?.controller?.dispose();
+    current = undefined;
     revision++;
     play.replaceChildren();
   }
@@ -88,9 +90,10 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       dismiss();
       if (route === 'dino') void exitDino();
       if (route === 'sudoku') void suspendSudoku();
-      leave('manual_exit');
+      detach();
       notice.textContent = '';
       route = next;
+      if (Object.hasOwn(newGames, route)) void recover();
     }
     get('lobby').hidden = route !== 'lobby';
     get('sudoku').hidden = route !== 'sudoku';
@@ -104,7 +107,13 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
 
   get('choose-lobby').addEventListener('click', () => { location.hash = 'lobby'; });
   window.addEventListener('hashchange', navigate);
-  window.addEventListener('pagehide', () => leave('page_hidden'));
+  window.addEventListener('pagehide', detach);
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && Object.hasOwn(newGames, route)) void recover();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !current && Object.hasOwn(newGames, route)) void recover();
+  });
   window.addEventListener('storage', refresh);
   window.setInterval(refresh, 250);
   mode.addEventListener('change', refresh);
@@ -112,32 +121,159 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     if (!event.metaKey && !event.ctrlKey) requestAnimationFrame(() => get('choose-lobby').focus());
   }));
 
-  function start(game, selection, token, roundId, preview = false) {
-    return update((family, at, rollback) => {
-      if (token !== revision || document.hidden) return '已离开这款游戏。';
-      if (rollback) return '设备时间往回调了，请家长核对时间。';
-      const error = startMessage(family, game, at, selection.mode);
-      if (error) return error;
-      const seen = family.protection.rounds.filter(row => row.game === game).flatMap(row =>
-        (row.item_ids ?? []).map(item_id => ({ ...row, item_id })));
-      const plan = newGames[game].plan({ ...selection, seen, date: shanghaiDate(at) });
-      if (!plan) return '这一档的题目暂时用完了。';
-      const deadline = at + NEW_ROUND_MS;
-      if (preview) return { plan };
-      reserveStart(family, game, selection.mode, at, roundId, {
-        difficulty: selection.difficulty, condition: plan.condition, plan,
-        item_ids: newGames[game].items(plan), deadline, events: [],
-      });
-      return { plan, roundId, deadline };
-    }, { checkpoint: !preview });
+  const openRound = (family, game) => family.protection.rounds.findLast(row =>
+    row.game === game && row.plan && !row.end_reason);
+
+  function closeController(active) {
+    if (current !== active) return;
+    current = undefined;
+    refresh();
   }
 
-  function persist(roundId, apply) {
-    return update((family, at) => {
-      const round = family.protection.rounds.find(row => row.round_id === roundId);
-      if (round) apply(round, family, at);
+  function mount(active, round, terminalReason) {
+    const { game, plan, round_id: roundId } = round;
+    active.id = roundId;
+    const options = {
+      roundId, now, terminalReason,
+      sequence: round.events.at(-1)?.seq ?? 0,
+      snapshot: round.snapshot,
+      run: active.run,
+      onEvent(event) {
+        active.writing.events.push(event);
+        active.pending.push(event);
+        if (event.event_type === 'round_end') active.writing.end_reason = event.end_reason;
+      },
+      onFinish(summary) {
+        notice.textContent = '';
+        const points = summary.award_eligible ? PRACTICE_COMPLETION_POINTS : 0;
+        if (points) recordCompletion(active.family.rewards, roundId, points, active.at, game);
+        active.writing.summary = { ...summary, points };
+        if (points) play.querySelector('[role="status"]').textContent = `本局完成，获得 ${points} 分。`;
+      },
+    };
+    active.controller?.dispose();
+    active.controller = newGames[game].mount(play, plan, game === 'insect-light'
+      ? { ...options, reservation: { plan, roundId } } : options);
+    if (terminalReason) active.controller.interrupt(terminalReason);
+  }
+
+  function transact(active, change) {
+    const pending = [];
+    return update((family, at, rollback) => {
+      if (current !== active) return null;
+      active.family = family;
+      active.at = at;
+      active.pending = pending;
+      try {
+        return change(family, at, rollback);
+      } finally {
+        if (active.writing && !active.writing.end_reason) {
+          const snapshot = active.controller?.snapshot();
+          if (snapshot) active.writing.snapshot = snapshot;
+        }
+        active.writing = null;
+      }
+    }).then(error => {
+      if (error) {
+        if (current === active) {
+          detach();
+          notice.textContent = error;
+          refresh();
+        }
+        return;
+      }
+      for (const event of pending) privateGame?.renderer(event.round_id, event);
+      if (active.id && savedRound(active.id)?.end_reason) closeController(active);
+      if (current === active) refresh();
+    });
+  }
+
+  function setupActive(game) {
+    const active = current = { game };
+    active.run = (action, { hidden = false } = {}) => transact(active, (family, at, rollback) => {
+      const round = family.protection.rounds.find(row => row.round_id === active.id);
+      if (!round || round.resume_owner !== owner || round.end_reason) return null;
+      active.writing = round;
+      const reason = endReason(family, round, at, rollback);
+      if (reason) {
+        active.controller.interrupt(reason);
+        notice.textContent = reason === 'timeout' ? '本局已超时。' : '本局已中断。';
+      }
+      else if (hidden || !document.hidden) action();
       return null;
     });
+    refresh();
+    return active;
+  }
+
+  function endReason(family, round, at, rollback) {
+    if (at >= round.deadline) return 'timeout';
+    if (gameSetting(family, round.game).paused) return 'parent_pause';
+    if (rollback) return 'unsafe_resume';
+    return null;
+  }
+
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+
+  function validSnapshot(round) {
+    const { plan, snapshot, events } = round;
+    if (!snapshot || !Array.isArray(events) || !events.every((event, i) =>
+      event?.seq === i + 1 && event.event_id === `${round.round_id}-${i + 1}`)) return false;
+    if (round.game === 'egg-delivery') {
+      const { step, errors, reviews, hints, phase, readyAt } = snapshot;
+      return [step, errors, reviews, hints].every(count) && step < plan.route?.length &&
+        Number.isFinite(readyAt) && (phase === 'walking' ||
+          (phase === 'preview' && step === 0 && plan.condition === 'preview-hidden' &&
+            !events.some(event => event.event_type === 'preview_hidden')));
+    }
+    if (round.game === 'number-detective') {
+      const { index, correct, hints, draft } = snapshot;
+      return [index, correct, hints, draft].every(count) && correct <= index &&
+        index < plan.questions?.length && index === events.filter(event => event.event_type === 'answer').length;
+    }
+    const { index, active, totals, nextAt } = snapshot;
+    return count(index) && index < plan.sequence?.goals?.length && Number.isFinite(nextAt) &&
+      totals && ['go_opportunities', 'omissions', 'stop_opportunities', 'commissions'].every(key => count(totals[key])) &&
+      (active === null || (active?.trial === index + 1 &&
+        active.target === plan.sequence.goals[index] && Number.isFinite(active.start) &&
+        typeof active.tapped === 'boolean'));
+  }
+
+  function attach(active, round, family, at, rollback) {
+    const valid = validSnapshot(round);
+    const reason = endReason(family, round, at, rollback)
+      ?? (valid ? null : 'unsafe_resume');
+    mode.value = round.plan.mode;
+    get('new-game-difficulty').value = round.plan.difficulty;
+    round.resume_owner = owner;
+    active.writing = round;
+    if (!Array.isArray(round.events)) round.events = [];
+    if (!valid) {
+      const session = createSession(round.game, round.plan, {
+        roundId: round.round_id, now, sequence: round.events.reduce((max, event) => count(event?.seq) ? Math.max(max, event.seq) : max, 0),
+        onEvent: event => { round.events.push(event); active.pending.push(event); },
+        onFinish: summary => { round.summary = { ...summary, points: 0 }; },
+      });
+      session.finish(reason);
+      round.end_reason = reason;
+      active.id = round.round_id;
+    } else {
+      mount(active, round, reason);
+    }
+    notice.textContent = reason
+      ? ({ timeout: '上一局已超时。', parent_pause: '这款游戏已由家长暂停。' }[reason] ?? '上一局无法安全恢复，已结束。')
+      : round.end_reason ? '上一局最后一个信号已中断。' : '已继续上一局。';
+  }
+
+  async function recover() {
+    if (current || document.hidden || !openRound(getFamily(), route)) return;
+    const active = setupActive(route);
+    await transact(active, (family, at, rollback) => {
+      const round = openRound(family, active.game);
+      if (round && !document.hidden) attach(active, round, family, at, rollback);
+      return null;
+    });
+    if (!active.id) closeController(active);
   }
 
   form.addEventListener('submit', async event => {
@@ -147,98 +283,67 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     const token = ++revision;
     const roundId = localId();
     const selection = { mode: mode.value, difficulty: get('new-game-difficulty').value };
-    const active = current = { deadline: Infinity };
+    const active = setupActive(game);
     notice.textContent = '';
-    refresh();
     play.replaceChildren();
-    const options = {
-      roundId,
-      now,
-      onEvent(event) {
-        privateGame?.renderer(roundId, event);
-        void persist(roundId, round => {
-          if (!round.events.some(row => row.event_id === event.event_id)) round.events.push(event);
-          if (event.event_type === 'round_end') round.end_reason = event.end_reason;
-        });
-      },
-      onFinish(summary) {
-        const points = summary.award_eligible ? PRACTICE_COMPLETION_POINTS : 0;
-        void persist(roundId, (round, family, at) => {
-          if (round.summary) return;
-          if (points) recordCompletion(family.rewards, roundId, points, at, game);
-          round.summary = { ...summary, points };
-        }).then(error => {
-          if (token === revision && (error || points)) {
-            play.querySelector('[role="status"]').textContent = error || `本局完成，获得 ${points} 分。`;
-          }
-        });
-        if (token === revision) {
-          current = undefined;
-          refresh();
-        }
-      },
-    };
-    const tryStart = async () => {
+
+    function choosePlan(family, at, rollback) {
+      if (token !== revision || document.hidden) return '已离开这款游戏。';
+      if (rollback) return '设备时间往回调了，请家长核对时间。';
+      const error = startMessage(family, game, at, selection.mode);
+      if (error) return error;
+      const seen = family.protection.rounds.filter(row => row.game === game).flatMap(row =>
+        (row.item_ids ?? []).map(item_id => ({ ...row, item_id })));
+      return newGames[game].plan({ ...selection, seen, date: shanghaiDate(at) }) ?? '这一档的题目暂时用完了。';
+    }
+
+    async function start() {
+      let privatePlan;
       if (privateGame) {
-        const preview = await start(game, selection, token, roundId, true);
-        const error = typeof preview === 'string' ? preview : await privateGame.reserve(roundId, game, {
-          plan: preview.plan, item: newGames[game].items(preview.plan)[0], duration: NEW_ROUND_MS,
+        privatePlan = await update(choosePlan, { checkpoint: false });
+        const error = typeof privatePlan === 'string' ? privatePlan : await privateGame.reserve(roundId, game, {
+          plan: privatePlan, item: newGames[game].items(privatePlan)[0], duration: NEW_ROUND_MS,
         });
         if (error) {
-          if (token === revision) notice.textContent = error;
+          if (current === active) {
+            notice.textContent = error;
+            if (game !== 'insect-light') closeController(active);
+          }
+          return;
+        }
+      }
+
+      await transact(active, (family, at, rollback) => {
+        if (document.hidden) return '已离开这款游戏。';
+        const existing = openRound(family, game);
+        if (existing) {
+          attach(active, existing, family, at, rollback);
           return null;
         }
-      }
-      const result = await start(game, selection, token, roundId);
-      if (privateGame && typeof result === 'string') privateGame.interrupt(roundId, 'page_hidden');
-      if (typeof result === 'string') {
-        if (token === revision) notice.textContent = result;
+        const plan = privatePlan ?? choosePlan(family, at, rollback);
+        if (typeof plan === 'string') return plan;
+        const round = reserveStart(family, game, selection.mode, at, roundId, {
+          difficulty: selection.difficulty, condition: plan.condition, plan,
+          item_ids: newGames[game].items(plan), deadline: at + NEW_ROUND_MS,
+          events: [], resume_owner: owner,
+        });
+        if (!round) return '本局未能保留，请重新开始。';
+        active.writing = round;
+        mount(active, round);
         return null;
-      }
-      active.deadline = result.deadline;
-      try { sessionStorage.setItem(activeKey, roundId); }
-      catch { /* The saved reservation still protects the daily allowance. */ }
-      return result;
-    };
-    if (game === 'insect-light') {
-      active.controller = mountInsectLight(play, tryStart, options);
-      // Teaching exit has no formal completion callback.
-      play.querySelector('.edu-game > button:last-child')?.addEventListener('click', () => {
-        if (active.deadline === Infinity && token === revision) {
-          current = undefined;
-          revision++;
-          refresh();
-        }
       });
-      return;
+      if (privateGame && active.id !== roundId) privateGame.interrupt(roundId, 'page_hidden');
     }
-    const result = await tryStart();
-    if (!result || token !== revision || document.hidden) {
-      if (result) {
-        privateGame?.interrupt(roundId, 'page_hidden');
-        void persist(roundId, round => { round.end_reason ??= 'page_hidden'; });
-      }
-      if (token === revision) {
-        current = undefined;
-        form.querySelector('button').disabled = Boolean(startMessage(getFamily(), game, now(), selection.mode));
-      }
-      return;
-    }
-    active.controller = newGames[game].mount(play, result.plan, options);
-    refresh();
-  });
 
-  let interrupted;
-  try { interrupted = sessionStorage.getItem(activeKey); }
-  catch { /* Recovery is limited to the persisted reservation. */ }
-  void update((family, at) => {
-    for (const round of family.protection.rounds) {
-      if (!round.plan || round.end_reason) continue;
-      if (at >= round.deadline) round.end_reason = 'timeout';
-      else if (round.round_id === interrupted) round.end_reason = 'reload';
+    if (game === 'insect-light') {
+      active.controller = mountInsectLight(play, start);
+      play.querySelector('.edu-game > button:last-child').addEventListener('click', () => {
+        if (!active.id && current === active) closeController(active);
+      });
+    } else {
+      await start();
     }
-    return null;
-  }, { checkpoint: false });
+  });
 
   setupLimitSettings({ getFamily, update, refresh: () => { syncLegacy(); refresh(); } });
   navigate();

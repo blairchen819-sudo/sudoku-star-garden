@@ -1,6 +1,6 @@
 import {
   DINO_DAILY_COMPLETE_ROUNDS, DINO_QUESTIONS_PER_ROUND, allowance, completedQuestionCount,
-  currentQuestion, dinoAction, questionCompleted, startDino,
+  currentQuestion, dinoAction, dinoCapacity, dinoRoundLength, questionCompleted, startDino,
 } from './dino.js';
 import {
   DINO_CARD_BY_ID, DINO_CARD_POOL, DINO_CARDS, DINO_CARD_TOTAL, cardImage, cardVoice,
@@ -47,6 +47,16 @@ export function setupDino({ getDino, now, update, lockSettings }) {
   const album = get('dino-album');
   const chooseSudoku = get('choose-sudoku');
   const chooseDino = get('choose-dino');
+  const modeLabel = document.createElement('label');
+  modeLabel.textContent = '玩法 ';
+  const variant = document.createElement('select');
+  variant.id = 'dino-variant';
+  for (const [value, label] of [['classic', '经典'], ['extended', '扩展练习'], ['observation', '观察']]) {
+    variant.add(new Option(label, value));
+  }
+  modeLabel.append(variant);
+  get('dino-lobby').prepend(modeLabel);
+  const modeButtons = [[2, get('dino-two')], [3, get('dino-three')]];
 
   function stopVoice() {
     if (voice) {
@@ -125,6 +135,7 @@ export function setupDino({ getDino, now, update, lockSettings }) {
   function renderDraw(draw) {
     const box = get('dino-draw');
     const open = get('dino-open-from-result');
+    box.style.display = draw ? '' : 'none';
     if (!draw) {
       box.hidden = true;
       open.hidden = true;
@@ -353,15 +364,22 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     const at = now();
     const { completes } = allowance(dino, at);
     const run = dino.run;
+    const target = dinoRoundLength(run);
     const time = run ? Math.max(0, Math.ceil((run.deadline - at) / 1000)) : 0;
     const available = completes > 0;
     const doneInRun = run ? completedQuestionCount(run) : 0;
     get('dino-quota').textContent = run
-      ? `本局完成 ${doneInRun} / ${DINO_QUESTIONS_PER_ROUND} 题 · 今日还剩 ${completes} 局`
+      ? `本局完成 ${doneInRun} / ${target} 题 · 今日还剩 ${completes} 完整练习局`
       : `今日还剩 ${completes} / ${DINO_DAILY_COMPLETE_ROUNDS} 完整局`;
     get('dino-lobby').hidden = Boolean(run);
     get('dino-play').hidden = !run;
-    for (const id of ['dino-two', 'dino-three']) get(id).disabled = !available || busy || Boolean(run);
+    for (const [count, button] of modeButtons) {
+      const wide = variant.value !== 'classic';
+      const width = wide ? count + 5 : 6;
+      button.querySelector('span').textContent =
+        `${width} 张候选牌，选 ${count} 张凑十 · ${dinoCapacity(count, variant.value)} 道不同题`;
+      button.disabled = !available || busy || Boolean(run);
+    }
     const companion = get('dino-companion');
     if (!run && dino.album?.companion && DINO_CARD_BY_ID[dino.album.companion]) {
       companion.hidden = false;
@@ -371,12 +389,24 @@ export function setupDino({ getDino, now, update, lockSettings }) {
       companion.textContent = '';
     }
     if (!run) {
-      get('dino-limits').textContent = available
-        ? `每局 ${dino.settings.seconds} 秒，完成 ${DINO_QUESTIONS_PER_ROUND} 题才算一局并抽卡。已收集 ${collectedCount(dino.album)} / ${DINO_CARD_TOTAL}。`
-        : '今天的三局已经完成啦。明天再来玩，或去玩星星数独。';
+      const rules = {
+        classic: '题库用完后会重新洗牌循环。换牌序仍算同一道题。',
+        extended: '每次只出未见题，未见题不足一局时停止。',
+        observation: '每天最多开始 1 局观察，占用 1 次开局额度。每局 60 秒、4 道独立保留题，不计分、不抽卡、不提供提示。',
+      };
+      const practice = `每局 ${dino.settings.seconds} 秒，完成 ${DINO_QUESTIONS_PER_ROUND} 题才算一局并抽卡。已收集 ${collectedCount(dino.album)} / ${DINO_CARD_TOTAL}。`;
+      get('dino-limits').textContent = !available
+        ? '今天的三局已经完成啦。明天再来玩，或去玩星星数独。'
+        : [variant.value === 'observation' ? '' : practice, rules[variant.value]].filter(Boolean).join(' ');
       result.hidden = !dino.last;
       if (dino.last) {
         const { score, base, bonus, reason, feedback, at: settledAt, draw, completed, credited } = dino.last;
+        if (dino.last.variant === 'observation') {
+          get('dino-result-text').textContent =
+            `观察已结束，完成 ${completed} / ${dinoRoundLength(dino.last)} 题。本局 0 分，无抽卡。`;
+          renderDraw(null);
+          return;
+        }
         const headline = {
           time: '时间到啦，这局未完成。',
           ended: '这局未完成。',
@@ -407,7 +437,7 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     const number = run.questions.length;
     const questionId = `${run.id}:${number}`;
     get('dino-position').textContent =
-      `第 ${number} 题 · 已完成 ${doneInRun} / ${DINO_QUESTIONS_PER_ROUND} · 选 ${run.count} 张`;
+      `${run.variant === 'observation' ? '观察 · ' : ''}第 ${number} 题 · 已完成 ${doneInRun} / ${target} · 选 ${run.count} 张`;
     get('dino-time').textContent = `${time}`;
     get('dino-time').dataset.urgent = String(time <= 10);
     get('dino-score').textContent = `本局 ${run.score} 分`;
@@ -417,6 +447,7 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     while (pieces.length < run.count) pieces.push('□');
     get('dino-equation').textContent = `${pieces.join(' + ')} = ${filled ? '?' : '10'}`;
     if (renderedQuestion !== questionId) {
+      cards.style.gridTemplateColumns = question.cards.length > 6 ? 'repeat(4, minmax(0, 1fr))' : '';
       cards.replaceChildren(...question.cards.map((value, index) => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -437,7 +468,7 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     feedback.dataset.kind = run.feedback?.kind ?? '';
     get('dino-submit').disabled = question.selected.length !== run.count;
     get('dino-next').disabled = !time || !questionCompleted(question);
-    get('dino-next').textContent = doneInRun >= DINO_QUESTIONS_PER_ROUND ? '完成这局' : '下一题';
+    get('dino-next').textContent = doneInRun >= target ? '完成这局' : '下一题';
     get('dino-finish').disabled = !time;
   }
 
@@ -463,10 +494,11 @@ export function setupDino({ getDino, now, update, lockSettings }) {
 
   function start(count) {
     const id = `dino:${localId()}`;
+    const selectedVariant = variant.value;
     return act((game, at, rollback) => {
       if (!visible) return null;
       if (rollback) return '设备时间往回调了。请家长核对时间，再来开局。';
-      return startDino(game.dino, count, at, id);
+      return startDino(game.dino, count, at, id, undefined, selectedVariant);
     });
   }
 
@@ -483,8 +515,11 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     }
   }
 
-  get('dino-two').addEventListener('click', () => start(2));
-  get('dino-three').addEventListener('click', () => start(3));
+  variant.addEventListener('change', () => {
+    showNotice('');
+    refresh();
+  });
+  for (const [count, button] of modeButtons) button.addEventListener('click', () => start(count));
   get('dino-submit').addEventListener('click', () => play('submit'));
   get('dino-next').addEventListener('click', () => play('next'));
   get('dino-finish').addEventListener('click', () => play('finish'));

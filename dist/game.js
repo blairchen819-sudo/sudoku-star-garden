@@ -6,12 +6,12 @@ import {
 } from './progress.js';
 import { setupRewards } from './reward-view.js';
 import { createFamilyClock, FAMILY_SAVE_KEY, gameSetting, localId, readFamily, reserveStart } from './family.js';
-import { finishDino, settleExpired } from './dino.js';
+import { dinoObservationEvents, dinoObservationPlan, finishDino, settleExpired } from './dino.js';
 import { setupDino } from './dino-view.js';
 import { setupLobby, startMessage } from './lobby-host.js';
 
 const privateGame = globalThis.syntheticGame;
-const saveStorage = privateGame ? sessionStorage : localStorage;
+const saveStorage = localStorage;
 const saveKey = (privateGame?.savePrefix ?? '') + FAMILY_SAVE_KEY;
 const familyClock = createFamilyClock();
 void preloadLibraries();
@@ -162,6 +162,7 @@ function makeButton(label) {
 
 function save() {
   try {
+    if (privateGame?.deleted()) throw new Error('Profile deleted');
     if (!serializedWrite) throw new Error('Cross-tab storage unavailable');
     const current = saveStorage.getItem(saveKey);
     if ((current !== null || familySaved) && current !== rawSave) throw new Error('Current family save could not be read');
@@ -485,7 +486,7 @@ function allowSudoku(round) {
   }
   if (sudokuReservation(round.id)) return true;
   const { now, wall, rollback } = familyClock(game.clockFloor, game.wallFloor);
-  const error = rollback ? "设备时间往回调了，请家长核对时间。" : startMessage(game, "sudoku", now);
+  const error = rollback ? "设备时间往回调了，请家长核对时间。" : !privateGame && startMessage(game, "sudoku", now);
   if (error) {
     say(error);
     return false;
@@ -795,6 +796,10 @@ function tracePrivateDino(before, after) {
   const active = run ?? prior;
   if (!active) return;
   const emit = event => privateGame.emit(active.id, event);
+  if (dinoObservationPlan(active)) {
+    for (const event of dinoObservationEvents(before, after)) emit(event);
+    return;
+  }
   const oldQuestion = prior?.questions.at(-1);
   const question = run?.questions.at(-1);
   const feedback = run?.feedback ?? after.last?.feedback;
@@ -818,19 +823,39 @@ function tracePrivateDino(before, after) {
 }
 
 async function updatePrivateDino(change, options) {
-  if (game.dino.run || options?.checkpoint === false) return updateDino(change, options);
   const before = game.dino;
+  const original = before.run;
+  if ((original && !dinoObservationPlan(original)) || options?.checkpoint === false) return updateDino(change, options);
   const staged = { ...game, dino: structuredClone(before) };
+  const observing = original || get('dino-variant').value === 'observation';
+  if (observing) {
+    try {
+      staged.dino.seenWide = [...new Set([...staged.dino.seenWide, ...await privateGame.dinoSeen()])];
+    } catch {
+      return '请联网后继续分配未见观察题。';
+    }
+  }
   const { now, rollback } = familyClock(game.clockFloor, game.wallFloor);
+  // Private starts use the family rule on the server.
+  staged.dino.observationDay = null;
+  if (staged.dino.usage) staged.dino.usage.completes = 0;
   const result = change(staged, now, rollback);
-  if (!staged.dino.run) return updateDino(change, options);
-  const blocked = startMessage(game, 'dino-ten', now);
-  if (blocked) return blocked;
   const run = staged.dino.run;
-  const error = await privateGame.reserve(run.id, 'dino-ten', {
-    bankVersion: 'dino-v10', duration: run.settings.seconds * 1000,
-  });
-  if (error) return error;
+  if (!original && !run) return updateDino(change, options);
+  const plan = dinoObservationPlan(run);
+  const question = run?.questions.at(-1);
+  const signature = plan && [...question.cards].sort((a, b) => a - b).join('+');
+  if (!original) {
+    const blocked = startMessage(game, 'dino-ten', now, plan?.mode);
+    if (blocked) return blocked;
+    const error = await privateGame.reserve(run.id, 'dino-ten', {
+      bankVersion: 'dino-v10', duration: run.settings.seconds * 1000, plan, item: plan?.item, signature,
+    });
+    if (error) return error;
+  } else if (signature && run.questions.length > original.questions.length) {
+    try { await privateGame.claimDino(run.id, signature); }
+    catch { return '暂时无法确认这道题仍未见，请联网后重试。'; }
+  }
   return updateDino(family => {
     if (JSON.stringify(family.dino) !== JSON.stringify(before)) return '游戏已更新，请再试。';
     family.dino = staged.dino;
@@ -854,27 +879,31 @@ function updateDino(change, options) {
     const result = change(family, at, rollback);
     const run = family.dino.run;
     if (!run) return result;
-    const blocked = startMessage(family, "dino-ten", at);
+    const blocked = !privateGame && startMessage(family, "dino-ten", at);
     if (blocked) {
       family.dino = before;
       return blocked;
     }
-    reserveStart(family, "dino-ten", "practice", at, run.id, {
+    const observationPlan = dinoObservationPlan(run);
+    reserveStart(family, "dino-ten", observationPlan?.mode ?? "practice", at, run.id, {
       difficulty: run.count, deadline: run.deadline, questions: run.questions,
+      ...(observationPlan ? { observation_plan: observationPlan } : {}),
     });
     return result;
   }, options).finally(() => lobbyView?.refresh());
 }
 
 const dinoView = setupDino({
-  getDino: () => game.dino,
+  getDino: () => privateGame && game.dino.usage ? {
+    ...game.dino, usage: { ...game.dino.usage, completes: 0 },
+  } : game.dino,
   now: effectiveNow,
   update: privateGame ? updatePrivateDino : updateDino,
   lockSettings: rewardView.dismiss,
 });
 lobbyView = setupLobby({
   getFamily: () => game,
-  update: updateFamily,
+  update: privateGame ? (change, options) => privateGame.updateLobby(updateFamily, change, options) : updateFamily,
   now: effectiveNow,
   dismiss: () => {
     rewardView.dismiss();
@@ -903,3 +932,21 @@ dinoView.refresh();
 await showActiveRound();
 
 lobbyView.refresh();
+
+if (privateGame) {
+  privateGame.setupSudokuObservation(() => game.level);
+  get('dino-quota').hidden = true;
+  get('dino-limits').hidden = true;
+  const variant = get('dino-variant');
+  const balance = document.createElement('p');
+  variant.parentElement.after(balance);
+  function syncPrivateDinoQuota() {
+    const quota = privateGame.quota('dino-ten', variant.value);
+    const observation = variant.value === 'observation';
+    balance.textContent = quota.paused ? '家长已暂停' : `当前模式今日剩余 ${quota.available} 次开局。` +
+      (observation ? '观察 60 秒、4 道未见题，0 分，无提示。' : '');
+  }
+  variant.addEventListener('change', syncPrivateDinoQuota);
+  window.setInterval(syncPrivateDinoQuota, 500);
+  syncPrivateDinoQuota();
+}

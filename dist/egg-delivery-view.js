@@ -1,5 +1,5 @@
 import { button, gameFrame } from './games-common.js';
-import { createEggDelivery, EGG_PREVIEW_MS } from './egg-delivery.js';
+import { createEggDelivery } from './egg-delivery.js';
 import { BOARD_SIZE } from './library/egg-routes.js';
 
 const ARROWS = { up: '↑', right: '→', down: '↓', left: '←' };
@@ -7,12 +7,12 @@ const LABELS = { up: '向上', right: '向右', down: '向下', left: '向左' }
 
 export function mountEggDelivery(root, plan, options = {}) {
   let timer;
-  const frame = gameFrame(root, '恐龙送蛋', () => interrupt('manual_exit'));
+  const run = options.run ?? (action => action());
+  const frame = gameFrame(root, '恐龙送蛋', () => run(() => interrupt('manual_exit')));
   const game = createEggDelivery(plan, {
     ...options,
     onFinish(summary) {
       clearTimeout(timer);
-      document.removeEventListener('visibilitychange', visibility);
       frame.status.textContent = summary.completed ? '恐龙蛋送到了！' : '这局已结束。';
       frame.exit.disabled = true;
       controls.querySelectorAll('button').forEach(node => { node.disabled = true; });
@@ -56,38 +56,36 @@ export function mountEggDelivery(root, plan, options = {}) {
       : '路线卡已收起。';
   }
   function interrupt(reason) { game.interrupt(reason); }
-  function visibility() {
-    if (document.hidden) interrupt('page_hidden');
-  }
-  const moves = Object.keys(ARROWS).map(direction => button(`${ARROWS[direction]} ${LABELS[direction]}`, () => {
+  const moves = Object.keys(ARROWS).map(direction => button(`${ARROWS[direction]} ${LABELS[direction]}`, () => run(() => {
     const result = game.move(direction);
     if (result === null) return;
     draw();
     if (game.phase !== 'ended') frame.status.textContent = result ? '走对一步。' : '这一步的方向不对，再试试。';
-  }));
+  })));
   controls.append(...moves);
   if (plan.mode === 'practice') controls.append(
-    button('重看路线', () => {
+    button('重看路线', () => run(() => {
       if (game.review()) frame.status.textContent = card.textContent;
-    }),
-    button('下一步提示', () => {
+    })),
+    button('下一步提示', () => run(() => {
       const hint = game.hint();
       if (hint) frame.status.textContent = `下一步${LABELS[hint]}。`;
-    }),
+    })),
   );
   frame.body.append(card, board, controls);
+  if (!options.terminalReason) game.hidePreview();
   draw();
   if (game.phase === 'preview') {
     frame.status.textContent = '先看路线卡，收起后再走。';
     moves.forEach(node => { node.disabled = true; });
-    const hide = () => {
+    const hide = () => run(() => {
       if (!game.hidePreview()) {
         if (game.phase === 'preview') timer = setTimeout(hide, 16);
         return;
       }
       drawsWalking();
-    };
-    timer = setTimeout(hide, EGG_PREVIEW_MS);
+    }, { hidden: true });
+    timer = setTimeout(hide, game.previewRemaining);
   } else {
     drawsWalking();
   }
@@ -98,7 +96,5 @@ export function mountEggDelivery(root, plan, options = {}) {
     moves.forEach(node => { node.disabled = false; });
     draw();
   }
-  document.addEventListener('visibilitychange', visibility);
-  visibility();
-  return { interrupt };
+  return { interrupt, snapshot: game.snapshot, dispose: () => clearTimeout(timer) };
 }

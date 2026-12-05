@@ -24,10 +24,8 @@ export function planDetective({ mode = 'practice', difficulty = 'low', seen = []
 
 export function createNumberDetective(plan, options = {}) {
   const session = createSession(DETECTIVE_GAME, plan, options);
-  let index = 0;
+  let { index, correct, hints, draft = 0 } = options.snapshot ?? { index: 0, correct: 0, hints: 0 };
   let ended = false;
-  let correct = 0;
-  let hints = 0;
   const current = () => ended ? null : plan.questions[index];
   const fieldset = question => {
     const { id, type, ...display } = question;
@@ -38,8 +36,11 @@ export function createNumberDetective(plan, options = {}) {
       ...fieldset(current()), hint: plan.mode === 'practice' ? 'available' : 'not_applicable',
     });
   }
-  present();
+  if (!options.snapshot) present();
   return {
+    snapshot: () => ({ index, correct, hints, draft }),
+    get draft() { return draft; },
+    setDraft(value) { draft = value; },
     get question() { return current(); },
     choose(value) {
       const question = current();
@@ -52,6 +53,7 @@ export function createNumberDetective(plan, options = {}) {
         ...(axis ? { actual: value, absolute_error: Math.abs(value - question.target) } : {}),
       });
       if (isCorrect) correct++;
+      draft = 0;
       if (++index === plan.questions.length) {
         ended = true;
         session.finish('completed', { correct, hints, answered: index });

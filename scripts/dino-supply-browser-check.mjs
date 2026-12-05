@@ -12,7 +12,7 @@ try {
     const page = await browser.newPage();
     await page.goto(url);
     await page.locator('#board[data-puzzle-id]').waitFor({ state: 'attached' });
-    await page.locator('#choose-dino').click();
+    await page.locator('#lobby a[href="#dino"]').click();
     await page.locator(`#dino-${name}`).click();
     const buttons = page.locator('#dino-cards button');
     await buttons.nth(5).waitFor();

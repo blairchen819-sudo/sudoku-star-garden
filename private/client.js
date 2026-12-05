@@ -22,13 +22,40 @@ export function privateApi({ base = '', token, fetcher = globalThis.fetch } = {}
   };
 }
 
-// Store the opaque token in memory. The caller must explicitly restore the same
+export const queuePrefix = 'private-synthetic-v1:';
+export const profilePrefix = profile => 'synthetic-profile:' + profile + ':';
+const markerKey = profile => profilePrefix(profile) + 'revocation';
+export function localGrantClosed(storage, grant) {
+  if (!grant.profile) return false;
+  const marker = storage.getItem(markerKey(grant.profile));
+  return marker === 'deleted' || (marker != null && Number(marker) > grant.epoch);
+}
+
+export function clearProfileQueues(storage, profile, { epoch, deleted, queue_scopes = [] }) {
+  const marker = markerKey(profile);
+  const previous = storage.getItem(marker);
+  if (deleted || previous !== 'deleted') {
+    storage.setItem(marker, deleted ? 'deleted' : String(Math.max(Number(previous), epoch)));
+  }
+  const scopedPrefixes = queue_scopes.map(scope => queuePrefix + scope + ':');
+  for (const key of Array.from({ length: storage.length }, (_, index) => storage.key(index))) {
+    if (deleted && key !== marker && key.startsWith(profilePrefix(profile))) storage.removeItem(key);
+    if (!key.startsWith(queuePrefix)) continue;
+    let entry;
+    try { entry = JSON.parse(storage.getItem(key)); } catch { continue; }
+    const belongsToProfile = entry?.profile === profile && (deleted || entry.epoch < epoch);
+    const belongsToLegacyGrant = !entry?.profile && scopedPrefixes.some(prefix => key.startsWith(prefix));
+    if (belongsToProfile || belongsToLegacyGrant) storage.removeItem(key);
+  }
+}
+
+// Store the opaque token in the current tab. The caller must explicitly restore the same
 // grant after a reload to use its queue; a new grant never reads an older queue.
-export function createGameQueue({ request, storage, scope, expiresAt, clock = Date.now }) {
+export function createGameQueue({ request, storage, scope, expiresAt, profile, epoch, clock = Date.now }) {
   if (!storage || !/^[a-f0-9]{64}$/.test(scope) || !Number.isFinite(Date.parse(expiresAt))) {
     throw new TypeError('queue grant required');
   }
-  const prefix = 'private-synthetic-v1:';
+  const prefix = queuePrefix;
   const scopedPrefix = prefix + scope + ':';
   let stopped = false;
   let flushing;
@@ -60,8 +87,10 @@ export function createGameQueue({ request, storage, scope, expiresAt, clock = Da
     for (const { key } of entries()) storage.removeItem(key);
   }
 
+  const closed = () => stopped || localGrantClosed(storage, { profile, epoch }) || clock() >= Date.parse(expiresAt);
+
   function enqueue(event, round) {
-    if (stopped || clock() >= Date.parse(expiresAt)) {
+    if (closed()) {
       discard();
       throw new Error('queue_grant_closed');
     }
@@ -77,18 +106,18 @@ export function createGameQueue({ request, storage, scope, expiresAt, clock = Da
       return;
     }
     if (pending.length >= 500) throw new Error('queue_full');
-    storage.setItem(key, JSON.stringify({ event, expires: Date.parse(expiresAt) }));
+    storage.setItem(key, JSON.stringify({ event, profile, epoch, expires: Date.parse(expiresAt) }));
   }
 
   async function replay() {
-    if (stopped || clock() >= Date.parse(expiresAt)) {
+    if (closed()) {
       discard();
       return { sent: 0, revoked: true };
     }
     let sent = 0;
     try {
       await request('/game/check', 'POST');
-      while (!stopped) {
+      while (!closed()) {
         const batch = entries().slice(0, 10);
         if (!batch.length) break;
         const response = await request('/game/events', 'POST', batch.map(({ event }) => event));
@@ -101,6 +130,7 @@ export function createGameQueue({ request, storage, scope, expiresAt, clock = Da
         }
         sent += batch.length;
       }
+      if (closed()) discard();
       return { sent, revoked: stopped };
     } catch (error) {
       if (error.status === 401 || error.status === 403) {

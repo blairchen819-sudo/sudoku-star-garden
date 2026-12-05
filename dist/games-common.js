@@ -36,8 +36,9 @@ export function createSession(game, plan, {
   onEvent,
   onFinish,
   now = Date.now,
+  sequence = 0,
 } = {}) {
-  let seq = 0;
+  let seq = sequence;
   let terminal = false;
   function emit(event_type, fields = {}) {
     const time = now();
@@ -90,4 +91,51 @@ export function gameFrame(root, title, onExit) {
   section.append(heading, status, body, exit);
   root.replaceChildren(section);
   return { status, body, exit };
+}
+
+// The public game shell can reopen a saved round after a real connection loss.
+export function prepareOfflineGames() {
+  if (!navigator.serviceWorker) return;
+  void navigator.serviceWorker.register(new URL('./games-common.js', import.meta.url), { type: 'module' })
+    .catch(() => { /* Online play and its local saves remain available. */ });
+}
+
+if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
+  const scope = self.registration.scope;
+  const cacheName = 'star-garden-offline-v1:' + scope;
+  const paths = [
+    'index.html', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
+    'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
+    'dino.js', 'dino-view.js', 'dino-album.js',
+    'egg-delivery.js', 'egg-delivery-view.js', 'insect-light.js', 'insect-light-view.js',
+    'number-detective.js', 'number-detective-view.js',
+    ...[
+      'manifest', 'membership', 'membership6-new', 'warmup', 'easy', 'medium', 'hard',
+      'easy6', 'medium6', 'hard6', 'easy6-new', 'medium6-new', 'hard6-new',
+      'dino-two', 'dino-three', 'dino-two-ext', 'dino-three-ext',
+      'dino-two-observe', 'dino-three-observe', 'egg-routes', 'insect-sequences', 'detective-questions',
+    ].map(name => `library/${name}.js`),
+  ];
+  const assets = new Set(paths.map(path => new URL(path, scope).href));
+  // Also cache the optional shared dinosaur bank when that catalog is present.
+  const wideBank = new URL('library/dino-wide.js', scope).href;
+  self.addEventListener('install', event => event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    await cache.addAll([...assets].map(url => new Request(url, { cache: 'reload' })));
+    await cache.add(wideBank).catch(() => {});
+    await self.skipWaiting();
+  })()));
+  self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+  self.addEventListener('fetch', event => {
+    const { request } = event;
+    if (request.method !== 'GET') return;
+    const url = new URL(request.url);
+    url.hash = '';
+    const shell = request.mode === 'navigate' && (url.href === scope || url.href === scope + 'index.html');
+    if (!shell && !assets.has(url.href) && url.href !== wideBank) return;
+    event.respondWith(fetch(request).catch(async () => {
+      const cache = await caches.open(cacheName);
+      return await cache.match(shell ? scope + 'index.html' : url.href) ?? Response.error();
+    }));
+  });
 }

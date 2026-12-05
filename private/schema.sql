@@ -73,3 +73,31 @@ CREATE TABLE IF NOT EXISTS events (
   FOREIGN KEY (profile_id, round_id) REFERENCES rounds(profile_id, round_id) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS events_timeline ON events(profile_id, shanghai_date, occurred_at_utc);
+
+CREATE TABLE IF NOT EXISTS game_limits (
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  game TEXT NOT NULL,
+  daily_limit INTEGER NOT NULL,
+  observation_limit INTEGER NOT NULL,
+  paused INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, game)
+) STRICT;
+CREATE TABLE IF NOT EXISTS observation_assignments (
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  game TEXT NOT NULL,
+  difficulty TEXT NOT NULL,
+  round_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  started_shanghai_date TEXT NOT NULL,
+  condition TEXT NOT NULL,
+  plan TEXT NOT NULL,
+  PRIMARY KEY (profile_id, round_id),
+  UNIQUE (profile_id, game, item_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS dino_observation_seen (
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  signature TEXT NOT NULL,
+  round_id TEXT NOT NULL,
+  PRIMARY KEY (profile_id, signature)
+) STRICT;

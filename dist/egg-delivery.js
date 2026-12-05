@@ -33,21 +33,20 @@ export function planEgg({ mode = 'practice', difficulty = 'low', seen = [], date
 export function createEggDelivery(plan, options = {}) {
   const { route, mode, condition, pair_id, presentation_order } = plan;
   const session = createSession(EGG_GAME, plan, options);
-  const now = options.monotonicNow ?? (() => performance.now());
-  let step = 0;
-  let errors = 0;
-  let reviews = 0;
-  let hints = 0;
-  let phase = condition === 'preview-hidden' ? 'preview' : 'walking';
-  const readyAt = now() + EGG_PREVIEW_MS;
+  const now = options.monotonicNow ?? options.now ?? (() => performance.now());
+  let { step, errors, reviews, hints, phase, readyAt } = options.snapshot ?? {
+    step: 0, errors: 0, reviews: 0, hints: 0,
+    phase: condition === 'preview-hidden' ? 'preview' : 'walking',
+    readyAt: now() + EGG_PREVIEW_MS,
+  };
   const identity = { item_id: route.id, pair_id, presentation_order };
   const emit = (event, fields) => session.emit(event, { ...identity, ...fields });
-  emit('item_presented', {
+  if (!options.snapshot) emit('item_presented', {
     route: route.cells, expected_steps: route.steps, route_length: route.length,
     turns: route.turns, branches: route.branches, preview_ms: phase === 'preview' ? EGG_PREVIEW_MS : null,
     hint: mode === 'practice' ? 'available' : 'not_applicable',
   });
-  if (phase === 'preview') emit('preview_started');
+  if (!options.snapshot && phase === 'preview') emit('preview_started');
   function finish(reason) {
     if (phase === 'ended') return;
     const interrupted_phase = phase;
@@ -58,6 +57,8 @@ export function createEggDelivery(plan, options = {}) {
     });
   }
   return {
+    snapshot: () => ({ step, errors, reviews, hints, phase, readyAt }),
+    get previewRemaining() { return Math.max(0, readyAt - now()); },
     get phase() { return phase; },
     get position() { return route.cells[step]; },
     hidePreview() {

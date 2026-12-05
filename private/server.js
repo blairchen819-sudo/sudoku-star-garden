@@ -5,7 +5,7 @@ import { RequestError, requireThat } from './events.js';
 const contentTypes = {
   js: 'text/javascript', css: 'text/css', json: 'application/json', webp: 'image/webp', mp3: 'audio/mpeg',
 };
-const files = { '/portal.js': './portal.js', '/game-link.js': './game-link.js' };
+const files = { '/portal.js': './portal.js', '/game-link.js': './game-link.js', '/sudoku-observation.js': './sudoku-observation.js' };
 const playPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const client = readFileSync(new URL('./client.js', import.meta.url));
 const eventContract = readFileSync(new URL('./events.js', import.meta.url));
@@ -16,11 +16,17 @@ const routes = [
   ['POST', /^\/api\/profiles\/([\w.-]+)\/game-session$/, 'parent', (store, session, id) => store.gameSession(session, id)],
   ['GET', /^\/api\/profiles\/([\w.-]+)\/(events|export)$/, 'parent', (store, session, id, _, params) => store.query(session, id, params)],
   ['DELETE', /^\/api\/profiles\/([\w.-]+)$/, 'parent', (store, session, id) => {
-    store.deleteProfile(session, id);
-    return { deleted: true };
+    return store.deleteProfile(session, id);
   }],
+  ['GET', /^\/api\/profiles\/([\w.-]+)\/limits$/, 'parent', (store, session, id) => store.parentLimits(session, id)],
+  ['PUT', /^\/api\/profiles\/([\w.-]+)\/limits\/([\w.-]+)$/, 'parent',
+    (store, session, id, body, _, game) => store.setLimit(session, id, game, body)],
+  ['GET', /^\/api\/game\/limits$/, 'game', (store, session) => store.gameLimits(session)],
   ['POST', /^\/api\/game\/check$/, 'game', () => ({ authorized: true })],
   ['POST', /^\/api\/game\/rounds$/, 'game', (store, session, _, body) => store.start(session, body)],
+  ['POST', /^\/api\/game\/rounds\/([\w.-]+)\/attach$/, 'game', (store, session, id) => store.attach(session, id)],
+  ['GET', /^\/api\/game\/dino-seen$/, 'game', (store, session) => ({ seen: store.dinoSeen(session) })],
+  ['POST', /^\/api\/game\/rounds\/([\w.-]+)\/dino-seen$/, 'game', (store, session, id, body) => store.claimDino(session, id, body)],
   ['POST', /^\/api\/game\/events$/, 'game', (store, session, _, body) => ({ receipts: store.submit(session, body) })],
 ];
 
@@ -100,7 +106,7 @@ export function privateServer(store) {
         store.prune();
         const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
         const session = role ? store.auth(token, role) : null;
-        const result = handler(store, session, match[1], body, url.searchParams);
+        const result = handler(store, session, match[1], body, url.searchParams, match[2]);
         if (match[2] === 'export') res.setHeader('Content-Disposition', 'attachment; filename="private-events.json"');
         res.end(JSON.stringify(result));
         return;

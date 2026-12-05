@@ -124,10 +124,14 @@ function newProtection(game, dino) {
 }
 
 export function gameSetting(family, game) {
+  const quota = globalThis.syntheticGame?.quota(game);
+  if (quota) return { dailyLimit: quota.daily_limit, paused: quota.paused };
   return family.protection.settings[game] ?? { dailyLimit: DAILY_LIMIT, paused: false };
 }
 
 export function remainingStarts(family, game, at, mode = 'practice') {
+  const quota = globalThis.syntheticGame?.quota(game, mode);
+  if (quota) return quota.paused ? 0 : quota.available;
   return allowance(family.protection.rounds, {
     game, mode, date: shanghaiDate(at), ...gameSetting(family, game),
   });
@@ -136,9 +140,12 @@ export function remainingStarts(family, game, at, mode = 'practice') {
 export function reserveStart(family, game, mode, at, roundId, details = {}) {
   const existing = family.protection.rounds.find(round => round.game === game && round.round_id === roundId);
   if (existing) return existing;
-  if (!remainingStarts(family, game, at, mode)) return null;
+  const authority = globalThis.syntheticGame;
+  if (authority ? !authority.hasReservation(roundId) : !remainingStarts(family, game, at, mode)) return null;
+  authority?.consumeReservation(roundId);
   const round = { ...details, game, mode, round_id: roundId, started_shanghai_date: shanghaiDate(at),
     started_at: at, end_reason: null };
+  if (authority && mode === 'practice') round.mode = 'play';
   family.protection.rounds.push(round);
   return round;
 }

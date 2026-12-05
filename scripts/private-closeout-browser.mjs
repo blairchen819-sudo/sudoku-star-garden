@@ -39,7 +39,7 @@ const flush = () => page.waitForFunction(() =>
   !Object.keys(localStorage).some(key => key.startsWith('private-synthetic-v1:')));
 const privateSave = () => page.evaluate(() => {
   const key = globalThis.syntheticGame.savePrefix + 'sudoku-star-garden-v6';
-  return JSON.parse(sessionStorage.getItem(key));
+  return JSON.parse(localStorage.getItem(key));
 });
 async function login(role) {
   await page.goto(base);
@@ -129,10 +129,21 @@ try {
   await start();
   const move = page.getByRole('button', { name: '← 向左' });
   await move.click();
+  await page.waitForFunction(() => {
+    const key = globalThis.syntheticGame.savePrefix + 'sudoku-star-garden-v6';
+    return JSON.parse(localStorage.getItem(key)).protection.rounds.find(row =>
+      row.game === 'egg-delivery')?.events.some(event => event.event_type === 'step');
+  });
+  await flush();
   await page.reload();
   await flush();
-  await byId('new-game-mode').selectOption('observation');
-  await page.waitForFunction(() => document.querySelector('#new-game-options button').disabled);
+  await move.waitFor();
+  await button('结束本局').click();
+  await page.waitForFunction(() => {
+    const key = globalThis.syntheticGame.savePrefix + 'sudoku-star-garden-v6';
+    const row = JSON.parse(localStorage.getItem(key)).protection.rounds.find(row => row.game === 'egg-delivery');
+    return row.end_reason === 'manual_exit';
+  });
   const egg = (await privateSave()).protection.rounds.find(row => row.game === 'egg-delivery');
   assert.ok(egg.end_reason);
   assert.match(await byId('new-game-quota').innerText(), /次数已用完/);
@@ -169,6 +180,11 @@ try {
   await byId('new-game-mode').selectOption('practice');
   await start();
   for (let index = 0; index < 3; index++) await page.locator('.edu-controls button').first().click();
+  await page.waitForFunction(() => {
+    const key = globalThis.syntheticGame.savePrefix + 'sudoku-star-garden-v6';
+    return JSON.parse(localStorage.getItem(key)).protection.rounds.some(row =>
+      row.game === 'number-detective' && row.end_reason === 'completed');
+  });
   await flush();
   evidence.alpha = (await privateRows()).events;
   for (const [game, action] of Object.entries({ sudoku: 'edit', 'dino-ten': 'answer',
@@ -252,7 +268,7 @@ try {
   assert.deepEqual(publicPrivateRequests, []);
   evidence.migration = { legacy: 650, newGameCredits: 30, before: 680, after: 680, labels, publicPrivateRequests };
   assert.deepEqual(errors, []);
-  const directory = new URL('../output/evidence/closeout/', import.meta.url);
+  const directory = new URL(process.env.PRIVATE_CLOSEOUT_OUTPUT ?? '../output/evidence/closeout/', import.meta.url);
   await mkdir(directory, { recursive: true });
   await writeFile(new URL('comparison.json', directory), JSON.stringify(evidence, null, 2) + '\n');
   console.log('PASS Chromium · two Shanghai days and synthetic families · five UI games · queue replay · quota · parent filter · deletion · legacy/public');
