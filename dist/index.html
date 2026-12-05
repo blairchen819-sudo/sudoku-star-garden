@@ -17,6 +17,7 @@
       <button id="collection" type="button">贴纸册</button>
       <button id="monthly" type="button">每月挑战</button>
       <button id="gifts" type="button">礼物</button>
+      <button id="library" type="button">题库</button>
     </div>
   </header>
   <main>
@@ -69,6 +70,18 @@
     <div class="modal-actions">
       <button type="button" id="close">关闭</button>
       <button type="button" class="primary" id="confirm" hidden>确定</button>
+    </div>
+  </dialog>
+  <dialog id="library-dialog" aria-labelledby="library-title">
+    <h2 id="library-title">题库</h2>
+    <p>完成记录保存在这台设备的当前浏览器里。</p>
+    <p id="library-history" hidden>过去的累计积分已保留。题库用量从可追踪的题目记录起算。</p>
+    <table class="library-table">
+      <thead><tr><th scope="col">棋盘与难度</th><th scope="col">总题数</th><th scope="col">已解数</th><th scope="col">剩余可解数</th></tr></thead>
+      <tbody id="library-usage"></tbody>
+    </table>
+    <div class="modal-actions">
+      <button type="button" id="library-close">关闭</button>
     </div>
   </dialog>
   <dialog id="reward-dialog" aria-labelledby="reward-title">

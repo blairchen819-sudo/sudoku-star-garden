@@ -4,10 +4,16 @@ import { LEVELS, puzzleFor } from '../dist/puzzles.js';
 import { newGame, newRound, readSave, editCell, undoEdit, awardCompletion } from '../dist/progress.js';
 import { monthlyProgress, monthKey, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
 
+function legacyRounds() {
+  const game = newGame();
+  for (const level of Object.keys(LEVELS)) game.rounds[level] = newRound(level);
+  return game;
+}
+
 test('every difficulty awards exact points once across save and reload', () => {
   for (const [level, { points }] of Object.entries(LEVELS)) {
     for (const hints of [0, 1, 2]) {
-      let game = newGame();
+      let game = legacyRounds();
       let round = game.rounds[level];
       const { solution } = puzzleFor(level);
       assert.equal(awardCompletion(game, level, solution), false);
@@ -38,7 +44,7 @@ const after = before + 1;
 test('Beijing month rollover records completion at solve time and preserves both months', () => {
   assert.equal(monthKey(before), '2026-12');
   assert.equal(monthKey(after), '2027-01');
-  const game = newGame();
+  const game = legacyRounds();
   const { solution } = puzzleFor('easy6');
   game.rounds.easy6.values = [...solution];
   assert.equal(awardCompletion(game, 'easy6', solution, before), true);
@@ -65,10 +71,12 @@ test('v1 upgrade preserves in-progress rounds, old awarded rounds, totals, and b
   const game = readSave(JSON.stringify(legacy));
   assert.deepEqual(game.lastLevels, { 6: 'easy6', 9: 'hard' });
   for (const level of Object.keys(legacy.rounds)) assert.deepEqual(game.rounds[level], legacy.rounds[level]);
-  assert.equal(game.version, 2);
+  assert.equal(game.version, 3);
   assert.equal(game.score, 120);
   assert.equal(game.wins, 5);
   assert.equal(game.hardWins, 1);
+  assert.deepEqual(game.completed, ['v1-hard-5']);
+  assert.equal(game.legacyHistoryIncomplete, true);
   assert.equal(awardCompletion(game, 'hard', game.rounds.hard.values, before), false);
   assert.equal(monthlyProgress(game.rewards, before).available, 0);
   assert.equal(monthlyProgress(game.rewards, before).goal, 100);
@@ -80,7 +88,7 @@ test('v1 upgrade preserves in-progress rounds, old awarded rounds, totals, and b
 });
 
 test('redemption checks unlock, balance, stale offers, gift snapshots, and month boundaries', () => {
-  const game = newGame();
+  const game = legacyRounds();
   const { rewards } = game;
   rewards.goal = 30;
   assert.equal(setGift(rewards, null, '  选故事  ', 10), true);
@@ -117,7 +125,7 @@ test('redemption checks unlock, balance, stale offers, gift snapshots, and month
 });
 
 test('undo restores pencil marks after a reload without refunding a hint', () => {
-  const game = newGame();
+  const game = legacyRounds();
   const round = game.rounds.warmup;
   const { clues, solution } = puzzleFor('warmup');
   const index = clues.indexOf(0);
@@ -132,7 +140,7 @@ test('undo restores pencil marks after a reload without refunding a hint', () =>
 });
 
 test('a save with altered fixed clues or an invalid completion is rejected', () => {
-  const game = newGame();
+  const game = legacyRounds();
   game.rounds.warmup.values[0] = 0;
   assert.throws(() => readSave(JSON.stringify(game)), /Invalid saved game/);
   game.rounds.warmup = newRound('warmup');

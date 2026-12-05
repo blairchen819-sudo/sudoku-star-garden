@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
+import { loadLibrary } from '../dist/library.js';
 
 function geometry({ size, boxRows, boxCols }) {
   const line = Array.from({ length: size }, (_, index) => index);
@@ -114,6 +115,15 @@ function logicalTier(grid, { boxes, columns, rows, units, peers, digits }) {
 
 const expectedTiers = { warmup: 1, easy: 1, medium: 2, hard: 3, easy6: 1, medium6: 2, hard6: 3 };
 const largeSerials = [0x100000000, 0x100000001, Number.MAX_SAFE_INTEGER];
+
+test('every library puzzle matches the pre-library technique solver', async () => {
+  for (const [level, rules] of Object.entries(LEVELS)) {
+    const layout = geometry(rules);
+    for (const [id, clues] of await loadLibrary(level)) {
+      assert.equal(logicalTier(Array.from(clues, Number), layout), expectedTiers[level], id);
+    }
+  }
+});
 
 for (const [level, rules] of Object.entries(LEVELS)) {
   test(`${level} original puzzles and variants have one solution and the advertised technique tier`, () => {
