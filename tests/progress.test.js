@@ -93,7 +93,8 @@ test('v1 upgrade preserves in-progress rounds, old awarded rounds, totals, and b
 
 const monday = Date.parse('2027-01-03T16:00:00.000Z');
 const pickGift = (rewards, id, at) => redemptionOffer(monthlyProgress(rewards, at), rewards.gifts[id - 1]);
-const earn = (rewards, points, at) => recordCompletion(rewards, String(at), points, at);
+let fixtureEntry = 0;
+const earn = (rewards, points, at) => recordCompletion(rewards, `fixture-${++fixtureEntry}`, points, at);
 
 test('799 is locked and 800 unlocks, regardless of a saved monthly goal', () => {
   const rewards = newRewards();

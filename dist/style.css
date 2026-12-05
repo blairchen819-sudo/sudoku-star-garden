@@ -53,18 +53,8 @@
     padding: 11px max(14px, calc((100% - 1060px) / 2));
     background: var(--white);
   }
-  .brand, .rewards { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+  .rewards { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
   .rewards { flex-wrap: wrap; }
-  .brand { font-size: 1.16rem; font-weight: 870; }
-  .brand-star {
-    display: grid;
-    place-items: center;
-    width: 34px;
-    height: 34px;
-    border-radius: 42% 55% 47% 52%;
-    background: var(--lemon);
-    color: var(--grape);
-  }
   .total { font-size: .94rem; font-variant-numeric: tabular-nums; }
   .total > span { color: #8a5702; }
   main { width: min(calc(100% - 32px), 1060px); margin: 0 auto; padding: 24px 0 18px; }
@@ -248,7 +238,6 @@
   }
   @media (max-width: 520px) {
     .masthead { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding-block: 7px; }
-    .brand { grid-column: span 3; }
     .rewards { display: contents; }
     .total { justify-self: end; }
     .rewards button { padding-inline: 3px; }
@@ -263,4 +252,103 @@
     .keypad[data-size="6"] { grid-template-columns: repeat(3, minmax(44px, 1fr)); }
   }
   @media (prefers-reduced-motion: reduce) { .victory .mascot { animation: none; } }
+}
+
+/* The same switch stays in reach when a round is in progress. */
+.game-choice { display: flex; gap: 8px; min-width: max-content; }
+.game-choice button { font-size: clamp(.95rem, 2.3vw, 1.15rem); padding-inline: 13px; }
+.game-choice span { margin-right: 3px; }
+#choose-dino { color: #224735; background: #e8f4d8; border-color: #8dab86; }
+#choose-dino[aria-pressed="true"] { color: white; background: #275740; border-color: #173a2b; }
+
+#dino {
+  --forest: #275740;
+  --leaf: #dcefc6;
+  --chalk: #fbfff4;
+  --stone: #92ac85;
+  --amber: #ffdc77;
+  color: #19392a;
+  max-width: 880px;
+}
+.dino-header { display: flex; align-items: end; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; margin-bottom: 16px; }
+.dino-header > div > p { font-size: clamp(1rem, 2.5vw, 1.22rem); }
+#dino-quota { color: var(--forest); font-weight: 800; }
+.dino-panel {
+  border: 2px solid var(--stone);
+  border-radius: 22px;
+  padding: clamp(12px, 3vw, 26px);
+  background: var(--chalk);
+  box-shadow: 0 5px 0 #dce8cd;
+}
+.dino-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dino-modes button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  min-height: 90px;
+  background: var(--leaf);
+  border: 2px solid var(--stone);
+  border-radius: 15px;
+  padding: 12px 16px;
+}
+.dino-modes strong { font-size: clamp(1.4rem, 5vw, 2.25rem); }
+.dino-modes span { font-size: clamp(.95rem, 2.6vw, 1.18rem); }
+#dino-limits, #dino-result { margin-top: 12px; }
+#dino-result { background: var(--leaf); padding: 12px; border-radius: 10px; font-weight: 750; line-height: 1.5; }
+.dino-ribbon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--stone);
+  font-size: clamp(.91rem, 2.5vw, 1.12rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+#dino-time[data-urgent="true"] { color: #922f1c; }
+#dino-equation { margin: 9px 0 11px; text-align: center; font-size: clamp(1.55rem, 4.5vw, 2.5rem); font-weight: 900; }
+#dino-cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(6px, 1.3vw, 12px); }
+#dino-cards button {
+  min-width: 0;
+  min-height: clamp(56px, 11vw, 92px);
+  padding-inline: 0;
+  font-size: clamp(1.65rem, 5vw, 3rem);
+  line-height: 1;
+  border: 2px solid var(--stone);
+  background: white;
+  box-shadow: 0 4px 0 var(--leaf);
+  font-variant-numeric: tabular-nums;
+}
+#dino-cards button[aria-pressed="true"] {
+  background: var(--amber);
+  color: #19392a;
+  border-color: var(--forest);
+  box-shadow: inset 0 0 0 2px var(--forest);
+}
+#dino-feedback, #dino-notice {
+  margin-top: 13px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #eff3e6;
+  font-weight: 700;
+}
+#dino-feedback[data-kind="correct"] { background: var(--leaf); }
+#dino-feedback[data-kind="wrong"], #dino-feedback[data-kind="repeat"], #dino-notice { background: #fff0cf; }
+.dino-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+.dino-actions button { min-height: 48px; padding-inline: 12px; }
+.dino-actions .primary:not(:disabled) { background: var(--forest); border-color: #173a2b; }
+.dino-rules { margin-top: 16px; }
+.dino-rules summary, #reward-content summary { cursor: pointer; font-weight: 800; padding-block: 6px; }
+.dino-rules p + p { margin-top: 5px; }
+@media (max-width: 700px) {
+  .masthead { display: flex; flex-wrap: wrap; padding-block: 7px; }
+  .rewards { display: flex; gap: 5px; }
+  .game-choice button, .rewards button { padding-inline: 6px; font-size: .94rem; }
+}
+@media (max-width: 380px) {
+  .dino-ribbon { gap: 4px 5px; }
 }

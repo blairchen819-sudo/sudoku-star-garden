@@ -36,6 +36,13 @@ function currentFile(level) {
   return LEVELS[level].size === 6 ? `${level}-new` : level;
 }
 
+// Request a fixed set of public catalogs before consulting household progress.
+export function preloadLibraries() {
+  const levels = Object.keys(LEVELS);
+  const files = new Set([...levels.map(currentFile), ...levels.filter(level => LEVELS[level].size === 6)]);
+  return Promise.allSettled([...files].map(loadFile));
+}
+
 export function loadLibrary(level) {
   if (!Object.hasOwn(LEVELS, level)) throw new RangeError('Invalid puzzle level');
   return loadFile(currentFile(level));

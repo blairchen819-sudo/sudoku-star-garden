@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#fff9ed">
   <title>星星数独</title>
   <link rel="icon" href="data:,">
@@ -11,16 +13,19 @@
 </head>
 <body>
   <header class="masthead">
-    <span class="brand"><span class="brand-star" aria-hidden="true">✦</span> 星星数独</span>
+    <nav class="game-choice" aria-label="选择游戏">
+      <button id="choose-sudoku" type="button" aria-pressed="true"><span aria-hidden="true">✦</span> 星星数独</button>
+      <button id="choose-dino" type="button" aria-pressed="false"><span aria-hidden="true">🦕</span> 恐龙凑十</button>
+    </nav>
     <div class="rewards">
-      <span class="total"><span aria-hidden="true">★</span> 总积分 <strong id="score">0</strong></span>
+      <span id="sudoku-total" class="total"><span aria-hidden="true">★</span> 总积分 <strong id="score">0</strong></span>
       <button id="collection" type="button">贴纸册</button>
       <button id="monthly" type="button" aria-haspopup="dialog">每月挑战</button>
       <button id="gifts" type="button" aria-haspopup="dialog">礼物</button>
       <button id="library" type="button">题库</button>
     </div>
   </header>
-  <main>
+  <main id="sudoku" aria-label="星星数独">
     <div class="intro">
       <h1>给星星找座位</h1>
       <p id="instruction">先点格子，再选数字。每行、每列、每个小宫里的数字都只出现一次。</p>
@@ -63,6 +68,45 @@
         </div>
       </section>
     </div>
+  </main>
+  <main id="dino" aria-labelledby="dino-title" hidden>
+    <header class="dino-header">
+      <div>
+        <h1 id="dino-title">恐龙凑十</h1>
+        <p>先说出你的想法，再点数字牌，凑成 10。</p>
+      </div>
+      <p id="dino-quota"></p>
+    </header>
+    <section id="dino-lobby" class="dino-panel" aria-label="选择难度">
+      <div class="dino-modes">
+        <button id="dino-two" type="button"><strong>入门</strong><span>选 2 张凑成 10</span></button>
+        <button id="dino-three" type="button"><strong>进阶</strong><span>选 3 张凑成 10</span></button>
+      </div>
+      <p id="dino-limits"></p>
+      <div id="dino-result" role="status" hidden></div>
+    </section>
+    <section id="dino-play" class="dino-panel" aria-label="凑十题目" hidden>
+      <div class="dino-ribbon">
+        <p id="dino-position"></p>
+        <p id="dino-time" role="timer"></p>
+        <p id="dino-score"></p>
+      </div>
+      <p id="dino-equation"></p>
+      <div id="dino-cards" role="group" aria-label="数字牌"></div>
+      <p id="dino-feedback" role="status"></p>
+      <div class="dino-actions">
+        <button id="dino-submit" class="primary" type="button">确定这组牌</button>
+        <button id="dino-next" type="button">下一题</button>
+        <button id="dino-finish" type="button">结束这局</button>
+      </div>
+    </section>
+    <p id="dino-notice" role="status" hidden></p>
+    <details class="dino-rules">
+      <summary>积分怎么算</summary>
+      <p>每个新答案得 10 分，再加速度分。每题刚发出时速度分是 5 分，每过满 2 秒少 1 分，最低 0 分。</p>
+      <p>速度分 = max(0, 5 − ⌊这题已用秒数 ÷ 2⌋)。换顺序或换同数字的牌还是同一组。错答、重复和超时都是 0 分。</p>
+      <p>一局结束后，积分会和数独积分一起存进本月余额。换游戏或关页面，计时继续。</p>
+    </details>
   </main>
   <dialog id="modal" aria-labelledby="modal-title">
     <h2 id="modal-title"></h2>
