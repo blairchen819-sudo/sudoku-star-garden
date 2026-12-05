@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LEVELS, puzzleFor } from '../public/puzzles.js';
+import { LEVELS, puzzleFor } from '../dist/puzzles.js';
 
 function geometry({ size, box }) {
   const line = Array.from({ length: size }, (_, index) => index);

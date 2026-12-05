@@ -4,13 +4,17 @@
 
 ## 开始试玩
 
+[打开星星数独](https://sudoku-star-garden.mirroredpumpkin8.chatgpt.site)。在任意网络下，用站点所有者的 ChatGPT 账号登录即可玩。进度、积分和贴纸保存在当前浏览器和网址，旧局域网网址里的记录会留在那里。
+
+## 本机开发
+
 在仓库根目录运行以下命令，本机打开 `http://127.0.0.1:8765/`。
 
 ```sh
-python3 -m http.server 8765 --bind 127.0.0.1 --directory public
+python3 -m http.server 8765 --bind 127.0.0.1 --directory dist
 ```
 
-家庭同 Wi‑Fi 试玩时，把命令中的 `127.0.0.1` 换成主机的局域网 IPv4 地址，再用 iPad Safari 打开 `http://<主机局域网 IP>:8765/`。服务只提供 `public/`，按 Ctrl+C 结束。浏览器按访问地址分别保存进度，续玩时使用相同地址和端口。
+家庭同 Wi‑Fi 试玩时，把命令中的 `127.0.0.1` 换成主机的局域网 IPv4 地址，再用 iPad Safari 打开 `http://<主机局域网 IP>:8765/`。服务只提供 `dist/`，按 Ctrl+C 结束。浏览器按访问地址分别保存进度，续玩时使用相同地址和端口。
 
 ## 玩法与积分
 
