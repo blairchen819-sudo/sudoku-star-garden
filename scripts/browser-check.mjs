@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +21,11 @@ const dimensions = [
   ['ipad-landscape', 1194, 834, true],
   ['ipad-small-portrait', 768, 1024, true],
   ['ipad-small-landscape', 1024, 768, true],
+  ['ipad-toolbar-landscape', 1180, 660, true],
+  ['ipad-small-toolbar-landscape', 1024, 650, true],
+  ['ipad-split-view', 600, 834, false],
   ['phone-portrait', 375, 667, false],
+  ['narrow-phone-portrait', 354, 667, false],
 ];
 
 async function open(width, height, init, seed) {
@@ -72,6 +76,12 @@ async function checkLayout(page, width, height, allVisible) {
       viewportHeight: document.documentElement.clientHeight,
       contentWidth: document.documentElement.scrollWidth,
       board: bounds(document.getElementById('board')),
+      game: bounds(document.querySelector('.game')),
+      puzzle: bounds(document.querySelector('.puzzle')),
+      controls: bounds(document.querySelector('.controls')),
+      toolbox: bounds(document.querySelector('.toolbox')),
+      status: bounds(document.querySelector('.orbit-card')),
+      progress: bounds(document.querySelector('.progress')),
       targets: [...document.querySelectorAll('button:not(.cell):not(dialog button):not([hidden])')].map(bounds),
     };
   });
@@ -80,11 +90,37 @@ async function checkLayout(page, width, height, allVisible) {
   assert.equal(layout.contentWidth, width, 'page has no horizontal overflow');
   assert.ok(Math.abs(layout.board.width - layout.board.height) < 1, 'board is square');
   assert.ok(layout.board.x >= 0 && layout.board.right <= width && layout.board.bottom <= height);
+  const { game, puzzle, controls, board, toolbox, status, progress } = layout;
+  const equal = (a, b, label) => assert.ok(Math.abs(a - b) < 1, `${label}: ${a} vs ${b}`);
+  equal(game.left, puzzle.left, 'puzzle starts at the left content edge');
+  equal(board.left + board.right, puzzle.left + puzzle.right, 'board is centered in its column');
+  if (allVisible) {
+    equal(puzzle.width, controls.width, 'columns have equal widths');
+    equal(game.right, controls.right, 'controls reach the right content edge');
+    equal(controls.right, toolbox.right, 'toolbox fills the right column');
+    assert.ok(controls.left - puzzle.right >= 20, 'columns have a touch gutter');
+    assert.ok(status.bottom <= height && progress.bottom <= height, 'status and progress fit the first viewport');
+  } else {
+    assert.ok(controls.top >= puzzle.bottom, 'controls stack below the puzzle');
+    equal(controls.width, puzzle.width, 'stacked sections use the same width');
+  }
   for (const target of layout.targets) {
     assert.ok(target.height >= 44 && target.width >= 44, JSON.stringify(target));
     assert.ok(target.left >= 0 && target.right <= width);
     if (allVisible) assert.ok(target.bottom <= height, JSON.stringify(target));
   }
+  return {
+    puzzleWidth: puzzle.width,
+    controlsWidth: controls.width,
+    rightGap: game.right - toolbox.right,
+    boardWidth: board.width,
+    boardHeight: board.height,
+    boardCenterOffset: (board.left + board.right - puzzle.left - puzzle.right) / 2,
+    boardBottom: board.bottom,
+    statusBottom: status.bottom,
+    horizontalOverflow: layout.contentWidth - width,
+    smallestTarget: Math.min(...layout.targets.flatMap(({ width, height }) => [width, height])),
+  };
 }
 
 function v2Fixture() {
@@ -141,15 +177,16 @@ async function solve(page, level, stopBefore = -1) {
 
 try {
   await mkdir(output, { recursive: true });
+  const measurements = [];
   console.log(`WebKit ${browser.version()} · headless · mobile touch · ${url}`);
 
   for (const [name, width, height, allVisible] of dimensions) {
     const { page, context } = await open(width, height);
-    await checkLayout(page, width, height, allVisible);
+    const warmupLayout = await checkLayout(page, width, height, allVisible);
     assert.equal(await page.locator('#board button').count(), 16);
     await button(page, '6×6').tap();
     await page.locator('#board[data-size="6"]').waitFor();
-    await checkLayout(page, width, height, allVisible);
+    const sixLayout = await checkLayout(page, width, height, allVisible);
     assert.equal(await page.locator('#board button').count(), 36);
     assert.equal(await page.locator('#keypad button').count(), 6);
     assert.equal(await page.locator('.box-right:not(.edge-right)').count(), 6);
@@ -164,18 +201,26 @@ try {
     await page.locator('#board[data-size="9"]').waitFor();
     await button(page, '挑战').tap();
     await chosen(page, '挑战');
-    await checkLayout(page, width, height, allVisible);
+    const nineLayout = await checkLayout(page, width, height, allVisible);
     assert.equal(await page.locator('#board button').count(), 81);
     assert.equal(await page.locator('#keypad button').count(), 9);
     const puzzle = await currentPuzzle(page, 'hard');
     const blank = puzzle.clues.indexOf(0);
     await cell(page, blank).tap();
     await key(page, puzzle.solution[blank]).tap();
-    assert.equal(await cell(page, blank).innerText(), String(puzzle.solution[blank]));
+    const entered = await cell(page, blank).innerText();
+    assert.equal(entered, String(puzzle.solution[blank]));
+    if (allVisible) assert.equal(await page.evaluate(() => window.scrollY), 0, 'touch entry stays in the first viewport');
+    measurements.push({
+      name, width, height,
+      modes: { 4: warmupLayout, 6: sixLayout, 9: nineLayout },
+      touchEntry: { 6: { index: sixBlank, value: six.solution[sixBlank] }, 9: { index: blank, value: Number(entered) } },
+    });
     await page.screenshot({ path: resolve(output, `${name}.png`), fullPage: true });
     console.log(`PASS ${name} ${width}×${height} · 4×4 / 6×6 / 9×9 · 44px controls · touch entry`);
     await context.close();
   }
+  await writeFile(resolve(output, 'layout-measurements.json'), JSON.stringify(measurements, null, 2) + '\n');
 
   const { page, context } = await open(834, 1194, null, { key: V2_SAVE_KEY, value: v2Fixture() });
   await cell(page, 0).tap();
