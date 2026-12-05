@@ -344,11 +344,121 @@
 .dino-rules { margin-top: 16px; }
 .dino-rules summary, #reward-content summary { cursor: pointer; font-weight: 800; padding-block: 6px; }
 .dino-rules p + p { margin-top: 5px; }
+.dino-header-tools { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+#dino-album-open, #dino-open-from-result, #dino-album-close {
+  min-height: 48px; padding-inline: 14px; font-weight: 800;
+  background: var(--leaf); border: 2px solid var(--stone); border-radius: 12px;
+}
+.dino-companion { margin-top: 10px; font-weight: 750; }
+.dino-trail {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px 14px;
+  align-items: center;
+  margin: 10px 0 4px;
+}
+.dino-trail-track {
+  position: relative;
+  height: 28px;
+  border-radius: 999px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 18px, #c8dcb0 18px 22px),
+    linear-gradient(90deg, #e7f3d5, #f7ffe9);
+  border: 1px solid var(--stone);
+  overflow: hidden;
+}
+.dino-trail-buddy {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  translate: -50% -50%;
+  font-size: 1.35rem;
+  line-height: 1;
+  will-change: left;
+}
+.dino-trail-buddy[data-reduced="true"] { transition: none; }
+#dino-time {
+  margin: 0;
+  min-width: 5.5ch;
+  text-align: right;
+  font-size: clamp(1.55rem, 5vw, 2.4rem);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: var(--forest);
+}
+#dino-result { display: grid; gap: 10px; }
+#dino-result-text { margin: 0; }
+.dino-draw {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 10px;
+  border-radius: 14px;
+  background: #fffdf4;
+  border: 1px solid var(--stone);
+}
+.dino-draw img, .dino-album-thumb img, .dino-album-hero img {
+  display: block; width: 100%; height: auto; border-radius: 12px; background: #faf4de;
+}
+.dino-draw-fallback, .dino-album-thumb .fallback, .dino-album-hero .fallback {
+  display: grid; place-items: center; min-height: 88px; border-radius: 12px;
+  background: #203d34; color: #d6eaf0; font-weight: 800; text-align: center; padding: 8px;
+}
+.dino-draw strong { font-size: 1.2rem; }
+.dino-draw small, .dino-album-detail small { display: block; margin-top: 4px; font-weight: 650; }
+#dino-album {
+  width: min(920px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  border: 2px solid var(--stone);
+  border-radius: 18px;
+  padding: 16px;
+  background: #fbfff4;
+  color: #19392a;
+}
+#dino-album::backdrop { background: rgb(25 57 42 / 35%); }
+.dino-album-head {
+  display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between;
+  margin-bottom: 12px;
+}
+.dino-album-head h2 { margin: 0; font-size: clamp(1.3rem, 3vw, 1.8rem); }
+#dino-album-progress { margin: 0; font-weight: 800; }
+.dino-album-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.dino-album-card {
+  display: grid; gap: 6px; min-height: 132px; padding: 8px; text-align: left;
+  border: 2px solid var(--stone); border-radius: 14px; background: white;
+}
+.dino-album-card[data-owned="false"] { opacity: .72; background: #eef4e6; }
+.dino-album-card strong { font-size: 1rem; }
+.dino-album-card small { color: #395844; }
+.dino-album-detail {
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--stone);
+  display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 14px;
+}
+.dino-album-detail h3 { margin: 0 0 6px; font-size: 1.45rem; }
+.dino-album-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.dino-album-actions a, .dino-album-actions button {
+  min-height: 48px; padding-inline: 12px; display: inline-flex; align-items: center;
+  border-radius: 12px; border: 2px solid var(--stone); background: var(--leaf); font-weight: 800;
+  color: inherit; text-decoration: none;
+}
+@media (min-width: 900px) {
+  .dino-album-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
 @media (max-width: 700px) {
   .masthead { display: flex; flex-wrap: wrap; padding-block: 7px; }
   .rewards { display: flex; gap: 5px; }
   .game-choice button, .rewards button { padding-inline: 6px; font-size: .94rem; }
+  .dino-album-detail { grid-template-columns: 1fr; }
+  .dino-draw { grid-template-columns: 72px 1fr; }
 }
 @media (max-width: 380px) {
   .dino-ribbon { gap: 4px 5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dino-trail-buddy { transition: none !important; }
 }

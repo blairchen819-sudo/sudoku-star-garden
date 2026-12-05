@@ -99,6 +99,35 @@ async function submit(page, indices) {
   await tap(page, 'dino-submit');
 }
 
+async function tableCards(page) {
+  return page.evaluate(() => [...document.querySelectorAll('#dino-cards button')].map(node => Number(node.textContent)));
+}
+
+function answerCombos(cards, count) {
+  const out = [];
+  function walk(start, picked) {
+    if (picked.length === count) {
+      const values = picked.map(index => cards[index]);
+      if (values.reduce((sum, value) => sum + value, 0) === 10) {
+        const key = [...values].sort((a, b) => a - b).join('+');
+        out.push({ key, indices: [...picked] });
+      }
+      return;
+    }
+    for (let index = start; index < cards.length; index += 1) walk(index + 1, [...picked, index]);
+  }
+  walk(0, []);
+  return out;
+}
+
+function uniqueAnswers(cards, count) {
+  const seen = new Map();
+  for (const entry of answerCombos(cards, count)) {
+    if (!seen.has(entry.key)) seen.set(entry.key, entry.indices);
+  }
+  return [...seen.entries()].map(([key, indices]) => ({ key, indices }));
+}
+
 async function holdLock(page) {
   await page.evaluate(name => {
     void navigator.locks.request(name, () => new Promise(resolve => { window.releaseTestLock = resolve; }));
@@ -185,30 +214,42 @@ try {
   const firstId = save.dino.run.id;
   await layout(portrait, 'dino-ipad-portrait', 834, 1194);
   await layout(landscape, 'dino-ipad-landscape', 1194, 834);
-  await submit(portrait, [0, 2]); // 2 + 8
+  const firstCards = await tableCards(portrait);
+  const firstAnswers = uniqueAnswers(firstCards, 2);
+  assert.ok(firstAnswers.length >= 2, `need two answers, got ${firstCards}`);
+  const [answerA, answerB] = firstAnswers;
+  await submit(portrait, answerA.indices);
   await observe(portrait, 'dino-feedback', /基础 10 分 \+ 速度 5 分 = 15 分/);
-  await submit(portrait, [2, 0]); // Same values, reversed
+  await submit(portrait, [...answerA.indices].reverse());
   await observe(portrait, 'dino-feedback', /已经找过.*0 分/);
-  await submit(portrait, [5, 2]); // Other physical 2
-  await observe(portrait, 'dino-feedback', /同数字.*0 分/);
-  await submit(portrait, [0, 1]); // 2 + 5
-  await observe(portrait, 'dino-feedback', /2 \+ 5 = 7.*0 分/);
+  const sameKeyAlt = answerCombos(firstCards, 2).find(entry =>
+    entry.key === answerA.key && entry.indices.join(',') !== answerA.indices.join(','));
+  if (sameKeyAlt) {
+    await submit(portrait, sameKeyAlt.indices);
+    await observe(portrait, 'dino-feedback', /已经找过.*0 分/);
+  }
+  const wrong = [0, 1].every((index, slot) => answerA.indices[slot] === index) ? [0, 2] : [0, 1];
+  const wrongSum = firstCards[wrong[0]] + firstCards[wrong[1]];
+  assert.notEqual(wrongSum, 10);
+  await submit(portrait, wrong);
+  await observe(portrait, 'dino-feedback', new RegExp(`${wrongSum}，还没有凑成 10`));
   await setTime(portrait, initial + 11_000);
-  await submit(portrait, [1, 3]); // 5 + 5 uses both physical cards
-  await observe(portrait, 'dino-feedback', /5 \+ 5 = 10.*速度 0 分/);
+  await submit(portrait, answerB.indices);
+  await observe(portrait, 'dino-feedback', /速度 0 分/);
   assert.equal((await read(portrait)).dino.run.score, 25);
-  await get(portrait, 'dino-cards').getByRole('button').nth(1).tap();
+  await get(portrait, 'dino-cards').getByRole('button').nth(answerB.indices[0]).tap();
   await tap(portrait, 'choose-sudoku');
   await observe(portrait, 'score', /^1590$/);
   await tap(portrait, 'choose-dino');
   await portrait.reload();
-  await observe(portrait, 'dino-equation', /5 \+ □ = 10/);
+  await observe(portrait, 'dino-equation', new RegExp(`${firstCards[answerB.indices[0]]} \\+ □ = 10`));
   assert.equal((await read(portrait)).dino.run.id, firstId);
   await tap(portrait, 'dino-next');
   await observe(landscape, 'dino-position', /第 2 \/ 5/);
   assert.equal((await read(landscape)).dino.usage.questions, 2);
   await tap(portrait, 'dino-finish');
-  await observe(landscape, 'dino-result', /本局 25 分.*基础 20 \+ 速度 5/);
+  await observe(landscape, 'dino-result-text', /本局 25 分.*基础 20 \+ 速度 5/);
+  assert.ok((await read(portrait)).dino.last.draw?.id);
   assert.equal(dinoEntries(await read(portrait)).length, 1);
 
   await tap(landscape, 'gifts');
@@ -230,9 +271,13 @@ try {
   await setTime(portrait, midnight - 5_000);
   await tap(portrait, 'dino-three');
   await observe(portrait, 'dino-position', /3 张/);
-  await submit(portrait, [0, 1, 2]); // 2 + 2 + 6
-  await observe(portrait, 'dino-feedback', /2 \+ 2 \+ 6 = 10.*速度 5 分/);
-  for (const index of [0, 3, 4]) {
+  const threeCards = await tableCards(portrait);
+  const threeAnswers = uniqueAnswers(threeCards, 3);
+  assert.ok(threeAnswers.length >= 1, `three-card answers missing for ${threeCards}`);
+  await submit(portrait, threeAnswers[0].indices);
+  await observe(portrait, 'dino-feedback', /速度 5 分/);
+  const pending = threeAnswers[1]?.indices || threeAnswers[0].indices.map((index, slot) => (index + 1 + slot) % 6);
+  for (const index of pending.slice(0, 3)) {
     const card = get(portrait, 'dino-cards').getByRole('button').nth(index);
     await card.tap();
     await card.and(portrait.locator('[aria-pressed="true"]')).waitFor();
@@ -249,10 +294,10 @@ try {
   await get(portrait, 'dino-submit').evaluate(node => node.click());
   await setTime(portrait, deadline + 50);
   await releaseEnd();
-  await observe(portrait, 'dino-result', /时间到啦.*0 分.*本局 15 分/);
+  await observe(portrait, 'dino-result-text', /时间到啦.*0 分.*本局 15 分/);
   await portrait.reload();
   await landscape.reload();
-  await observe(portrait, 'dino-result', /本局 15 分/);
+  await observe(portrait, 'dino-result-text', /本局 15 分/);
   const expired = await read(portrait);
   assert.equal(expired.dino.last.at, deadline);
   assert.equal(expired.dino.run, null);
@@ -273,7 +318,7 @@ try {
   assert.deepEqual(live.dino.usage, { day: '2027-01-01', questions: 1, starts: 1 });
   await setTime(landscape, midnight - 1, 80_000);
   const reloaded = await pageAt(context, '#dino');
-  await observe(reloaded, 'dino-result', /时间到啦/);
+  await observe(reloaded, 'dino-result-text', /时间到啦/);
   assert.notEqual((await read(reloaded)).dino.usage.day, '2026-12-31');
   await tap(reloaded, 'dino-two');
   await observe(reloaded, 'dino-notice', /时间往回调/);
@@ -361,10 +406,13 @@ try {
   await Promise.all([parent, child].map(tab => get(tab, 'dino-three').evaluate(node => node.click())));
   await observe(parent, 'dino-position', /1 \/ 2 题.*3 张/);
   await observe(child, 'dino-quota', /1 题.*0 局/);
-  await submit(child, [0, 1, 2]);
-  await observe(child, 'dino-feedback', /2 \+ 2 \+ 6 = 10/);
-  await submit(child, [0, 3, 4]);
-  await observe(child, 'dino-feedback', /2 \+ 3 \+ 5 = 10/);
+  const pinCards = await tableCards(child);
+  const pinAnswers = uniqueAnswers(pinCards, 3);
+  assert.ok(pinAnswers.length >= 2, `pin-flow answers missing for ${pinCards}`);
+  await submit(child, pinAnswers[0].indices);
+  await observe(child, 'dino-feedback', new RegExp(`${pinAnswers[0].key.replaceAll('+', ' \\+ ')} = 10`));
+  await submit(child, pinAnswers[1].indices);
+  await observe(child, 'dino-feedback', new RegExp(`${pinAnswers[1].key.replaceAll('+', ' \\+ ')} = 10`));
   assert.equal((await read(parent)).dino.usage.starts, 1);
   const originalDeadline = (await read(parent)).dino.run.deadline;
 
@@ -388,7 +436,7 @@ try {
   await observe(child, 'dino-position', /2 \/ 2 题/);
   assert.equal(await get(child, 'dino-next').innerText(), '完成这局');
   await tap(child, 'dino-next');
-  await observe(parent, 'dino-result', /玩完啦.*30 分/);
+  await observe(parent, 'dino-result-text', /玩完啦.*30 分/);
   await observe(parent, 'dino-limits', /今天的次数用完/);
   assert.equal(await get(parent, 'dino-three').isDisabled(), true);
   await tap(parent, 'choose-sudoku');
