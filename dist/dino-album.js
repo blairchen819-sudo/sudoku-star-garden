@@ -385,6 +385,11 @@ export function cardImage(id) {
   return DINO_IMAGE_LICENSE[id] || null;
 }
 
+/** Same-origin English narration keyed by card id. */
+export function cardVoice(id) {
+  return DINO_CARD_BY_ID[id] ? `media/dino/voice/${id}.mp3` : null;
+}
+
 function pickUniform(list, roll) {
   return list[roll % list.length];
 }

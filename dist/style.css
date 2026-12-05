@@ -457,6 +457,9 @@
   border-radius: 12px; border: 2px solid var(--stone); background: var(--leaf); font-weight: 800;
   color: inherit; text-decoration: none;
 }
+.dino-voice-play[aria-pressed="true"] {
+  background: #203d34; color: #fff9ed;
+}
 @media (min-width: 900px) {
   .dino-album-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }

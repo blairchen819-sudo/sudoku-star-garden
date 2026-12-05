@@ -1,6 +1,10 @@
-import { allowance, currentQuestion, dinoAction, startDino } from './dino.js';
 import {
-  DINO_CARD_BY_ID, DINO_CARD_POOL, DINO_CARDS, DINO_CARD_TOTAL, cardImage, collectedCount, setCompanion,
+  DINO_DAILY_COMPLETE_ROUNDS, DINO_QUESTIONS_PER_ROUND, allowance, completedQuestionCount,
+  currentQuestion, dinoAction, questionCompleted, startDino,
+} from './dino.js';
+import {
+  DINO_CARD_BY_ID, DINO_CARD_POOL, DINO_CARDS, DINO_CARD_TOTAL, cardImage, cardVoice,
+  collectedCount, setCompanion,
 } from './dino-album.js';
 import { localId } from './family.js';
 import { monthKey } from './rewards.js';
@@ -34,12 +38,53 @@ export function setupDino({ getDino, now, update, lockSettings }) {
   let ticking = false;
   let renderedQuestion = '';
   let detailId = null;
+  let voice = null;
+  let voiceId = null;
+  let voiceButton = null;
   const cards = get('dino-cards');
   const notice = get('dino-notice');
   const result = get('dino-result');
   const album = get('dino-album');
   const chooseSudoku = get('choose-sudoku');
   const chooseDino = get('choose-dino');
+
+  function stopVoice() {
+    if (voice) {
+      voice.pause();
+      voice.removeAttribute('src');
+      voice.load();
+      voice = null;
+    }
+    voiceId = null;
+    if (voiceButton) {
+      voiceButton.textContent = '播放英文配音';
+      voiceButton.setAttribute('aria-pressed', 'false');
+      voiceButton = null;
+    }
+  }
+
+  function toggleVoice(id, button) {
+    if (voiceId === id && voice && !voice.paused) {
+      stopVoice();
+      return;
+    }
+    stopVoice();
+    const src = cardVoice(id);
+    if (!src) return;
+    const audio = new Audio(`./${src}`);
+    voice = audio;
+    voiceId = id;
+    voiceButton = button;
+    button.textContent = '停止英文配音';
+    button.setAttribute('aria-pressed', 'true');
+    const clear = () => {
+      if (voice === audio) stopVoice();
+    };
+    audio.addEventListener('ended', clear);
+    audio.addEventListener('error', clear);
+    const playPromise = audio.play();
+    if (playPromise?.catch) playPromise.catch(clear);
+  }
 
   function showNotice(message) {
     notice.hidden = !message;
@@ -52,7 +97,11 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     const library = get('library-dialog');
     if (modal.open) modal.close();
     if (library.open) library.close();
-    if (album.open && !showDino) album.close();
+    if (album.open && !showDino) {
+      stopVoice();
+      album.close();
+    }
+    if (!showDino) stopVoice();
     visible = showDino;
     get('sudoku').hidden = visible;
     get('dino').hidden = !visible;
@@ -101,6 +150,7 @@ export function setupDino({ getDino, now, update, lockSettings }) {
   }
 
   function showAlbumList() {
+    stopVoice();
     detailId = null;
     get('dino-album-title').textContent = '恐龙图鉴';
     get('dino-album-back').hidden = true;
@@ -147,6 +197,7 @@ export function setupDino({ getDino, now, update, lockSettings }) {
   }
 
   function showDetail(id) {
+    stopVoice();
     detailId = id;
     const dino = getDino();
     const card = DINO_CARD_BY_ID[id];
@@ -203,6 +254,18 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     museum.textContent = owned && !license?.file ? '在博物馆查看图片' : '馆方详情';
     actions.append(museum);
     if (owned) {
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'dino-voice-play';
+      play.textContent = '播放英文配音';
+      play.setAttribute('aria-pressed', 'false');
+      play.setAttribute('aria-label', `播放${card.name}英文配音`);
+      play.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleVoice(id, play);
+      });
+      actions.append(play);
       const pick = document.createElement('button');
       pick.type = 'button';
       pick.textContent = dino.album.companion === id ? '当前陪玩' : '选作陪玩';
@@ -244,7 +307,11 @@ export function setupDino({ getDino, now, update, lockSettings }) {
 
   get('dino-album-open').addEventListener('click', () => openAlbum());
   get('dino-album-back').addEventListener('click', () => showAlbumList());
-  get('dino-album-close').addEventListener('click', () => album.close());
+  get('dino-album-close').addEventListener('click', () => {
+    stopVoice();
+    album.close();
+  });
+  album.addEventListener('close', stopVoice);
   get('dino-open-from-result').addEventListener('click', () => {
     const drawId = getDino().last?.draw?.id;
     openAlbum(drawId);
@@ -284,11 +351,14 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     if (!visible) return;
     const dino = getDino();
     const at = now();
-    const { questions, starts } = allowance(dino, at);
+    const { completes } = allowance(dino, at);
     const run = dino.run;
     const time = run ? Math.max(0, Math.ceil((run.deadline - at) / 1000)) : 0;
-    const available = questions > 0 && starts > 0;
-    get('dino-quota').textContent = `今天还可玩 ${questions} 题 · 可开 ${starts} 局`;
+    const available = completes > 0;
+    const doneInRun = run ? completedQuestionCount(run) : 0;
+    get('dino-quota').textContent = run
+      ? `本局完成 ${doneInRun} / ${DINO_QUESTIONS_PER_ROUND} 题 · 今日还剩 ${completes} 局`
+      : `今日还剩 ${completes} / ${DINO_DAILY_COMPLETE_ROUNDS} 完整局`;
     get('dino-lobby').hidden = Boolean(run);
     get('dino-play').hidden = !run;
     for (const id of ['dino-two', 'dino-three']) get(id).disabled = !available || busy || Boolean(run);
@@ -302,18 +372,25 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     }
     if (!run) {
       get('dino-limits').textContent = available
-        ? `每局 ${dino.settings.seconds} 秒，最多 ${dino.settings.questions} 题。已收集 ${collectedCount(dino.album)} / ${DINO_CARD_TOTAL}。`
-        : '今天的次数用完啦。明天再来玩，或去玩星星数独。';
+        ? `每局 ${dino.settings.seconds} 秒，完成 ${DINO_QUESTIONS_PER_ROUND} 题才算一局并抽卡。已收集 ${collectedCount(dino.album)} / ${DINO_CARD_TOTAL}。`
+        : '今天的三局已经完成啦。明天再来玩，或去玩星星数独。';
       result.hidden = !dino.last;
       if (dino.last) {
-        const { score, base, bonus, reason, feedback, at: settledAt, draw } = dino.last;
+        const { score, base, bonus, reason, feedback, at: settledAt, draw, completed } = dino.last;
         const headline = {
-          time: '时间到啦！超时答题得 0 分。', ended: '这局结束啦！', completed: '这局玩完啦！', quota: '今天的题数用完啦！',
+          time: '时间到啦，这局未完成。',
+          ended: '这局未完成。',
+          completed: '这局完成啦！',
+          quota: '今天的完整局数用完啦！',
         }[reason];
+        const progress = reason === 'completed'
+          ? `完成了 ${DINO_QUESTIONS_PER_ROUND} 题。`
+          : `只完成了 ${completed ?? 0} / ${DINO_QUESTIONS_PER_ROUND} 题，不抽卡、不计入今日三局。`;
         const summary = score
           ? `本局 ${score} 分（基础 ${base} + 速度 ${bonus}），已记入 ${Number(monthKey(settledAt).slice(-2))} 月积分。`
           : '本局 0 分，下次再试试。';
-        const message = [headline, reason !== 'time' ? feedback?.text : '', summary].filter(Boolean).join(' ');
+        const message = [headline, progress, reason === 'completed' ? feedback?.text : '', summary]
+          .filter(Boolean).join(' ');
         get('dino-result-text').textContent = message;
         renderDraw(draw);
       } else {
@@ -325,7 +402,8 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     const question = currentQuestion(run);
     const number = run.questions.length;
     const questionId = `${run.id}:${number}`;
-    get('dino-position').textContent = `第 ${number} / ${run.settings.questions} 题 · 选 ${run.count} 张`;
+    get('dino-position').textContent =
+      `第 ${number} 题 · 已完成 ${doneInRun} / ${DINO_QUESTIONS_PER_ROUND} · 选 ${run.count} 张`;
     get('dino-time').textContent = `${time}`;
     get('dino-time').dataset.urgent = String(time <= 10);
     get('dino-score').textContent = `本局 ${run.score} 分`;
@@ -354,8 +432,8 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     if (feedback.textContent !== feedbackText) feedback.textContent = feedbackText;
     feedback.dataset.kind = run.feedback?.kind ?? '';
     get('dino-submit').disabled = question.selected.length !== run.count;
-    get('dino-next').disabled = !time;
-    get('dino-next').textContent = number === run.settings.questions ? '完成这局' : '下一题';
+    get('dino-next').disabled = !time || !questionCompleted(question);
+    get('dino-next').textContent = doneInRun >= DINO_QUESTIONS_PER_ROUND ? '完成这局' : '下一题';
     get('dino-finish').disabled = !time;
   }
 

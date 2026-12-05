@@ -48,16 +48,16 @@ test('two-card draws stay in the shared pool and three-card honors 70/30 groupin
   assert.equal(shared, samples * (100 - EXCLUSIVE_DRAW_CHANCE) / 100);
 });
 
-test('settlement draw is atomic and idempotent for the same run id', () => {
+test('completed settlement draw is atomic and idempotent for the same run id', () => {
   const game = fresh();
-  startDino(game.dino, 2, at, 'dino:draw-once', [0, 1, 2, 3, 4, 5, 6]);
-  const question = currentQuestion(game.dino.run);
-  const answers = [[0, 1], [2, 3]].filter(selected => {
-    const values = selected.map(index => question.cards[index]);
-    return values.reduce((sum, value) => sum + value, 0) === 10;
-  });
-  // Force finish without requiring a correct answer.
-  assert.equal(finishDino(game, at + 100, 'ended', [0]), true);
+  startDino(game.dino, 2, at, 'dino:draw-miss', [0, 1, 2, 3, 4, 5, 6]);
+  // Incomplete early end never draws.
+  assert.equal(finishDino(game, at + 50, 'ended', [0]), true);
+  assert.equal(game.dino.last.draw, null);
+
+  startDino(game.dino, 2, at + 100, 'dino:draw-once', [0, 1, 2, 3, 4, 5, 6]);
+  currentQuestion(game.dino.run).answers = ['1+9'];
+  assert.equal(finishDino(game, at + 150, 'completed', [0]), true);
   const first = structuredClone(game.dino.last.draw);
   assert.equal(first.id, DINO_CARD_POOL.shared[0]);
   assert.equal(first.first, true);
@@ -69,17 +69,17 @@ test('settlement draw is atomic and idempotent for the same run id', () => {
     id: 'dino:draw-once', count: 2, settings: { ...game.dino.settings },
     deadline: at + 60_000, questions: [], score: 0, base: 0, bonus: 0, feedback: null,
   };
-  assert.equal(finishDino(game, at + 200, 'ended', [7]), false);
+  assert.equal(finishDino(game, at + 200, 'completed', [7]), false);
   assert.deepEqual(game.dino.last.draw, first);
   assert.equal(game.dino.album.counts[first.id], 1);
 
   startDino(game.dino, 2, at + 300, 'dino:draw-twice', [1, 2, 3, 4, 5, 6, 7]);
-  assert.equal(finishDino(game, at + 400, 'ended', [0]), true);
+  currentQuestion(game.dino.run).answers = ['2+8'];
+  assert.equal(finishDino(game, at + 400, 'completed', [0]), true);
   assert.equal(game.dino.last.draw.id, first.id);
   assert.equal(game.dino.last.draw.first, false);
   assert.equal(game.dino.last.draw.count, 2);
   assert.equal(monthlyProgress(game.rewards, at + 400).earned, 0);
-  assert.ok(answers.length >= 0);
 });
 
 test('applyDraw records duplicates without changing score rules', () => {
@@ -100,12 +100,12 @@ test('old in-flight runs keep their table while later deals use the new bank', (
   game.dino.run = {
     id: 'dino:legacy-run',
     count: 2,
-    settings: { ...game.dino.settings, questions: 3 },
+    settings: { ...game.dino.settings, questions: 10 },
     deadline: at + 60_000,
-    questions: [{ cards: [9, 1, 2, 8, 3, 4], dealtAt: at, selected: [], answers: [] }],
+    questions: [{ cards: [9, 1, 2, 8, 3, 4], dealtAt: at, selected: [], answers: ['1+9'] }],
     score: 0, base: 0, bonus: 0, feedback: null,
   };
-  game.dino.usage = { day: '2026-12-31', questions: 1, starts: 1 };
+  game.dino.usage = { day: '2026-12-31', questions: 1, starts: 1, completes: 0 };
   assert.equal(dinoAction(game, { id: 'dino:legacy-run', number: 1, selected: '' }, { type: 'next' }, at + 10,
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), null);
   const next = currentQuestion(game.dino.run);
@@ -117,17 +117,17 @@ test('old in-flight runs keep their table while later deals use the new bank', (
 test('each mode deals 120 unique puzzle ids before reshuffling', () => {
   for (const count of [2, 3]) {
     const game = fresh();
-    game.dino.settings = { ...game.dino.settings, questions: 120, dailyQuestions: 200, dailyStarts: 5 };
     const rolls = Array.from({ length: 5000 }, (_, index) => index * 2654435761 >>> 0);
-    startDino(game.dino, count, at, `dino:full:${count}`, rolls);
-    const seen = new Set([currentQuestion(game.dino.run).puzzleId]);
-    for (let step = 1; step < 120; step += 1) {
-      assert.equal(dinoAction(game, {
-        id: `dino:full:${count}`, number: step, selected: '',
-      }, { type: 'next' }, at + step, rolls), null);
+    const seen = new Set();
+    // Incomplete ends do not consume the daily complete quota, so the shared queue
+    // can be walked one deal at a time across many short runs.
+    for (let step = 0; step < 120; step += 1) {
+      assert.equal(startDino(game.dino, count, at + step, `dino:full:${count}:${step}`, rolls), null);
       const id = currentQuestion(game.dino.run).puzzleId;
       assert.equal(seen.has(id), false, `duplicate ${id} at ${step}`);
       seen.add(id);
+      assert.equal(finishDino(game, at + step, 'ended', rolls), true);
+      assert.equal(game.dino.last.draw, null);
     }
     assert.equal(seen.size, 120);
   }

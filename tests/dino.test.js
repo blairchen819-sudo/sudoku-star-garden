@@ -52,16 +52,18 @@ test('expiry beats queued submit and records the absolute Shanghai day/month onl
   };
   assert.equal(answer(pairs[0], at + 800), null);
   assert.equal(run.score, 15);
-  assert.equal(allowance(game.dino, at + 4999).questions, 14);
-  assert.equal(allowance(game.dino, at + 5000).questions, 15);
+  // Timeout is incomplete: score may still post, but no card and no complete-slot spend.
+  assert.equal(allowance(game.dino, at + 800).completes, 3);
   assert.match(answer(pairs[1], run.deadline, [0]), /时间到.*0 分/);
   assert.equal(game.dino.run, null);
   assert.equal(game.dino.last.at, run.deadline);
+  assert.equal(game.dino.last.draw, null);
+  assert.equal(game.dino.last.reason, 'time');
   assert.equal(monthlyProgress(game.rewards, at).earned, 0);
   assert.equal(monthlyProgress(game.rewards, run.deadline).earned, 15);
   assert.equal(settleExpired(game, run.deadline + 8000), false);
   assert.equal(Object.values(game.rewards.months).flatMap(month => month.completions).length, 1);
-  assert.ok(game.dino.last.draw?.id);
+  assert.equal(allowance(game.dino, run.deadline).completes, 3);
 });
 
 test('a rollback is recognized within the document and across a reload', () => {
@@ -97,26 +99,31 @@ test('PIN attempts are reserved across callers, delayed after repeated errors an
   assert.equal(parent.failures, 0);
 });
 
-test('finding every answer on the final question automatically settles the whole round', () => {
+test('the first correct answer on the tenth question settles the round and draws once', () => {
   const game = fresh();
-  game.dino.settings.questions = 1;
-  startDino(game.dino, 2, at, 'dino:complete', [0, 0, 1, 2, 3, 4, 5]);
-  const question = currentQuestion(game.dino.run);
-  const unique = new Map();
-  for (const selected of pairIndexes(question.cards)) {
-    const key = selected.map(index => question.cards[index]).sort((a, b) => a - b).join('+');
-    if (!unique.has(key)) unique.set(key, selected);
-  }
-  assert.ok(unique.size >= 2);
-  for (const selected of unique.values()) {
-    if (!game.dino.run) break;
-    currentQuestion(game.dino.run).selected = selected;
-    assert.equal(dinoAction(game, { id: 'dino:complete', number: 1, selected: selected.join(',') },
-      { type: 'submit' }, at, [0]), null);
+  const rolls = Array.from({ length: 400 }, (_, index) => index * 3 + 1);
+  assert.equal(startDino(game.dino, 2, at, 'dino:complete', rolls), null);
+  for (let step = 0; step < 10; step += 1) {
+    const run = game.dino.run;
+    assert.ok(run);
+    const question = currentQuestion(run);
+    const selected = pairIndexes(question.cards)[0];
+    question.selected = selected;
+    assert.equal(dinoAction(game, {
+      id: 'dino:complete', number: run.questions.length, selected: selected.join(','),
+    }, { type: 'submit' }, at + step * 20, rolls), null);
+    if (step < 9) {
+      assert.ok(game.dino.run);
+      assert.equal(dinoAction(game, {
+        id: 'dino:complete', number: game.dino.run.questions.length, selected: '',
+      }, { type: 'next' }, at + step * 20 + 1, rolls), null);
+    }
   }
   assert.equal(game.dino.run, null);
   assert.equal(game.dino.last.reason, 'completed');
-  assert.ok(game.dino.last.score >= 20);
+  assert.equal(game.dino.last.completed, 10);
+  assert.ok(game.dino.last.score >= 10);
   assert.equal(monthlyProgress(game.rewards, at).available, game.dino.last.score);
   assert.ok(game.dino.last.draw?.id);
+  assert.equal(allowance(game.dino, at).completes, 2);
 });
