@@ -1,8 +1,8 @@
 import { LEVELS } from './puzzles.js';
 import { loadLibrary } from './library.js';
 import {
-  LEGACY_SAVE_KEY, V2_SAVE_KEY, SAVE_KEY, HINT_LIMIT, STICKERS, newGame, readSave,
-  puzzleForRound, ensureRound, advanceRound, libraryUsage, editCell, undoEdit, awardCompletion,
+  LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, SAVE_KEY, HINT_LIMIT, STICKERS, newGame, readSave,
+  puzzleForRound, ensureRound, advanceRound, resumeSavedRound, libraryUsage, editCell, undoEdit, awardCompletion,
 } from './progress.js';
 import { setupRewards } from './reward-view.js';
 
@@ -17,7 +17,8 @@ const status = get('status');
 let game;
 let rawSave = null;
 const loadSnapshot = () =>
-  localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(V2_SAVE_KEY) ?? localStorage.getItem(LEGACY_SAVE_KEY);
+  localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(V3_SAVE_KEY) ??
+  localStorage.getItem(V2_SAVE_KEY) ?? localStorage.getItem(LEGACY_SAVE_KEY);
 try {
   rawSave = loadSnapshot();
   game = readSave(rawSave);
@@ -120,6 +121,7 @@ const modeButtons = [[4, '热身'], [6, '6×6'], [9, '9×9']].map(([size, label]
 const levelButtons = Object.entries(LEVELS).map(([key, { label }]) => {
   if (key === 'warmup') return null;
   const button = makeButton(label);
+  button.dataset.level = key;
   button.addEventListener('click', () => switchLevel(key));
   levels.append(button);
   return { key, button };
@@ -174,7 +176,7 @@ function refreshFromStorage() {
 }
 
 window.addEventListener('storage', ({ key }) => {
-  if (key === SAVE_KEY || key === V2_SAVE_KEY || key === LEGACY_SAVE_KEY || key === null) {
+  if ([SAVE_KEY, V3_SAVE_KEY, V2_SAVE_KEY, LEGACY_SAVE_KEY, null].includes(key)) {
     refreshFromStorage();
     refreshRewards();
   }
@@ -206,6 +208,7 @@ function renderNoRound(message) {
   selected = -1;
   board.hidden = true;
   delete board.dataset.puzzleId;
+  delete board.dataset.level;
   board.replaceChildren();
   keypad.replaceChildren();
   get('progress').parentElement.hidden = true;
@@ -244,6 +247,7 @@ function setupRound({ synced = false } = {}) {
   ready = true;
   board.hidden = false;
   board.dataset.puzzleId = puzzle.id;
+  board.dataset.level = game.level;
   get('progress').parentElement.hidden = false;
   selected = synced ? clues.findIndex(Boolean) : round.values.indexOf(0);
   if (selected < 0) selected = Math.max(0, clues.indexOf(0));
@@ -472,11 +476,11 @@ modal.addEventListener('close', () => {
   if (focusAfterModal instanceof HTMLElement) focusAfterModal.focus();
 });
 
-async function replaceRound(level, id) {
+async function replaceRound(level, id, replace = advanceRound) {
   if (!(await prepareLevel(level))) return;
   await write(() => {
     if (!refreshFromStorage() || game.level !== level || activeRound()?.id !== id) return;
-    if (advanceRound(game, level)) {
+    if (replace(game, level)) {
       save();
       setupRound();
     } else {
@@ -499,7 +503,18 @@ get('new').addEventListener('click', () => {
   const { clues } = activePuzzle();
   const hasWork = hints || activeRound().undo.length ||
     values.some((value, i) => !clues[i] && value) || marks.some(Boolean);
-  if (hasWork && !award) {
+  const hasSavedRound = Boolean(game.queuedRounds[level]?.length);
+  if (hasSavedRound && !award) {
+    const content = openModal('继续哪道题？', '这一档还有其他存档题。你可以保留当前进度，继续另一题。',
+      '放弃这题并换题', replace);
+    const resume = makeButton('保留这题并继续另一题');
+    resume.id = 'resume-saved';
+    resume.addEventListener('click', () => {
+      modal.close();
+      replaceRound(level, id, resumeSavedRound);
+    });
+    content.append(resume);
+  } else if (hasWork && !award) {
     openModal('要换一题吗？', '这道题还没做完，换题会清掉这题的进度。', '换新题', replace);
   } else replace();
 });
@@ -538,8 +553,10 @@ get('library').addEventListener('click', () => {
 get('library-close').addEventListener('click', () => libraryDialog.close());
 libraryDialog.addEventListener('close', () => get('library').focus());
 get('help').addEventListener('click', () => {
-  const { size, boxRows, boxCols } = LEVELS[game.level];
-  openModal('怎么玩？', `点一个空格，再填 1 到 ${size}。每一行、每一列、每个 ${boxRows}×${boxCols} 的小宫里，数字都只能出现一次。笔记可以记下猜测，每题有两次提示。`);
+  const { size, boxRows, boxCols, points } = LEVELS[game.level];
+  const scoring = size === 4 ? `完成这档题得 ${points} 分，每用一次提示扣 3 分。`
+    : `完成这档题得 ${points} 分，使用提示也得 ${points} 分。`;
+  openModal('怎么玩？', `点一个空格，再填 1 到 ${size}。每一行、每一列、每个 ${boxRows}×${boxCols} 的小宫里，数字都只能出现一次。笔记可以记下猜测，每题有两次提示。${scoring}`);
 });
 get('collection').addEventListener('click', () => {
   refreshFromStorage();

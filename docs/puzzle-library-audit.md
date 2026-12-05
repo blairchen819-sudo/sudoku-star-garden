@@ -1,6 +1,14 @@
 # 星星数独题库全量审核
 
-对应工单 W2-261205-22432F7C。发布数据位于 `dist/library/`，浏览器按档位加载静态条目。逐档数量、最少和最多已知格数、技巧等级与数据 SHA-256 见 [全量机器报告](puzzle-library-audit.json)。
+这是工单 W2-261205-22432F7C 的原始题库审核。逐档数量、最少和最多已知格数、技巧等级与数据 SHA-256 见 [历史全量报告](puzzle-library-audit.json)。
+
+重分档后的 6×6 和 9×9 题库按已知格数量从多到少排列，同数时按原技巧档和 ID 排序，各分为 1,500、900 和 600 题。4×4 仍有原来的 1,000 题。运行以下命令复验当前 7,000 条题目与原始 Git 基线的 ID、线索和答案完全相同，同时复验切档顺序、唯一解、保宫对称去重及运行时索引。结果见 [当前重分档报告](puzzle-library-regroup-audit.json)。
+
+```sh
+node scripts/puzzle-library-regroup.mjs verify
+```
+
+从同一基线重建当前分档时，在仓库根目录运行 `node scripts/puzzle-library-regroup.mjs generate`。
 
 | 棋盘 | 难度 | 新库可用题数 | 规格与解题技巧 |
 | --- | --- | ---: | --- |
@@ -14,16 +22,22 @@
 
 每天 10 题、连续 92 天需要 920 题。首批每档 1,000 题可覆盖 100 天，剩余 80 题容量。审核数据只统计新库条目。
 
-## 离线生成与审核
+## 在隔离目录重跑原始生成器与审核
+
+在当前仓库根目录执行以下命令。先把基线的原始题库和机器报告导出到临时目录，再通过 `PUZZLE_LIBRARY_ROOT` 指定旧工具的读写位置。这样重跑旧版生成器只会更新临时目录。
 
 ```sh
-node scripts/puzzle-library.mjs generate
-node scripts/puzzle-library.mjs verify
+baseline=1862b336ddb44bc6d4d992a4123b8106a952e7da
+historical_root=$(mktemp -d)
+git archive "$baseline" dist/library docs/puzzle-library-audit.json | tar -x -C "$historical_root"
+PUZZLE_LIBRARY_ROOT="$historical_root" node scripts/puzzle-library.mjs verify
+PUZZLE_LIBRARY_ROOT="$historical_root" node scripts/puzzle-library.mjs generate
+PUZZLE_LIBRARY_ROOT="$historical_root" node scripts/puzzle-library.mjs verify
 ```
 
-两条命令只使用本地 Node.js 标准库。生成器对 4×4 枚举合规答案和线索子集，按固定种子排序。6×6 和 9×9 用各自的固定种子搜索完整棋盘，试删线索并按现行技巧分档。全量审核对每题检查 ID、非空且有待填格、线索数值、答案数值、线索与答案逐格匹配、每一行列宫、独立回溯确认仅有一个解、答案匹配，以及从裸单到隐单再到宫内锁定的分档标准。
+生成和校验只使用本地 Node.js 标准库。生成器对 4×4 枚举合规答案和线索子集，按固定种子排序。6×6 和 9×9 用各自的固定种子搜索完整棋盘，试删线索并按历史技巧分档。全量审核对每题检查 ID、非空且有待填格、线索数值、答案数值、线索与答案逐格匹配、每一行列宫、独立回溯确认仅有一个解、答案匹配，以及从裸单到隐单再到宫内锁定的分档标准。
 
-`npm test` 使用原有回归测试的技巧判定逻辑复核全库 7,000 道题的分档。逐题唯一解检查由 `node scripts/puzzle-library.mjs verify` 执行。
+`npm test` 使用原有回归测试的技巧判定逻辑核对全库 7,000 道题的历史技巧，并检查当前档位和切档顺序。逐题唯一解检查由全量审核执行。
 
 跨档去重以棋盘尺寸为边界。先检查条目 ID 和逐格数字相同的线索棋盘。4×4 进一步精确归约到标准答案与线索位置；对唯一解题，等价线索必有等价答案，标准答案和线索位置二者相同即可证明线索等价。6×6 和 9×9 比较在数独对称变换下保持不变的布局和数字结构。等价题一定具有相同指标，任何指标相同的候选都被舍弃，所以保守地排除了指标碰撞的非等价题。这里的对称变换覆盖：
 
@@ -34,9 +48,9 @@ node scripts/puzzle-library.mjs verify
 
 此外比较 28 道旧种子的给定格布局。4×4 精确归约布局，6×6 与 9×9 使用保守的布局指标。即使数字排列不同，相同或对称等价的旧题布局也不会进入新库。旧生成逻辑的每道题来自其中一个种子并只做这些保宫变换。审核还对旧生成器的 868 个变体检查布局和等价指标保持一致。
 
-## 扩容
+## 扩容原始题库
 
-例如 `node scripts/puzzle-library.mjs generate 1001` 将每档扩至 1,001 题，然后用 `verify` 重跑全量审核。生成器会重放相同的候选流和去重历史。新旧数据的每档前缀需完全一致，生成器会先拒绝覆盖或删去任何已存在条目，再写入审核通过的新目录和报告。ID 由档位和线索序列的 SHA-256 决定，扩容后旧 ID、顺序、棋盘和答案保留。
+沿用上文的隔离目录，执行 `PUZZLE_LIBRARY_ROOT="$historical_root" node scripts/puzzle-library.mjs generate 1001` 将历史题库的每档扩至 1,001 题。再用同一目录运行 `verify`。生成器会重放相同的候选流和去重历史。每档的原始条目需逐项一致，生成器验证后才写入新目录及报告。ID 由历史技巧档和线索序列的 SHA-256 决定，扩容后旧 ID、顺序、棋盘和答案保留。
 
 已在临时副本验证扩至每档 1,001 道，总计 7,007 道。原有每档 1,000 道数据保持逐项一致，扩容后的报告与独立 `verify` 输出一致。
 

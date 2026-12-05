@@ -1,11 +1,11 @@
 export const LEVELS = Object.freeze({
   warmup: Object.freeze({ label: '热身', size: 4, box: 2, boxRows: 2, boxCols: 2, points: 10 }),
-  easy: Object.freeze({ label: '简单', size: 9, box: 3, boxRows: 3, boxCols: 3, points: 20 }),
-  medium: Object.freeze({ label: '进阶', size: 9, box: 3, boxRows: 3, boxCols: 3, points: 35 }),
-  hard: Object.freeze({ label: '挑战', size: 9, box: 3, boxRows: 3, boxCols: 3, points: 50 }),
-  easy6: Object.freeze({ label: '简单', size: 6, boxRows: 2, boxCols: 3, points: 20 }),
-  medium6: Object.freeze({ label: '进阶', size: 6, boxRows: 2, boxCols: 3, points: 35 }),
-  hard6: Object.freeze({ label: '挑战', size: 6, boxRows: 2, boxCols: 3, points: 50 }),
+  easy: Object.freeze({ label: '简单', size: 9, box: 3, boxRows: 3, boxCols: 3, points: 30 }),
+  medium: Object.freeze({ label: '进阶', size: 9, box: 3, boxRows: 3, boxCols: 3, points: 50 }),
+  hard: Object.freeze({ label: '挑战', size: 9, box: 3, boxRows: 3, boxCols: 3, points: 100 }),
+  easy6: Object.freeze({ label: '简单', size: 6, boxRows: 2, boxCols: 3, points: 10 }),
+  medium6: Object.freeze({ label: '进阶', size: 6, boxRows: 2, boxCols: 3, points: 20 }),
+  hard6: Object.freeze({ label: '挑战', size: 6, boxRows: 2, boxCols: 3, points: 40 }),
 });
 
 // Original clue/solution pairs. Order and transformation are part of the v1 saved-game format.

@@ -216,6 +216,8 @@
   .reward-list { list-style: none; margin: 10px 0; padding: 0; }
   .reward-list li { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }
   .reward-list small { color: var(--soft-text); }
+  .reward-rule { margin-top: 10px; color: var(--soft-text); font-size: .9rem; }
+  .reward-list .reward-eligibility[data-state="eligible"] { color: var(--ink); font-weight: 700; }
   .reward-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .reward-form { display: grid; gap: 8px; margin: 10px 0; }
   .reward-form label { display: grid; gap: 3px; }

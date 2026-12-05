@@ -1,10 +1,16 @@
 import { LEVELS } from './puzzles.js';
 import counts from './library/manifest.js';
+import membership from './library/membership.js';
 
 export const LIBRARY_TOTALS = Object.freeze(counts);
 
 const loading = new Map();
 const libraries = new Map();
+const levelsById = new Map(membership.flatMap(([level, ids]) => ids.map(id => [id, level])));
+
+export function catalogLevelForId(id) {
+  return levelsById.get(id);
+}
 
 export function loadLibrary(level) {
   if (!Object.hasOwn(LEVELS, level)) throw new RangeError('Invalid puzzle level');
@@ -28,7 +34,7 @@ export function libraryEntries(level) {
 }
 
 export function hasCatalogPuzzle(level, id) {
-  return libraries.get(level)?.byId.has(id);
+  return catalogLevelForId(id) === level;
 }
 
 export function catalogPuzzle(level, id) {

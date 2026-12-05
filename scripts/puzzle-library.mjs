@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
 import { catalogClassifier, expectedTiers, geometry, legacyPuzzles, warmupClassifier } from './puzzle-library-geometry.mjs';
 import { search, seededRandom, shuffled, techniqueTier } from './puzzle-library-solve.mjs';
@@ -10,9 +11,12 @@ import { search, seededRandom, shuffled, techniqueTier } from './puzzle-library-
 const minimum = 1000;
 const levels = Object.keys(LEVELS);
 const old = legacyPuzzles();
-const directory = new URL('../dist/library/', import.meta.url);
+const root = process.env.PUZZLE_LIBRARY_ROOT
+  ? pathToFileURL(resolve(process.env.PUZZLE_LIBRARY_ROOT) + '/')
+  : new URL('../', import.meta.url);
+const directory = new URL('dist/library/', root);
 const dataFile = (level) => new URL(`${level}.js`, directory);
-const reportFile = new URL('../docs/puzzle-library-audit.json', import.meta.url);
+const reportFile = new URL('docs/puzzle-library-audit.json', root);
 const generation = { 4: [0x40e89616, ['warmup']], 6: [0x67055493, ['easy6', 'medium6', 'hard6']],
   9: [0x9773a2d1, ['easy', 'medium', 'hard']] };
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
@@ -129,7 +133,7 @@ function checkTransforms(classifiers) {
   }
 }
 
-function verify(catalogs) {
+export function verifyHistoricalCatalog(catalogs) {
   const classifiers = Object.fromEntries([4, 6, 9].map((size) => [size, catalogClassifier(size)]));
   checkTransforms(classifiers);
   const accept = Object.fromEntries(Object.entries(classifiers)
@@ -182,43 +186,48 @@ function verify(catalogs) {
   };
 }
 
-const [command = 'verify', requested] = process.argv.slice(2);
-assert.ok(process.argv.length <= 4, 'Use generate [count] or verify');
-assert.ok(command === 'generate' || command === 'verify', 'Use generate [count] or verify');
-assert.ok(requested === undefined || command === 'generate', 'Only generate accepts a count');
-const target = requested === undefined ? minimum : Number(requested);
-assert.ok(Number.isSafeInteger(target) && target >= minimum, `Count must be at least ${minimum}`);
+async function main() {
+  const [command = 'verify', requested] = process.argv.slice(2);
+  assert.ok(process.argv.length <= 4, 'Use generate [count] or verify');
+  assert.ok(command === 'generate' || command === 'verify', 'Use generate [count] or verify');
+  assert.ok(requested === undefined || command === 'generate', 'Only generate accepts a count');
+  const target = requested === undefined ? minimum : Number(requested);
+  assert.ok(Number.isSafeInteger(target) && target >= minimum, `Count must be at least ${minimum}`);
 
-let report;
-if (command === 'generate') {
-  const catalogs = {
-    warmup: prepareWarmup(target, deduplicate(4)),
-    ...prepareSize(6, target, deduplicate(6)),
-    ...prepareSize(9, target, deduplicate(9)),
-  };
-  for (const level of levels) {
-    if (!existsSync(dataFile(level))) continue;
-    const existing = await loadCatalog(level);
-    assert.deepEqual(catalogs[level].slice(0, existing.length), existing,
-      `${level}: generation would change or remove published entries`);
+  let report;
+  if (command === 'generate') {
+    const catalogs = {
+      warmup: prepareWarmup(target, deduplicate(4)),
+      ...prepareSize(6, target, deduplicate(6)),
+      ...prepareSize(9, target, deduplicate(9)),
+    };
+    for (const level of levels) {
+      if (!existsSync(dataFile(level))) continue;
+      const existing = await loadCatalog(level);
+      assert.deepEqual(catalogs[level].slice(0, existing.length), existing,
+        `${level}: generation would change or remove published entries`);
+    }
+    report = verifyHistoricalCatalog(catalogs);
+    await mkdir(directory, { recursive: true });
+    await mkdir(new URL('docs/', root), { recursive: true });
+    for (const level of levels) await writeFile(dataFile(level), source(catalogs[level]));
+    const manifest = Object.fromEntries(levels.map((level) => [level, catalogs[level].length]));
+    await writeFile(dataFile('manifest'), manifestSource(manifest));
+    await writeFile(reportFile, `${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    const expectedFiles = [...levels, 'manifest'].map((level) => `${level}.js`).sort();
+    assert.deepEqual((await readdir(directory)).sort(), expectedFiles, 'Unexpected library file list');
+    const catalogs = Object.fromEntries(await Promise.all(levels.map(async (level) => [level, await loadCatalog(level)])));
+    report = verifyHistoricalCatalog(catalogs);
+    const counts = Object.fromEntries(levels.map((level) => [level, catalogs[level].length]));
+    assert.deepEqual(await loadCatalog('manifest'), counts, 'Runtime count manifest disagrees with catalog');
+    for (const level of levels) {
+      const filename = fileURLToPath(dataFile(level));
+      assert.equal(sha256(await readFile(filename)), report.levels[level].dataSha256, `${level}: generated source changed`);
+    }
+    assert.deepEqual(JSON.parse(await readFile(reportFile, 'utf8')), report, 'Tracked audit report disagrees with catalog');
   }
-  report = verify(catalogs);
-  await mkdir(directory, { recursive: true });
-  for (const level of levels) await writeFile(dataFile(level), source(catalogs[level]));
-  const manifest = Object.fromEntries(levels.map((level) => [level, catalogs[level].length]));
-  await writeFile(dataFile('manifest'), manifestSource(manifest));
-  await writeFile(reportFile, `${JSON.stringify(report, null, 2)}\n`);
-} else {
-  const expectedFiles = [...levels, 'manifest'].map((level) => `${level}.js`).sort();
-  assert.deepEqual((await readdir(directory)).sort(), expectedFiles, 'Unexpected library file list');
-  const catalogs = Object.fromEntries(await Promise.all(levels.map(async (level) => [level, await loadCatalog(level)])));
-  report = verify(catalogs);
-  const counts = Object.fromEntries(levels.map((level) => [level, catalogs[level].length]));
-  assert.deepEqual(await loadCatalog('manifest'), counts, 'Runtime count manifest disagrees with catalog');
-  for (const level of levels) {
-    const filename = fileURLToPath(dataFile(level));
-    assert.equal(sha256(await readFile(filename)), report.levels[level].dataSha256, `${level}: generated source changed`);
-  }
-  assert.deepEqual(JSON.parse(await readFile(reportFile, 'utf8')), report, 'Tracked audit report disagrees with catalog');
+  console.log(JSON.stringify(report, null, 2));
 }
-console.log(JSON.stringify(report, null, 2));
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();

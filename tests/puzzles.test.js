@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
-import { loadLibrary } from '../dist/library.js';
+import { catalogLevelForId, loadLibrary, LIBRARY_TOTALS } from '../dist/library.js';
 
 function geometry({ size, boxRows, boxCols }) {
   const line = Array.from({ length: size }, (_, index) => index);
@@ -116,11 +116,42 @@ function logicalTier(grid, { boxes, columns, rows, units, peers, digits }) {
 const expectedTiers = { warmup: 1, easy: 1, medium: 2, hard: 3, easy6: 1, medium6: 2, hard6: 3 };
 const largeSerials = [0x100000000, 0x100000001, Number.MAX_SAFE_INTEGER];
 
-test('every library puzzle matches the pre-library technique solver', async () => {
+test('every library puzzle retains its historical technique band and belongs to its new tier', async () => {
+  const ids = new Set();
   for (const [level, rules] of Object.entries(LEVELS)) {
     const layout = geometry(rules);
-    for (const [id, clues] of await loadLibrary(level)) {
-      assert.equal(logicalTier(Array.from(clues, Number), layout), expectedTiers[level], id);
+    const entries = await loadLibrary(level);
+    assert.equal(entries.length, LIBRARY_TOTALS[level], level);
+    for (const [id, clues] of entries) {
+      assert.equal(logicalTier(Array.from(clues, Number), layout), expectedTiers[id.split('-')[1]], id);
+      assert.equal(catalogLevelForId(id), level, id);
+      assert.equal(ids.has(id), false, id);
+      ids.add(id);
+    }
+  }
+  assert.equal(ids.size, 7000);
+});
+
+test('the 6×6 and 9×9 tiers cut the sorted pool at 1500 and 2400', async () => {
+  for (const [levels, ranges] of [
+    [['easy6', 'medium6', 'hard6'], [[10, 20], [9, 10], [8, 9]]],
+    [['easy', 'medium', 'hard'], [[26, 48], [24, 26], [21, 24]]],
+  ]) {
+    let last;
+    for (const [index, level] of levels.entries()) {
+      const entries = await loadLibrary(level);
+      assert.equal(entries.length, [1500, 900, 600][index]);
+      const counts = entries.map(([id, clues]) => {
+        const givens = clues.replaceAll('0', '').length;
+        const technique = expectedTiers[id.split('-')[1]];
+        if (last) {
+          assert.ok(last.givens > givens || (last.givens === givens &&
+            (last.technique < technique || (last.technique === technique && last.id < id))), id);
+        }
+        last = { id, technique, givens };
+        return givens;
+      });
+      assert.deepEqual([Math.min(...counts), Math.max(...counts)], ranges[index]);
     }
   }
 });

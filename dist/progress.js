@@ -1,11 +1,14 @@
 import { LEVELS, puzzleFor } from './puzzles.js';
 import { newRewards, recordCompletion, validRewards } from './rewards.js';
-import { catalogPuzzle, hasCatalogPuzzle, libraryEntries, LIBRARY_TOTALS } from './library.js';
+import { catalogLevelForId, catalogPuzzle, libraryEntries, LIBRARY_TOTALS } from './library.js';
 
 export const LEGACY_SAVE_KEY = 'sudoku-star-garden-v1';
 export const V2_SAVE_KEY = 'sudoku-star-garden-v2';
-export const SAVE_KEY = 'sudoku-star-garden-v3';
+export const V3_SAVE_KEY = 'sudoku-star-garden-v3';
+export const SAVE_KEY = 'sudoku-star-garden-v4';
 export const HINT_LIMIT = 2;
+const historicalPoints = { warmup: 10, easy: 20, medium: 35, hard: 50, easy6: 20, medium6: 35, hard6: 50 };
+const levels = Object.keys(LEVELS);
 export const STICKERS = [
   { icon: '✦', name: '第一颗星', target: 1, field: 'wins', goal: '完成第一题' },
   { icon: '☾', name: '弯弯月亮', target: 25, field: 'score', goal: '累计 25 分' },
@@ -28,9 +31,10 @@ function roundWithPuzzle({ clues, id }) {
 
 export function newGame() {
   return {
-    version: 3, level: 'warmup', score: 0, wins: 0, hardWins: 0,
+    version: 4, level: 'warmup', score: 0, wins: 0, hardWins: 0,
     lastLevels: { 6: 'easy6', 9: 'easy' }, rewards: newRewards(),
-    rounds: Object.fromEntries(Object.keys(LEVELS).map(level => [level, null])),
+    rounds: Object.fromEntries(levels.map(level => [level, null])),
+    queuedRounds: {},
     completed: [], legacyHistoryIncomplete: false,
   };
 }
@@ -44,10 +48,14 @@ function legacyLevel(id) {
   if (match?.[0] === id && Object.hasOwn(LEVELS, match[1]) && integer(Number(match[2]))) return match[1];
 }
 
-function catalogLevel(id) {
+function historicalCatalogLevel(id) {
   if (typeof id !== 'string') return undefined;
   const match = /^lib-([a-z0-9]+)-[0-9a-f]{64}$/.exec(id);
   if (match?.[0] === id && Object.hasOwn(LEVELS, match[1])) return match[1];
+}
+
+function savedLevel(id) {
+  return legacyLevel(id) ?? catalogLevelForId(id) ?? historicalCatalogLevel(id);
 }
 
 export function puzzleForRound(level, round) {
@@ -56,10 +64,11 @@ export function puzzleForRound(level, round) {
     const puzzle = puzzleFor(level, round.serial);
     if (puzzle.id === round.id) return puzzle;
   }
-  if (catalogLevel(round.id) === level) return catalogPuzzle(level, round.id);
+  return catalogPuzzle(level, round.id);
 }
 
-function validRound(level, round, puzzle) {
+function validRound(level, round, puzzle, maximum = Math.max(LEVELS[level].points,
+  historicalPoints[historicalCatalogLevel(round.id) ?? level])) {
   const { size } = LEVELS[level];
   const { clues, solution } = puzzle ?? {};
   const length = size ** 2;
@@ -69,7 +78,7 @@ function validRound(level, round, puzzle) {
     round.values.every(validValue) &&
     Array.isArray(round.marks) && round.marks.length === length &&
     round.marks.every((value, i) => integer(value, maskLimit) && (!round.values[i] || !value)) &&
-    integer(round.hints, HINT_LIMIT) && integer(round.award, LEVELS[level].points) &&
+    integer(round.hints, HINT_LIMIT) && integer(round.award, maximum) &&
     (!round.award || (solution ? solution.every((value, i) => value === round.values[i]) : round.values.every(Boolean))) &&
     Array.isArray(round.unlocked) && round.unlocked.every((name) => STICKERS.some((sticker) => sticker.name === name)) &&
     Array.isArray(round.undo) && round.undo.length <= 150 &&
@@ -78,20 +87,26 @@ function validRound(level, round, puzzle) {
       (!entry.value || !entry.marks));
 }
 
-function validLegacyRound(level, round) {
+function validLegacyRound(level, round, maximum) {
   if (!round || legacyLevel(round.id) !== level) return false;
   const puzzle = puzzleForRound(level, round);
-  return Boolean(puzzle) && validRound(level, round, puzzle);
+  return Boolean(puzzle) && validRound(level, round, puzzle, maximum);
 }
 
-function validV3Round(level, round, completed) {
+function validSavedRound(level, round, completed, version) {
   if (round === null) return true;
   if (!round || completed.has(round.id) !== Boolean(round.award)) return false;
-  if (legacyLevel(round.id) === level) return validLegacyRound(level, round);
-  return catalogLevel(round.id) === level && validRound(level, round);
+  const maximum = version === 3 ? historicalPoints[level] : undefined;
+  if (legacyLevel(round.id) === level) return validLegacyRound(level, round, maximum);
+  const location = version === 3 ? historicalCatalogLevel(round.id) : savedLevel(round.id);
+  return location === level && validRound(level, round, undefined, maximum);
 }
 
-function migrate(game) {
+function rewardCompletions(rewards) {
+  return Object.values(rewards.months).flatMap(record => record.completions);
+}
+
+function migrateLegacy(game) {
   const next = newGame();
   const completed = new Map();
   let unrecognizedEvent = false;
@@ -100,18 +115,16 @@ function migrate(game) {
   } else {
     next.rewards = game.rewards;
     next.lastLevels = game.lastLevels;
-    for (const record of Object.values(game.rewards.months)) {
-      for (const { roundId, points } of record.completions) {
-        if (legacyLevel(roundId)) completed.set(roundId, points);
-        else unrecognizedEvent = true;
-      }
+    for (const { roundId, points } of rewardCompletions(game.rewards)) {
+      if (legacyLevel(roundId) || catalogLevelForId(roundId)) completed.set(roundId, points);
+      else unrecognizedEvent = true;
     }
   }
   for (const [level, round] of Object.entries(game.rounds)) {
     if (!Object.hasOwn(LEVELS, level) || (game.version === 1 && LEVELS[level].size === 6)) continue;
     if (round.award) completed.set(round.id, round.award);
   }
-  for (const level of Object.keys(LEVELS)) {
+  for (const level of levels) {
     if (game.version === 1 && LEVELS[level].size === 6) continue;
     const round = game.rounds[level];
     // An untouched initial slot in a different tier has no progress to resume.
@@ -127,10 +140,46 @@ function migrate(game) {
     completed: [...completed.keys()], legacyHistoryIncomplete };
 }
 
+function migrateV3(game) {
+  const next = { ...newGame(), score: game.score, wins: game.wins, hardWins: game.hardWins,
+    rewards: game.rewards, completed: [...game.completed], legacyHistoryIncomplete: game.legacyHistoryIncomplete };
+  const completed = new Set(next.completed);
+  for (const { roundId } of rewardCompletions(game.rewards)) {
+    if (savedLevel(roundId)) completed.add(roundId);
+    else next.legacyHistoryIncomplete = true;
+  }
+  next.completed = [...completed];
+  const destinations = Object.fromEntries(levels.map(level => [level, savedLevel(game.rounds[level]?.id) ?? level]));
+  next.level = destinations[game.level];
+  next.lastLevels = { 6: destinations[game.lastLevels[6]], 9: destinations[game.lastLevels[9]] };
+  const otherLevels = levels.filter(level => level !== game.level && game.rounds[level]);
+  // Keep the displayed board, then prioritize unfinished boards in every tier.
+  const priority = [game.level, ...otherLevels.filter(level => !game.rounds[level].award),
+    ...otherLevels.filter(level => game.rounds[level].award)];
+  for (const level of priority) {
+    const round = game.rounds[level];
+    if (!round || (!round.award && completed.has(round.id))) continue;
+    const destination = destinations[level];
+    if (!next.rounds[destination]) next.rounds[destination] = round;
+    else if (!round.award) (next.queuedRounds[destination] ??= []).push(round);
+  }
+  return next;
+}
+
+function validQueuedRounds(game, completed) {
+  if (!game.queuedRounds || Object.getPrototypeOf(game.queuedRounds) !== Object.prototype) return false;
+  return Object.entries(game.queuedRounds).every(([level, queued]) => {
+    if (!Object.hasOwn(LEVELS, level) || !Array.isArray(queued)) return false;
+    const ids = [game.rounds[level]?.id, ...queued.map(round => round?.id)].filter(Boolean);
+    return new Set(ids).size === ids.length &&
+      queued.every(round => round && !round.award && validSavedRound(level, round, completed, game.version));
+  });
+}
+
 export function readSave(raw) {
   if (raw === null) return newGame();
   const game = JSON.parse(raw);
-  if (![1, 2, 3].includes(game?.version) || !Object.hasOwn(LEVELS, game.level) ||
+  if (![1, 2, 3, 4].includes(game?.version) || !Object.hasOwn(LEVELS, game.level) ||
     !integer(game.score) || !integer(game.wins) || !integer(game.hardWins, game.wins)) {
     throw new Error('Invalid saved game');
   }
@@ -140,24 +189,26 @@ export function readSave(raw) {
     throw new Error('Invalid saved game');
   }
   if (game.version < 3) {
-    if (!Object.keys(LEVELS).every(level => game.version === 1 && LEVELS[level].size === 6 ||
-      validLegacyRound(level, game.rounds?.[level]))) throw new Error('Invalid saved game');
-    return migrate(game);
+    if (!levels.every(level => game.version === 1 && LEVELS[level].size === 6 ||
+      validLegacyRound(level, game.rounds?.[level], historicalPoints[level]))) throw new Error('Invalid saved game');
+    return migrateLegacy(game);
   }
   if (!Array.isArray(game.completed) || typeof game.legacyHistoryIncomplete !== 'boolean') {
     throw new Error('Invalid saved game');
   }
   const completed = new Set(game.completed);
-  if (completed.size !== game.completed.length || !game.completed.every(id => legacyLevel(id) || catalogLevel(id)) ||
-    !Object.keys(LEVELS).every(level => validV3Round(level, game.rounds?.[level], completed))) {
+  if (completed.size !== game.completed.length || !game.completed.every(savedLevel) ||
+    !levels.every(level => validSavedRound(level, game.rounds?.[level], completed, game.version)) ||
+    (game.version === 4 && !validQueuedRounds(game, completed))) {
     throw new Error('Invalid saved game');
   }
-  return game;
+  return game.version === 3 ? migrateV3(game) : game;
 }
 
 function nextLibraryRound(game, level, current) {
   const entries = libraryEntries(level);
   const done = new Set(game.completed);
+  for (const round of game.queuedRounds[level] ?? []) done.add(round.id);
   const start = current ? entries.findIndex(([id]) => id === current.id) + 1 : 0;
   for (let step = 0; step < entries.length; step += 1) {
     const [id] = entries[(start + step) % entries.length];
@@ -170,16 +221,37 @@ function nextLibraryRound(game, level, current) {
 // until the player opens them and the audited clues are available.
 export function ensureRound(game, level) {
   const round = game.rounds[level];
-  if (!round) return game.rounds[level] = nextLibraryRound(game, level);
+  if (!round) return game.rounds[level] = takeQueuedRound(game, level) ?? nextLibraryRound(game, level);
   const puzzle = puzzleForRound(level, round);
   if (puzzle && validRound(level, round, puzzle)) return round;
-  const reset = puzzle && !game.completed.includes(round.id) ? roundWithPuzzle(puzzle) : nextLibraryRound(game, level);
+  const reset = puzzle && !game.completed.includes(round.id)
+    ? roundWithPuzzle(puzzle) : takeQueuedRound(game, level) ?? nextLibraryRound(game, level);
   game.rounds[level] = reset;
   return reset;
 }
 
+function takeQueuedRound(game, level) {
+  const queued = game.queuedRounds[level];
+  while (queued?.length) {
+    const round = queued.shift();
+    if (!queued.length) delete game.queuedRounds[level];
+    const puzzle = puzzleForRound(level, round);
+    if (puzzle && !round.award && !game.completed.includes(round.id) && validRound(level, round, puzzle)) return round;
+  }
+  return null;
+}
+
+export function resumeSavedRound(game, level) {
+  const next = takeQueuedRound(game, level);
+  if (!next) return false;
+  const current = game.rounds[level];
+  if (current && !current.award) (game.queuedRounds[level] ??= []).push(current);
+  game.rounds[level] = next;
+  return true;
+}
+
 export function advanceRound(game, level) {
-  const next = nextLibraryRound(game, level, game.rounds[level]);
+  const next = takeQueuedRound(game, level) ?? nextLibraryRound(game, level, game.rounds[level]);
   if (!next) return false;
   game.rounds[level] = next;
   return true;
@@ -187,8 +259,7 @@ export function advanceRound(game, level) {
 
 export function libraryUsage(game, level) {
   const total = LIBRARY_TOTALS[level];
-  const solved = Math.min(total, game.completed.filter(id =>
-    catalogLevel(id) === level && hasCatalogPuzzle(level, id) !== false).length);
+  const solved = game.completed.filter(id => catalogLevelForId(id) === level).length;
   return { total, solved, remaining: total - solved };
 }
 
@@ -217,7 +288,7 @@ export function awardCompletion(game, level, solution, at = Date.now()) {
     !solution.every((value, i) => value === round.values[i]) ||
     game.completed.includes(round.id)) return false;
   const previouslyLocked = STICKERS.filter(({ field, target }) => game[field] < target);
-  round.award = Math.max(1, LEVELS[level].points - round.hints * 3);
+  round.award = LEVELS[level].points - (level === 'warmup' ? round.hints * 3 : 0);
   game.score += round.award;
   game.wins += 1;
   if (level === 'hard' || level === 'hard6') game.hardWins += 1;
