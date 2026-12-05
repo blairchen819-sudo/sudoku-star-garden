@@ -94,16 +94,19 @@ test('legacy low quotas cannot truncate the fixed ten-by-three rule', () => {
   assert.equal(normalized.run.settings.questions, DINO_QUESTIONS_PER_ROUND);
 });
 
-test('incomplete end and timeout keep score but never draw or consume a complete slot', () => {
+test('incomplete end and timeout show session score but never credit, draw, or consume a slot', () => {
   const game = fresh();
   startDino(game.dino, 2, at, 'dino:incomplete', [0, 1, 2, 3, 4, 5, 6]);
   clearOnce(game);
+  assert.ok(game.dino.run.score > 0);
   assert.equal(finishDino(game, at + 500, 'ended', [0]), true);
   assert.equal(game.dino.last.draw, null);
   assert.equal(game.dino.last.reason, 'ended');
   assert.equal(game.dino.last.completed, 1);
+  assert.equal(game.dino.last.credited, false);
+  assert.ok(game.dino.last.score > 0);
   assert.equal(allowance(game.dino, at + 500).completes, 3);
-  assert.ok(monthlyProgress(game.rewards, at + 500).earned > 0);
+  assert.equal(monthlyProgress(game.rewards, at + 500).earned, 0);
 
   startDino(game.dino, 2, at + 600, 'dino:timeout', [1, 2, 3, 4, 5, 6, 7]);
   const deadline = game.dino.run.deadline;
@@ -111,7 +114,9 @@ test('incomplete end and timeout keep score but never draw or consume a complete
   assert.equal(finishDino(game, deadline, 'time', [1]), true);
   assert.equal(game.dino.last.draw, null);
   assert.equal(game.dino.last.reason, 'time');
+  assert.equal(game.dino.last.credited, false);
   assert.equal(allowance(game.dino, deadline).completes, 3);
+  assert.equal(monthlyProgress(game.rewards, deadline).earned, 0);
 });
 
 test('skipping an unfinished question is rejected', () => {

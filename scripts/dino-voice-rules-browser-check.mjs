@@ -152,17 +152,35 @@ try {
   let last = await portrait.page.evaluate(key => JSON.parse(localStorage.getItem(key)).dino.last, FAMILY_SAVE_KEY);
   assert.equal(last.reason, 'ended');
   assert.equal(last.draw, null);
-  assert.match(await portrait.page.locator('#dino-result-text').innerText(), /未完成/);
+  assert.equal(last.credited, false);
+  const incompleteText = await portrait.page.locator('#dino-result-text').innerText();
+  assert.match(incompleteText, /未完成/);
+  assert.match(incompleteText, /不入账|不记入月积分/);
+  const earnedAfterIncomplete = await portrait.page.evaluate(key => {
+    const save = JSON.parse(localStorage.getItem(key));
+    return Object.values(save.rewards.months).flatMap(month => month.completions)
+      .filter(entry => entry.source === 'dino').reduce((sum, entry) => sum + entry.points, 0);
+  }, FAMILY_SAVE_KEY);
+  assert.equal(earnedAfterIncomplete, 0);
   await portrait.page.screenshot({ path: new URL('dino-incomplete-no-draw.png', evidence).pathname, fullPage: true });
-  note('incomplete end: no draw');
+  note('incomplete end: no draw, no credit');
 
   // Questions 9 and 10 path + settlement draw.
   last = await completeTen(portrait.page, 2);
   assert.equal(last.reason, 'completed');
   assert.equal(last.completed, 10);
+  assert.equal(last.credited, true);
   assert.ok(last.draw?.id);
+  assert.ok(last.score > 0);
+  const earnedAfterComplete = await portrait.page.evaluate(key => {
+    const save = JSON.parse(localStorage.getItem(key));
+    return Object.values(save.rewards.months).flatMap(month => month.completions)
+      .filter(entry => entry.source === 'dino');
+  }, FAMILY_SAVE_KEY);
+  assert.equal(earnedAfterComplete.length, 1);
+  assert.equal(earnedAfterComplete[0].points, last.score);
   await portrait.page.screenshot({ path: new URL('dino-complete-draw-portrait.png', evidence).pathname, fullPage: true });
-  note(`completed draw ${last.draw.id}`);
+  note(`completed draw ${last.draw.id} credited ${last.score}`);
 
   // Refresh and a second tab keep the same single draw record.
   const runId = last.id;
