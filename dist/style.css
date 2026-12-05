@@ -54,6 +54,7 @@
     background: var(--white);
   }
   .brand, .rewards { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+  .rewards { flex-wrap: wrap; }
   .brand { font-size: 1.16rem; font-weight: 870; }
   .brand-star {
     display: grid;
@@ -72,7 +73,7 @@
   .intro p { color: var(--soft-text); }
   .game { display: grid; grid-template-columns: minmax(0, 515px) minmax(290px, 425px); gap: clamp(20px, 5vw, 58px); align-items: start; }
   .puzzle { min-width: 0; }
-  .levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 10px; }
+  .modes, .levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 10px; }
   .levels button { white-space: nowrap; }
   .board {
     --size: 4;
@@ -121,8 +122,8 @@
   .cell.edge-bottom { border-bottom: 0; }
   .marks {
     display: grid;
-    grid-template-columns: repeat(var(--box), 1fr);
-    grid-template-rows: repeat(var(--box), 1fr);
+    grid-template-columns: repeat(var(--box-cols), 1fr);
+    grid-template-rows: repeat(var(--box-rows), 1fr);
     align-items: center;
     width: 92%;
     height: 92%;
@@ -135,7 +136,7 @@
   progress::-webkit-progress-bar { background: #ebe4f5; }
   progress::-webkit-progress-value { background: var(--plum); }
   progress::-moz-progress-bar { background: var(--plum); }
-  .controls { padding-top: 54px; min-width: 0; }
+  .controls { padding-top: 108px; min-width: 0; }
   .toolbox { border: 1px solid #ddd0ef; padding: 12px; border-radius: 21px; background: var(--lavender); }
   .tools, .actions { display: grid; gap: 6px; }
   .tools { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -143,6 +144,7 @@
   .actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .keypad { display: grid; grid-template-columns: repeat(5, minmax(44px, 1fr)); gap: 7px; margin: 11px 0; }
   .keypad[data-size="4"] { grid-template-columns: repeat(4, minmax(44px, 1fr)); }
+  .keypad[data-size="6"] { grid-template-columns: repeat(3, minmax(44px, 1fr)); }
   .keypad button { font-size: 1.44rem; min-height: 52px; border-color: #a394c4; color: var(--grape); }
   .orbit-card {
     display: flex;
@@ -198,11 +200,26 @@
   .sticker-list li { display: grid; justify-items: center; gap: 2px; text-align: center; padding: 8px 4px; border: 1px dashed var(--line); border-radius: 15px; }
   .sticker-list .earned { border-style: solid; background: var(--mint); }
   .sticker-icon { font-size: 1.75rem; line-height: 1.2; }
+  #reward-dialog { width: min(520px, calc(100% - 28px)); overflow-wrap: anywhere; }
+  #reward-message:not(:empty) { margin-bottom: 10px; font-weight: 700; }
+  .month-summary { background: var(--lavender); border-radius: 15px; padding: 12px; }
+  .month-summary progress { display: block; width: 100%; margin: 7px 0; }
+  .reward-list { list-style: none; margin: 10px 0; padding: 0; }
+  .reward-list li { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .reward-list small { color: var(--soft-text); }
+  .reward-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .reward-form { display: grid; gap: 8px; margin: 10px 0; }
+  .reward-form label { display: grid; gap: 3px; }
+  .reward-form input {
+    width: 100%; min-height: 44px; padding: 8px; border: 1px solid var(--line);
+    border-radius: 9px; font: inherit; color: var(--ink); background: var(--white);
+  }
+  .reward-form button { justify-self: start; }
 }
 
 @layer responsive {
   @media (orientation: landscape) and (max-height: 880px) and (min-width: 741px) {
-    .game { grid-template-columns: minmax(0, min(515px, calc(100vh - 245px))) minmax(290px, 425px); }
+    .game { grid-template-columns: minmax(0, min(515px, calc(100vh - 292px))) minmax(290px, 425px); }
     main { padding-top: 16px; }
   }
   @media (max-width: 740px), (orientation: portrait) {
@@ -211,13 +228,22 @@
     .controls { padding-top: 12px; }
     .orbit-card { margin-top: 10px; }
     .keypad { grid-template-columns: repeat(9, minmax(44px, 1fr)); }
+    .keypad[data-size="6"] { grid-template-columns: repeat(6, minmax(44px, 1fr)); }
   }
   @media (max-width: 520px) {
+    .masthead { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding-block: 7px; }
+    .brand { grid-column: span 2; }
+    .rewards { display: contents; }
+    .total { justify-self: end; }
+    main { padding-top: 12px; }
     .intro p { font-size: .92rem; }
     .intro { margin-bottom: 12px; }
     .keypad { grid-template-columns: repeat(5, minmax(44px, 1fr)); }
     .keypad button { min-height: 48px; }
     .art { width: 77px; transform: scale(.75); transform-origin: left center; height: 58px; }
+  }
+  @media (max-width: 350px) {
+    .keypad[data-size="6"] { grid-template-columns: repeat(3, minmax(44px, 1fr)); }
   }
   @media (prefers-reduced-motion: reduce) { .victory .mascot { animation: none; } }
 }

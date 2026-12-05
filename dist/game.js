@@ -1,17 +1,20 @@
 import { LEVELS, puzzleFor } from './puzzles.js';
-import { SAVE_KEY, HINT_LIMIT, STICKERS, newGame, newRound, readSave, editCell, undoEdit, awardCompletion } from './progress.js';
+import { LEGACY_SAVE_KEY, SAVE_KEY, HINT_LIMIT, STICKERS, newGame, newRound, readSave, editCell, undoEdit, awardCompletion } from './progress.js';
+import { setupRewards } from './reward-view.js';
 
 const get = (id) => document.getElementById(id);
 const board = get('board');
 const levels = get('levels');
+const modes = get('modes');
 const keypad = get('keypad');
 const modal = get('modal');
 const status = get('status');
 
 let game;
 let rawSave = null;
+const loadSnapshot = () => localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(LEGACY_SAVE_KEY);
 try {
-  rawSave = localStorage.getItem(SAVE_KEY);
+  rawSave = loadSnapshot();
   game = readSave(rawSave);
 } catch {
   game = newGame();
@@ -27,17 +30,71 @@ let confirmAction;
 
 const activeRound = () => game.rounds[game.level];
 const activePuzzle = () => puzzleFor(game.level, activeRound().serial);
-const levelButtons = Object.entries(LEVELS).map(([key, { label }]) => {
-  const button = makeButton(label);
-  button.addEventListener('click', () => {
-    if (!refreshFromStorage() || game.level === key) return;
-    game.level = key;
-    save();
-    setupRound();
+const locks = navigator.locks;
+const database = locks ? null : openWriteDatabase();
+let safeWrites = Boolean(locks);
+database?.then(connection => {
+  safeWrites = Boolean(connection);
+  refreshRewards();
+});
+
+function openWriteDatabase() {
+  return new Promise((resolve) => {
+    try {
+      const request = indexedDB.open('sudoku-star-garden-writes', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('writes');
+      request.onsuccess = () => resolve(request.result);
+      request.onblocked = () => resolve(null);
+      request.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
   });
+}
+
+async function write(action) {
+  if (locks) return locks.request(SAVE_KEY, () => action(true));
+  const connection = await database;
+  if (!connection) return action(false);
+  // A readwrite transaction keeps the localStorage read and write in one
+  // turn across tabs, including on HTTP where Web Locks is unavailable.
+  return new Promise((resolve, reject) => {
+    try {
+      const transaction = connection.transaction('writes', 'readwrite');
+      const request = transaction.objectStore('writes').get(SAVE_KEY);
+      request.onsuccess = () => {
+        try { resolve(action(true)); }
+        catch (error) { reject(error); }
+      };
+      request.onerror = () => resolve(action(false));
+    } catch {
+      resolve(action(false));
+    }
+  });
+}
+
+function switchLevel(key) {
+  if (!refreshFromStorage() || key === game.level) return;
+  game.level = key;
+  const { size } = LEVELS[key];
+  if (size !== 4) game.lastLevels[size] = key;
+  save();
+  setupRound();
+}
+
+const modeButtons = [[4, '热身'], [6, '6×6'], [9, '9×9']].map(([size, label]) => {
+  const button = makeButton(label);
+  button.addEventListener('click', () => write(() => switchLevel(size === 4 ? 'warmup' : game.lastLevels[size])));
+  modes.append(button);
+  return { size, button };
+});
+const levelButtons = Object.entries(LEVELS).map(([key, { label }]) => {
+  if (key === 'warmup') return null;
+  const button = makeButton(label);
+  button.addEventListener('click', () => write(() => switchLevel(key)));
   levels.append(button);
   return { key, button };
-});
+}).filter(Boolean);
 
 function makeButton(label) {
   const button = document.createElement('button');
@@ -52,14 +109,16 @@ function save() {
     localStorage.setItem(SAVE_KEY, snapshot);
     rawSave = snapshot;
     get('save-warning').hidden = true;
+    return true;
   } catch {
     get('save-warning').hidden = false;
+    return false;
   }
 }
 
 function refreshFromStorage() {
   try {
-    const incoming = localStorage.getItem(SAVE_KEY);
+    const incoming = loadSnapshot();
     if (incoming && incoming !== rawSave) {
       const updated = readSave(incoming);
       const sameRound = updated.rounds[updated.level].id === activeRound().id;
@@ -84,21 +143,25 @@ function refreshFromStorage() {
 }
 
 window.addEventListener('storage', ({ key }) => {
-  if (key === SAVE_KEY) refreshFromStorage();
+  if (key === SAVE_KEY || key === LEGACY_SAVE_KEY) {
+    refreshFromStorage();
+    refreshRewards();
+  }
 });
 
 function say(message) {
   if (status.textContent !== message) status.textContent = message;
 }
 
-function place(index, size, box) {
+function place(index, { size, boxRows, boxCols }) {
   const row = Math.floor(index / size);
   const col = index % size;
-  return { row, col, house: Math.floor(row / box) * box + Math.floor(col / box) };
+  return { row, col, house: Math.floor(row / boxRows) * (size / boxCols) + Math.floor(col / boxCols) };
 }
 
 function setupRound({ synced = false } = {}) {
-  const { size, box } = LEVELS[game.level];
+  const geometry = LEVELS[game.level];
+  const { size, boxRows, boxCols } = geometry;
   const round = activeRound();
   const { clues } = activePuzzle();
   selected = synced ? clues.findIndex(Boolean) : round.values.indexOf(0);
@@ -108,17 +171,18 @@ function setupRound({ synced = false } = {}) {
   document.body.classList.remove('victory');
   board.dataset.size = keypad.dataset.size = String(size);
   board.style.setProperty('--size', size);
-  board.style.setProperty('--box', box);
+  board.style.setProperty('--box-rows', boxRows);
+  board.style.setProperty('--box-cols', boxCols);
   board.replaceChildren();
   keypad.replaceChildren();
   cells = clues.map((clue, index) => {
-    const { row, col } = place(index, size, box);
+    const { row, col } = place(index, geometry);
     const button = makeButton('');
     button.className = 'cell';
     button.dataset.index = index;
     button.classList.toggle('fixed', Boolean(clue));
-    button.classList.toggle('box-right', (col + 1) % box === 0);
-    button.classList.toggle('box-bottom', (row + 1) % box === 0);
+    button.classList.toggle('box-right', (col + 1) % boxCols === 0);
+    button.classList.toggle('box-bottom', (row + 1) % boxRows === 0);
     button.classList.toggle('edge-right', col === size - 1);
     button.classList.toggle('edge-bottom', row === size - 1);
     button.addEventListener('focus', () => {
@@ -130,7 +194,7 @@ function setupRound({ synced = false } = {}) {
   board.append(...cells);
   for (let number = 1; number <= size; number += 1) {
     const button = makeButton(number);
-    button.addEventListener('click', () => enterNumber(number));
+    button.addEventListener('click', () => queueBoardAction(() => enterNumber(number)));
     keypad.append(button);
   }
   render();
@@ -172,16 +236,21 @@ function renderCell(cell, index, location, clue, value, marks, conflict, peer, m
 }
 
 function render() {
-  const { size, box } = LEVELS[game.level];
+  const geometry = LEVELS[game.level];
+  const { size } = geometry;
   const { clues, solution } = activePuzzle();
   const { values, marks, hints, undo, award } = activeRound();
-  const places = clues.map((_, i) => place(i, size, box));
+  const places = clues.map((_, i) => place(i, geometry));
   for (const [i, cell] of cells.entries()) {
     const wrong = showCheck && Boolean(values[i]) && values[i] !== solution[i];
     renderCell(cell, i, places[i], clues[i], values[i], marks[i], wrong || conflictsFor(i, places, values),
       related(places[i], places[selected]), Boolean(values[i]) && values[i] === values[selected]);
   }
-  for (const { key, button } of levelButtons) button.setAttribute('aria-pressed', String(key === game.level));
+  for (const mode of modeButtons) mode.button.setAttribute('aria-pressed', String(mode.size === size));
+  for (const { key, button } of levelButtons) {
+    button.hidden = LEVELS[key].size !== (size === 4 ? 9 : size);
+    button.setAttribute('aria-pressed', String(key === game.level));
+  }
   const locked = !editable();
   for (const button of keypad.children) button.disabled = locked;
   get('undo').disabled = Boolean(award) || !undo.length;
@@ -223,8 +292,7 @@ function applyMove(changed, message) {
   if (!changed) return;
   const round = activeRound();
   showCheck = false;
-  const { size, box } = LEVELS[game.level];
-  const places = round.values.map((_, i) => place(i, size, box));
+  const places = round.values.map((_, i) => place(i, LEVELS[game.level]));
   const won = awardCompletion(game, game.level, activePuzzle().solution);
   if (won) {
     pencil = false;
@@ -248,24 +316,33 @@ function enterNumber(number) {
   applyMove(editCell(round, selected, pencil ? 0 : number, marks), pencil ? '笔记已更新。' : '数字填好了。');
 }
 
+function queueBoardAction(action) {
+  const roundId = activeRound().id;
+  const index = selected;
+  return write(() => {
+    if (!refreshFromStorage() || activeRound().id !== roundId || selected !== index) return;
+    action();
+  });
+}
+
 function erase() {
   if (refreshFromStorage() && editable()) applyMove(editCell(activeRound(), selected, 0), '这一格擦干净了。');
 }
 
-get('undo').addEventListener('click', () => {
+get('undo').addEventListener('click', () => queueBoardAction(() => {
   if (!refreshFromStorage()) return;
   const index = undoEdit(activeRound());
   if (index === null) return;
   selected = index;
   applyMove(true, '已撤销刚才的操作。');
-});
-get('erase').addEventListener('click', erase);
+}));
+get('erase').addEventListener('click', () => queueBoardAction(erase));
 get('notes').addEventListener('click', () => {
   pencil = !pencil;
   render();
   say(pencil ? '笔记打开了，可以记下几个可能的数字。' : '笔记关上了，现在可以填数字。');
 });
-get('hint').addEventListener('click', () => {
+get('hint').addEventListener('click', () => queueBoardAction(() => {
   if (!refreshFromStorage()) return;
   const round = activeRound();
   if (round.award || round.hints >= HINT_LIMIT) return;
@@ -277,7 +354,7 @@ get('hint').addEventListener('click', () => {
   round.hints += 1;
   pencil = false;
   applyMove(editCell(round, selected, solution[selected]), '提示帮你填好了一格。');
-});
+}));
 get('check').addEventListener('click', () => {
   if (!refreshFromStorage()) return;
   const round = activeRound();
@@ -329,11 +406,15 @@ get('new').addEventListener('click', () => {
   const hasWork = hints || activeRound().undo.length ||
     values.some((value, i) => !clues[i] && value) || marks.some(Boolean);
   if (hasWork && !award) {
-    openModal('要换一题吗？', '这道题还没做完，换题会清掉这题的进度。', '换新题', replaceRound);
-  } else replaceRound();
+    const id = activeRound().id;
+    openModal('要换一题吗？', '这道题还没做完，换题会清掉这题的进度。', '换新题', () => write(() => {
+      if (activeRound().id === id) replaceRound();
+    }));
+  } else write(replaceRound);
 });
 get('help').addEventListener('click', () => {
-  openModal('怎么玩？', '点一个空格，再点数字。热身填 1 到 4，其他难度填 1 到 9。每一行、每一列、每个粗线围着的小宫里，数字都只能出现一次。笔记可以记下猜测，提示会帮你填一格，每题有两次。');
+  const { size, boxRows, boxCols } = LEVELS[game.level];
+  openModal('怎么玩？', `点一个空格，再填 1 到 ${size}。每一行、每一列、每个 ${boxRows}×${boxCols} 的小宫里，数字都只能出现一次。笔记可以记下猜测，每题有两次提示。`);
 });
 get('collection').addEventListener('click', () => {
   refreshFromStorage();
@@ -361,8 +442,9 @@ get('collection').addEventListener('click', () => {
 
 board.addEventListener('keydown', (event) => {
   if (event.metaKey || event.altKey || event.ctrlKey) return;
-  const { size, box } = LEVELS[game.level];
-  const { row, col } = place(selected, size, box);
+  const geometry = LEVELS[game.level];
+  const { size } = geometry;
+  const { row, col } = place(selected, geometry);
   const next = {
     ArrowUp: row > 0 ? selected - size : selected,
     ArrowDown: row < size - 1 ? selected + size : selected,
@@ -374,11 +456,27 @@ board.addEventListener('keydown', (event) => {
     select(next[event.key], true);
   } else if (event.key === 'Backspace' || event.key === 'Delete') {
     event.preventDefault();
-    erase();
+    queueBoardAction(erase);
   } else if (/^[1-9]$/.test(event.key) && Number(event.key) <= size) {
     event.preventDefault();
-    enterNumber(Number(event.key));
+    queueBoardAction(() => enterNumber(Number(event.key)));
   }
+});
+
+const refreshRewards = setupRewards({
+  getRewards: () => game.rewards,
+  synchronize: refreshFromStorage,
+  canRedeem: () => safeWrites,
+  update: (change, redemption = false) => write((serialized) => {
+    if (redemption && !serialized) return '这台浏览器暂时无法安全兑换，请稍后再试。';
+    refreshFromStorage();
+    const previous = game.rewards;
+    game.rewards = structuredClone(previous);
+    const error = change(game.rewards);
+    if (!error && save()) return null;
+    game.rewards = previous;
+    return error || '这台浏览器暂时无法保存，请稍后再试。';
+  }),
 });
 
 setupRound();

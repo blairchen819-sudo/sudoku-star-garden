@@ -13,3 +13,16 @@
 可复跑命令见 README。工作树本地的 `output/playwright/results-lan.txt` 和 `unit-tests.txt` 保留运行日志，同目录保留横屏、竖屏、手机与胜利贴纸截图。
 
 实体 iPad Safari、真实设备旋转和另一台设备经家庭 Wi-Fi 访问待 Peter 试玩验收。工程验证使用短暂的本地测试监听，最终试玩用 README 中的启动命令建立。
+
+## 6×6 与每月挑战工程验证
+
+原工单 W2-261205-FFC5E114。Orca 原生 PM 会话 `98787a34-4aa8-48f8-8eb7-2d4d85f99ae3`，Codex 线程 `01a243be-d90c-78d3-9ef2-dd066c216611`。开工时 `orca agent show` 已确认工作树 `Star-Sudoku-Monthly-Rewards` 和 Peter 的原生回报地址。会话记录显示 Orca Desktop → Codex `gpt-6.2-sol`（medium）。开工时 `git status -sb` 干净，分支为 `feat/sudoku-six-monthly-rewards`，HEAD 为 `9bee7fd450e4a4cd1babef78d715839a86d23aaa`。
+
+| 验证 | 结果 |
+| --- | --- |
+| `npm test` | 22 项通过。覆盖 6×6 三档各 67 道题的唯一解和技巧等级、变体稳定性、旧题号、计分、迁移与跨月兑换。 |
+| 无头 WebKit 26.4 | 用触控实走四个 iPad 视口及 375×667 手机视口。完整完成 4×4、6×6 和 9×9，验证独立续玩、提示、键盘、过关分数和刷新。 |
+| 每月挑战及礼物 | 页面设置目标和礼物，查看锁定原因，过关解锁并确认一笔兑换。两标签页同时确认同一礼物只扣一次。调整时钟跨北京时间月初，旧确认失效，余额归零，改名停用后历史仍显示原名和原积分。 |
+| 跨标签页及旧版 | 测试 Web Locks 及禁用 Web Locks 时的 IndexedDB 回退。另测旧版存档升级和旧版标签页回写保护。页面存储不可用时仍可玩，损坏存档可在后续保存时恢复。 |
+
+证据见 `output/playwright/unit-monthly.txt`、`output/playwright/browser-monthly.txt` 和同目录截图。仓库无 GitHub 工作流，传统 GitHub CI 不适用。实体 iPad Safari、真实旋转、另一台设备跨 Wi-Fi 及 Sites 正式网址上的本次版本留给 Peter 验收。Sites 绑定和访问权限沿用原配置。
