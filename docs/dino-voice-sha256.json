@@ -1,7 +1,7 @@
 {
   "work_item": "W2-261205-CAB841B5",
-  "candidate": "833f0558ebb641138c7a1abe1a9d0519eac33812",
-  "note": "Same-origin English narration SHA list archived in-repo for clean-checkout verification. Staging outputs/ remains local-only.",
+  "candidate": "438ae6a9765dc1c05dd6a1d56783da854724c81f",
+  "note": "Same-origin English narration SHA list archived in-repo for clean-checkout verification. Staging outputs/ remains local-only. Independent review passed on 833f055; this tip only adds the archive + test wiring.",
   "tracks": [
     {
       "id": "triceratops",
@@ -183,5 +183,6 @@
       "sha256": "3643b50cd21706b0a7e0d1dead54a591bec809453a32e0261d2b783ff2cd0fb1",
       "bytes": 87789
     }
-  ]
+  ],
+  "reviewed_on": "833f0558ebb641138c7a1abe1a9d0519eac33812"
 }
