@@ -1,4 +1,4 @@
-import { eventRow, games, modes } from './events.js';
+import { dayMs, eventRow, games, modes } from './events.js';
 
 export class PrivateStoreError extends Error {
   constructor(status, code) {
@@ -52,7 +52,7 @@ export function clearProfileQueues(storage, profile, { epoch, deleted, queue_sco
 
 // Store the opaque token in the current tab. The caller must explicitly restore the same
 // grant after a reload to use its queue; a new grant never reads an older queue.
-export function createGameQueue({ request, storage, scope, expiresAt, profile, epoch, beforeBatch, clock = Date.now }) {
+export function createGameQueue({ request, storage, scope, expiresAt, profile, epoch, beforeBatch, roundKeepUntil, onExpiredRound, clock = Date.now }) {
   if (!storage || !/^[a-f0-9]{64}$/.test(scope) || !Number.isFinite(Date.parse(expiresAt))) {
     throw new TypeError('queue grant required');
   }
@@ -74,13 +74,32 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
         storage.removeItem(key);
         continue;
       }
-      if (!entry || entry.expires <= clock()) {
+      if (!entry || (entry.keepUntil == null && entry.expires <= clock() &&
+          (!key.startsWith(scopedPrefix) || !Number.isFinite(roundKeepUntil?.(entry.event.round_id))))) {
         storage.removeItem(key);
       } else if (key.startsWith(scopedPrefix)) {
         pending.push({ key, raw, ...entry });
       }
     }
     return pending.sort((a, b) => a.event.round_id.localeCompare(b.event.round_id) || a.event.seq - b.event.seq);
+  }
+
+  function discardRound(id) {
+    for (const { key, raw, event } of entries()) {
+      if (event.round_id === id && storage.getItem(key) === raw) storage.removeItem(key);
+    }
+    onExpiredRound?.(id);
+  }
+
+  function discardExpiredRounds() {
+    const expired = new Set();
+    for (const { event, keepUntil, expires } of entries()) {
+      const deadline = keepUntil ?? roundKeepUntil?.(event.round_id);
+      if (Number.isFinite(deadline) && (clock() > deadline || (keepUntil != null && clock() > expires))) {
+        expired.add(event.round_id);
+      }
+    }
+    for (const id of expired) discardRound(id);
   }
 
   function discard() {
@@ -99,6 +118,7 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
       throw new TypeError('authorized round required');
     }
     eventRow(event, round, new Date(clock()).toISOString());
+    discardExpiredRounds();
     const pending = entries();
     const key = scopedPrefix + event.event_id;
     const existing = storage.getItem(key);
@@ -107,7 +127,10 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
       return;
     }
     if (pending.length >= 500) throw new Error('queue_full');
-    storage.setItem(key, JSON.stringify({ event, profile, epoch, expires: Math.min(Date.parse(expiresAt), clock() + 7 * 86400000) }));
+    if (keepUntil != null && clock() > keepUntil) throw new Error('away_window_expired');
+    storage.setItem(key, JSON.stringify({
+      event, profile, epoch, keepUntil, expires: Math.min(Date.parse(expiresAt), keepUntil ?? (clock() + 7 * dayMs)),
+    }));
   }
 
   async function replay() {
@@ -117,11 +140,17 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
     }
     let sent = 0;
     try {
+      discardExpiredRounds();
       await request('/game/check', 'POST');
       while (!closed()) {
-        const batch = entries().slice(0, 10);
+        discardExpiredRounds();
+        let batch = entries().slice(0, 10);
         if (!batch.length) break;
-        await beforeBatch?.(batch.map(({ event }) => event));
+        await beforeBatch?.(batch.map(({ event }) => event), discardRound);
+        discardExpiredRounds();
+        if (closed()) break;
+        batch = batch.filter(({ key, raw }) => storage.getItem(key) === raw);
+        if (!batch.length) continue;
         const response = await request('/game/events', 'POST', batch.map(({ event }) => event));
         if (response.receipts?.length !== batch.length || batch.some(({ event }, index) => {
           const receipt = response.receipts[index];

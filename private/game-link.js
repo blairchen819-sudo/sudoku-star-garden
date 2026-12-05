@@ -132,15 +132,45 @@ async function launch(status) {
     grantStorage.setItem(pauseKey, JSON.stringify(paused));
     offline = false;
   };
+  const stateKey = prefix + "synthetic-rounds:" + grant.queue_scope;
+  const readTicket = id => JSON.parse(localStorage.getItem(ticketKey(id)) ?? "null");
+  const expiredRounds = new Set();
+  const expiryNotice = () => expiredRounds.size ? " · " + expiredRounds.size + " 局离家待送已过期，已丢弃" : "";
   const queue = createGameQueue({ request, storage: localStorage, scope: grant.queue_scope, expiresAt: grant.expires_at,
     profile: grant.profile, epoch: grant.epoch,
-    async beforeBatch(events) {
+    roundKeepUntil(id) {
+      if (!grant.paired) return;
+      const ticket = readTicket(id);
+      if (ticket) return Date.parse(ticket.started_at) + 7 * dayMs;
+      const states = JSON.parse(grantStorage.getItem(stateKey) ?? "[]");
+      return states.find(([, state]) => state.round.round_id === id)?.[1].keepUntil;
+    },
+    onExpiredRound(id) {
+      const saved = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
+      for (const [localId, state] of saved) {
+        if (state.round.round_id !== id) continue;
+        state.ended = true;
+        rounds.set(localId, state);
+        grantStorage.setItem(stateKey, JSON.stringify([...saved]));
+        break;
+      }
+      localStorage.removeItem(ticketKey(id));
+      expiredRounds.add(id);
+    },
+    async beforeBatch(events, discardRound) {
       if (!grant.paired) return;
       for (const id of new Set(events.map(event => event.round_id))) {
         const key = ticketKey(id);
-        const ticket = JSON.parse(localStorage.getItem(key) ?? 'null');
+        const ticket = readTicket(id);
         if (!ticket) continue;
-        const receipt = await request('/game/away-rounds', 'POST', ticket);
+        let receipt;
+        try {
+          receipt = await request('/game/away-rounds', 'POST', ticket);
+        } catch (error) {
+          if (error.status !== 409 || error.message !== "away_window_expired") throw error;
+          discardRound(id);
+          continue;
+        }
         if (receipt.round_id !== id) throw new Error('inconsistent_round_receipt');
         localStorage.removeItem(key);
       }
@@ -168,7 +198,6 @@ async function launch(status) {
     catch { shellReady = false; }
   }
   document.getElementById('paired-entry').hidden = !grant.paired;
-  const stateKey = prefix + 'synthetic-rounds:' + grant.queue_scope;
   const rounds = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
   function saveState(id) {
     const saved = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
@@ -178,7 +207,8 @@ async function launch(status) {
   function getRound(id) {
     if (grant.paired) {
       const saved = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]')).get(id);
-      if (saved && (!rounds.has(id) || saved.seq > rounds.get(id).seq)) rounds.set(id, saved);
+      const cached = rounds.get(id);
+      if (saved && (!cached || saved.seq > cached.seq || (saved.ended && !cached.ended))) rounds.set(id, saved);
     }
     return rounds.get(id);
   }
@@ -228,7 +258,7 @@ async function launch(status) {
       for (const key of Object.keys(localStorage)) {
         if (key.startsWith(prefix + 'ticket:')) {
           const ticket = JSON.parse(localStorage.getItem(key) ?? 'null');
-          if (ticket && Date.parse(ticket.started_at) + 7 * dayMs <= Date.now()) localStorage.removeItem(key);
+          if (ticket && Date.parse(ticket.started_at) + 7 * dayMs < Date.now()) localStorage.removeItem(key);
         }
         if (key.startsWith(prefix + 'spent:') && localStorage.getItem(key) < shanghaiDate(new Date().toISOString())) {
           localStorage.removeItem(key);
@@ -250,23 +280,23 @@ async function launch(status) {
         await refreshLimits();
       }
       if (!assetUnavailable) {
-        status.textContent = queue.pending() ? '私库事件待送' : '私库已连接 · 流水已同步' +
-          (shellReady ? '' : ' · 离线资源未就绪，请保持联网');
+        status.textContent = (queue.pending() ? '私库事件待送' : '私库已连接 · 流水已同步' +
+          (shellReady ? '' : ' · 离线资源未就绪，请保持联网')) + expiryNotice();
       }
     } catch (error) {
       if (!closed()) {
         try { await refreshLimits(); } catch { /* Keep the last authenticated quota during an outage. */ }
       }
-      if (!closed() && !assetUnavailable) status.textContent = offline
+      if (!closed() && !assetUnavailable) status.textContent = (offline
         ? (grant.paired ? '私库离线 · 已配对设备可按今日额度开普通局' : '私库离线 · 请联网后开新局') +
           (queue.pending() ? ' · ' + queue.pending() + ' 条事件待送' : '')
-        : '私库同步失败 · ' + error.message;
+        : '私库同步失败 · ' + error.message) + expiryNotice();
     }
   }
 
   function emit(localId, event) {
     const state = getRound(localId);
-    if (closed() || !state || state.ended || state.keepUntil <= Date.now()) return;
+    if (closed() || !state || state.ended || state.keepUntil < Date.now()) return;
     const { round } = state;
     const seq = state.seq + 1;
     const envelope = {
@@ -337,7 +367,7 @@ async function launch(status) {
     observationSaveKey: 'synthetic-game:' + grant.queue_scope + ':sudoku-observation',
     canResume: id => {
       const state = getRound(id);
-      return !closed() && state && !state.ended && (state.keepUntil == null || state.keepUntil > Date.now());
+      return !closed() && state && !state.ended && (state.keepUntil == null || state.keepUntil >= Date.now());
     },
     deadline: id => getRound(id)?.deadline,
     quota(game, mode) {

@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { exportPlaySave, importPlaySave, readFamily, serializeFamily } from '../dist/family.js';
 import { privateApi } from '../private/client.js';
+import { dayMs, shanghaiDate } from '../private/events.js';
 import { openStore } from '../private/store.js';
 
 test('family save and one-time transfer keep play state without copying observation streams', () => {
@@ -60,10 +62,14 @@ test('production consent requires retention and paired revocation leaves other g
   } finally { store.db.close(); }
 });
 
-test('production entrypoint bootstraps an empty store, then reads explicit retention on restart', async () => {
+test('production entrypoint persists approved retention and prunes on restart with collection disabled', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'star-sudoku-production-test-'));
   const initializer = join(directory, 'parent.json');
+  const database = join(directory, 'family-production.sqlite');
+  const snapshot = join(directory, 'old-snapshot.sqlite');
   const input = { username: 'fixture-parent', password: 'temporary-fixture-password' };
+  const today = shanghaiDate(new Date().toISOString());
+  const eventsPath = '/events?from=' + today + '&to=' + today;
   await writeFile(initializer, JSON.stringify(input), { mode: 0o600 });
   async function start(settings, work) {
     const child = spawn(process.execPath, ['scripts/private-dev.mjs'], {
@@ -107,8 +113,59 @@ test('production entrypoint bootstraps an empty store, then reads explicit reten
       assert.deepEqual(await api('/policy'), { production: true, retentionDays: 21, collectionEnabled: true });
       const parent = privateApi({ base, token: (await api('/login', 'POST', input)).token });
       const [profile] = await parent('/profiles');
-      assert.equal((await parent('/profiles/' + profile.id + '/consent', 'PUT', { enabled: true })).enabled, true);
+      const path = '/profiles/' + profile.id;
+      assert.equal((await parent(path + '/consent', 'PUT', { enabled: true })).enabled, true);
+      const grant = await parent(path + '/game-session', 'POST');
+      const game = privateApi({ base, token: grant.token });
+      for (const [round_id, kind] of [['shorten', 'sudoku'], ['offline-prune', 'dino-ten'], ['recent', 'egg-delivery']]) {
+        await game('/game/rounds', 'POST', { round_id, game: kind, mode: 'play' });
+        await game('/game/events', 'POST', [{ round_id, event_id: round_id + '-start', seq: 1,
+          phase: 'practice', category: 'play', bank_version: 'fixture-v1', schema_version: 1, event_type: 'start' }]);
+      }
     });
+    assert.deepEqual((await readdir(directory)).sort(), ['family-production.sqlite', 'parent.json']);
+    function age(round, days) {
+      const db = new DatabaseSync(database);
+      try {
+        db.prepare('UPDATE rounds SET started_at_utc = ? WHERE round_id = ?')
+          .run(new Date(Date.now() - days * dayMs).toISOString(), round);
+      } finally { db.close(); }
+    }
+    const parentFor = async base => privateApi({ base,
+      token: (await privateApi({ base })('/login', 'POST', input)).token });
+    const ids = async (parent, path) => (await parent(path + eventsPath)).events.map(row => row.round_id).sort();
+    age('shorten', 10);
+    await start({ PRIVATE_STORE_APPROVED_RETENTION_DAYS: '8' }, async base => {
+      const parent = await parentFor(base);
+      const [profile] = await parent('/profiles');
+      assert.deepEqual(await ids(parent, '/profiles/' + profile.id), ['offline-prune', 'recent']);
+    });
+    // Even if an old copy is present, startup opens only the canonical file.
+    await copyFile(database, snapshot);
+    age('offline-prune', 10);
+    await start({ PRIVATE_STORE_APPROVED_RETENTION_DAYS: undefined }, async base => {
+      const api = privateApi({ base });
+      assert.deepEqual(await api('/policy'), { production: true, retentionDays: 8, collectionEnabled: false });
+      const parent = await parentFor(base);
+      const [profile] = await parent('/profiles');
+      const path = '/profiles/' + profile.id;
+      assert.deepEqual(await ids(parent, path), ['recent']);
+      await assert.rejects(parent(path + '/game-session', 'POST'), { status: 403, message: 'collection_disabled' });
+      await assert.rejects(parent(path + '/paired-device', 'POST', { device_secret: 'a'.repeat(64) }),
+        { status: 403, message: 'collection_disabled' });
+      await parent(path, 'DELETE');
+      await assert.rejects(parent(path + eventsPath), { status: 404 });
+    });
+    await start({ PRIVATE_STORE_APPROVED_RETENTION_DAYS: '21' }, async base => {
+      assert.deepEqual(await privateApi({ base })('/policy'),
+        { production: true, retentionDays: 21, collectionEnabled: true });
+      assert.deepEqual(await (await parentFor(base))('/profiles'), []);
+    });
+    await start({ PRIVATE_STORE_APPROVED_RETENTION_DAYS: undefined }, async base => {
+      assert.deepEqual(await privateApi({ base })('/policy'),
+        { production: true, retentionDays: 21, collectionEnabled: false });
+    });
+    assert.deepEqual((await readdir(directory)).sort(), ['family-production.sqlite', 'old-snapshot.sqlite', 'parent.json']);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

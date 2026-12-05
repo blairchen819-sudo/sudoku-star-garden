@@ -20,7 +20,8 @@ if (policy.production) {
 const policyNote = document.createElement('p');
 policyNote.textContent = policy.collectionEnabled
   ? `开启后，游戏会话将记录题目、作答、时间与昆虫观察反应时。流水保留 ${policy.retentionDays} 天。撤回会停止采集，删除档案会清除现有流水。`
-  : '正式留存方案尚未配置，采集与发放会话均已关闭。';
+  : '采集与发放会话均已关闭。' +
+    (policy.retentionDays == null ? '正式留存方案尚未配置。' : `已有流水仍按批准的 ${policy.retentionDays} 天清理。`);
 $('consent').before(policyNote);
 
 for (const [value, label] of Object.entries(GAME_NAMES)) filters.elements.game.add(new Option(label, value));

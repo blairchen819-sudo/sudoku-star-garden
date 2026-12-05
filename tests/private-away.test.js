@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openStore } from '../private/store.js';
+import { dayMs } from '../private/events.js';
 
 test('away reservations share online quota and settle once on the original Shanghai day', () => {
   let clock = Date.parse('2026-12-05T15:00:00Z');
@@ -31,6 +32,10 @@ test('away reservations share online quota and settle once on the original Shang
     assert.deepEqual(store.redeemAway(game(a), start), { round_id: start.round_id });
     assert.deepEqual(store.redeemAway(game(a), start), { round_id: start.round_id });
     assert.throws(() => store.redeemAway(game(a), { ...start, round_id: 'ui-other' }), { message: 'away_slot_spent' });
+    clock = Date.parse(start.started_at) + 7 * dayMs;
+    assert.deepEqual(store.redeemAway(game(a), start), { round_id: start.round_id });
+    clock++;
+    assert.throws(() => store.redeemAway(game(a), start), { status: 409, message: 'away_window_expired' });
     assert.deepEqual(store.db.prepare('SELECT round_id, start_shanghai_date FROM rounds').all().map(row => ({ ...row })),
       [{ round_id: start.round_id, start_shanghai_date: '2026-12-05' }]);
     store.revokeDevice(parent, profile, a.queue_scope);

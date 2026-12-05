@@ -150,6 +150,47 @@ function memoryStorage() {
   };
 }
 
+test('away expiry uses the original start, includes the exact deadline and preserves later events on retry', async () => {
+  const started = Date.parse('2026-12-05T15:00:00Z');
+  const deadline = started + 7 * dayMs;
+  let now = started + 60_000;
+  const storage = memoryStorage();
+  const scope = 'a'.repeat(64);
+  const deadlines = new Map([['legacy', deadline]]);
+  const discarded = [];
+  const sent = [];
+  let lose = true;
+  const queue = createGameQueue({ storage, scope, expiresAt: new Date(started + 90 * dayMs).toISOString(),
+    clock: () => now, roundKeepUntil: id => deadlines.get(id), onExpiredRound: id => discarded.push(id),
+    async request(path, _, batch) {
+      if (path !== '/game/events') return;
+      sent.push(batch.map(event => event.round_id));
+      if (lose) throw new TypeError('receipt_lost');
+      return { receipts: batch };
+    },
+  });
+  function enqueue(id, keepUntil) {
+    const payload = event(1, { round_id: id, event_id: id });
+    queue.enqueue(payload, { ...roundInput, round_id: id }, { keepUntil });
+  }
+  enqueue('current', deadline);
+  enqueue('legacy');
+  assert.equal(JSON.parse(storage.getItem(storage.key(0))).expires, deadline);
+  now += dayMs;
+  enqueue('new', deadline + dayMs);
+  now = deadline;
+  await assert.rejects(queue.flush(), /receipt_lost/);
+  assert.deepEqual(sent, [['current', 'legacy', 'new']]);
+  assert.equal(queue.pending(), 3);
+  assert.deepEqual(discarded, []);
+  now++;
+  lose = false;
+  assert.deepEqual(await queue.flush(), { sent: 1, revoked: false });
+  assert.deepEqual(sent.at(-1), ['new']);
+  assert.deepEqual(discarded, ['current', 'legacy']);
+  assert.equal(queue.pending(), 0);
+});
+
 test('offline recovery, lost receipt, consent revocation, profile deletion and restart', async t => {
   const { parents: [alpha, beta], profiles: [a, b], client, store, file, clock } = await fixture(t);
   const path = route(a);

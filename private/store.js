@@ -43,12 +43,25 @@ export function openStore(filename, clock = Date.now, { production = false, rete
     }
   }
 
+  const approvedDays = () => get('SELECT approved_days FROM retention_policy WHERE singleton = 1')?.approved_days ?? null;
+  const pruneRounds = days => {
+    if (days !== null) run('DELETE FROM rounds WHERE started_at_utc < ?', iso(clock() - days * dayMs));
+  };
+  if (production && collectionEnabled) {
+    transaction(() => {
+      pruneRounds(Math.min(approvedDays() ?? retentionDays, retentionDays));
+      run(`INSERT INTO retention_policy VALUES (1, ?)
+        ON CONFLICT(singleton) DO UPDATE SET approved_days = excluded.approved_days`, retentionDays);
+    });
+  }
+  if (production) retentionDays = approvedDays();
+
   function prune() {
     transaction(() => {
       run('DELETE FROM sessions WHERE expires_at <= ?', now());
       run('DELETE FROM revoked_devices WHERE expires_at <= ?', now());
       run('DELETE FROM away_slots WHERE day < ?', shanghaiDate(iso(clock() - 8 * dayMs)));
-      if (collectionEnabled) run('DELETE FROM rounds WHERE started_at_utc < ?', iso(clock() - retentionDays * dayMs));
+      pruneRounds(production ? approvedDays() : retentionDays);
     });
   }
 
@@ -242,9 +255,11 @@ export function openStore(filename, clock = Date.now, { production = false, rete
       const slot = get('SELECT * FROM away_slots WHERE token_hash = ? AND slot_id = ? AND epoch = ?',
         session.token_hash, body.slot_id, session.epoch);
       requireThat(slot, 'away_slot_unknown', 409);
+      const redeemedAt = clock();
+      const startedAt = Date.parse(body.started_at);
       requireThat(shanghaiDate(body.started_at) === slot.day && body.started_at >= slot.issued_at &&
-        slot.day <= shanghaiDate(now()) && Date.parse(body.started_at) <= clock() + 60_000 &&
-        Date.parse(body.started_at) >= clock() - 7 * dayMs, 'away_start_outside_window', 409);
+        slot.day <= shanghaiDate(iso(redeemedAt)) && startedAt <= redeemedAt + 60_000, 'away_start_outside_window', 409);
+      requireThat(startedAt >= redeemedAt - 7 * dayMs, 'away_window_expired', 409);
       const ticket = JSON.stringify([body.round_id, body.started_at, body.duration_ms ?? null]);
       if (slot.ticket) {
         requireThat(slot.ticket === ticket, 'away_slot_spent', 409);

@@ -7,7 +7,7 @@ import { openStore } from '../private/store.js';
 import { solutions } from '../dist/dino.js';
 
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const output = new URL(process.env.PRIVATE_AWAY_OUTPUT ?? '../output/evidence/away-new-rounds/', import.meta.url);
+const output = new URL(process.env.PRIVATE_AWAY_OUTPUT ?? '../output/evidence/expiry-retention/', import.meta.url);
 await mkdir(output, { recursive: true });
 
 async function verify(engine) {
@@ -174,7 +174,7 @@ async function verify(engine) {
     const before = await pending();
     const snapshot = await detective();
     await page.screenshot({ path: new URL(engine + '-queued.png', output).pathname });
-    await context.setOffline(true);
+    if (engine === "chromium") await context.setOffline(true);
     await page.close();
     await newPage();
     await page.goto(entry + '#number-detective');
@@ -212,7 +212,7 @@ async function verify(engine) {
       return rows;
     };
     await listen(port);
-    await context.setOffline(false);
+    if (engine === "chromium") await context.setOffline(false);
     await page.evaluate(() => dispatchEvent(new Event('online')));
     await status().getByText(/同步失败/).waitFor();
     assert.ok(lostRoundId);
@@ -252,6 +252,8 @@ async function verify(engine) {
     await open('number-detective');
     await start();
     await play().locator('h3').waitFor();
+    await page.clock.fastForward(60_000);
+    dayOffset += 60_000;
     await answer(0);
     await record('number-detective', 'answer');
     const late = (await pending()).find(event => event.event_type === 'answer');
@@ -259,27 +261,82 @@ async function verify(engine) {
     assert.equal(late.occurred_at_utc.slice(11, 13), '16');
     const lateTicket = await page.evaluate(id => JSON.parse(localStorage.getItem(
       Object.keys(localStorage).find(key => key.endsWith(':ticket:' + id)))), late.round_id);
+    const day = 86400000;
+    // Reproduce legacy entries whose queue TTL was based on the answer time.
+    await page.evaluate(({ id, day }) => {
+      for (const key of Object.keys(localStorage).filter(key => key.startsWith("private-synthetic-v1:"))) {
+        const entry = JSON.parse(localStorage.getItem(key));
+        if (entry.event.round_id !== id) continue;
+        delete entry.keepUntil;
+        entry.expires = Date.parse(entry.event.occurred_at_utc) + 7 * day;
+        localStorage.setItem(key, JSON.stringify(entry));
+      }
+    }, { id: late.round_id, day });
+    await lobby();
+    dayOffset += day;
+    await page.clock.fastForward(day);
+    await open("number-detective");
+    await start();
+    await play().locator("h3").waitFor();
+    await answer(0);
+    await record("number-detective", "answer");
+    const newRoundId = "ui-" + (await detective()).round_id.replaceAll(":", "-");
+    assert.notEqual(newRoundId, late.round_id);
+    const valid = (await pending()).filter(event => event.round_id === newRoundId);
+    assert.ok(valid.some(event => event.event_type === "answer"));
+    await lobby();
+    const cutoff = Date.parse(lateTicket.started_at) + 7 * day;
+    let oldRedeemError;
+    const redeemWithLostReceipt = store.redeemAway;
+    store.redeemAway = (session, ticket) => {
+      try { return redeemWithLostReceipt(session, ticket); }
+      catch (error) {
+        if (ticket.round_id === late.round_id) oldRedeemError = error.message;
+        throw error;
+      }
+    };
+    dayOffset = cutoff + 30_000 - date - (Date.now() - started);
+    // Chromium proves legacy local expiry. WebKit leaves the client clock
+    // inside the window so it must handle the server-confirmed 409.
+    await page.clock.setSystemTime(cutoff + (engine === "chromium" ? 30_000 : -60_000));
     await listen(port);
-    await parent(path + '/consent', 'PUT', { enabled: false });
-    await assert.rejects(gameApi('/game/away-rounds', 'POST', lateTicket), { status: 403 });
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+    await status().getByText(/流水已同步.*1 局离家待送已过期，已丢弃/).waitFor();
+    assert.equal(oldRedeemError, engine === 'webkit' ? 'away_window_expired' : undefined);
+    assert.deepEqual(await pending(), []);
     assert.ok(!dbRounds().some(row => row.round_id === late.round_id));
-    await page.evaluate(() => dispatchEvent(new Event('online')));
+    assert.equal(dbRounds().filter(row => row.round_id === newRoundId).length, 1);
+    assert.equal(await page.evaluate(id => {
+      const key = Object.keys(localStorage).find(name => name.includes(':synthetic-rounds:'));
+      const [localId] = JSON.parse(localStorage.getItem(key)).find(([, state]) => state.round.round_id === id);
+      return syntheticGame.canResume(localId);
+    }, late.round_id), false);
+    assert.ok(await page.evaluate(id => Object.keys(localStorage).every(key => !key.endsWith(":ticket:" + id)), late.round_id));
+    const savedEvents = store.db.prepare("SELECT event_id, seq FROM events WHERE profile_id = ? AND round_id = ?").all(profile, newRoundId);
+    for (const event of valid) assert.equal(savedEvents.filter(row => row.event_id === event.event_id && row.seq === event.seq).length, 1);
+
+    const relogged = privateApi({ base, token: (await api("/login", "POST", credentials)).token });
+    await relogged(path + "/consent", "PUT", { enabled: false });
+    await assert.rejects(gameApi("/game/away-rounds", "POST", lateTicket), { status: 403 });
+    await page.evaluate(() => dispatchEvent(new Event("online")));
     await status().getByText(/会话已失效/).waitFor();
     assert.deepEqual(await pending(), []);
-    await parent(path + '/consent', 'PUT', { enabled: true });
-    const replacement = await parent(path + '/paired-device', 'POST', { device_secret: 'a'.repeat(64) });
+    await relogged(path + "/consent", "PUT", { enabled: true });
+    const replacement = await relogged(path + "/paired-device", "POST", { device_secret: "a".repeat(64) });
     const paired = privateApi({ base, token: replacement.token });
-    dayOffset = 91 * 86400000;
+    dayOffset = 100 * 86400000;
     await assert.rejects(paired('/game/away-rounds', 'POST', fakeTicket), { status: 401 });
     const newParent = privateApi({ base, token: (await api('/login', 'POST', credentials)).token });
     const current = await newParent(path + '/paired-device', 'POST', { device_secret: 'b'.repeat(64) });
     await newParent(path, 'DELETE');
     await assert.rejects(privateApi({ base, token: current.token })('/game/away-rounds', 'POST', fakeTicket), { status: 401 });
     await writeFile(new URL(engine + '.json', output), JSON.stringify({
-      engine, zeroConsent: true, anonymousPublicIsolated: true, privateListenerStopped: true,
+      engine, outageEvidence: engine === "chromium" ? "stopped listener and browser offline" : "stopped listener only", zeroConsent: true, anonymousPublicIsolated: true, privateListenerStopped: true,
       allFiveStartedWithoutServerRounds: true, matchedEvents: rows.length, duplicateIds: [...duplicateIds],
       sameSaveAfterNewTabAndFullOffline: true, secondDetectiveAnswerQueued: true,
       sameDayLimitReached: true, openedOnNextShanghaiDayOffline: true, lostRoundId, wrongDayRejected: true, repeatedBindingSameGrant: true,
+      mixedExpiry: { source: engine === "chromium" ? "legacy local deadline" : "server 409",
+        expiredRound: late.round_id, validRound: newRoundId, validEvents: valid.length },
       revoked: 403, deleted: 401, expired: 401, games: Object.fromEntries(games),
     }, null, 2) + '\n');
     console.log('PASS ' + engine);

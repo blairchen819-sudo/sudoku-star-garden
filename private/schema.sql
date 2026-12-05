@@ -2,6 +2,11 @@ PRAGMA foreign_keys = ON;
 PRAGMA secure_delete = ON;
 PRAGMA busy_timeout = 5000;
 
+CREATE TABLE IF NOT EXISTS retention_policy (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  approved_days INTEGER NOT NULL CHECK (approved_days BETWEEN 8 AND 365)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS families (
   id TEXT PRIMARY KEY,
   username TEXT UNIQUE NOT NULL,
