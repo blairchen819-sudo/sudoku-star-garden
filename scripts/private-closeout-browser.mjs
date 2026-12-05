@@ -6,7 +6,7 @@ import { roles, seedSynthetic } from '../private/seed.js';
 import { privateServer } from '../private/server.js';
 import { openStore } from '../private/store.js';
 import { solutions } from '../dist/dino.js';
-import { readFamily, FAMILY_SAVE_KEY } from '../dist/family.js';
+import { readFamily, remainingStarts, FAMILY_SAVE_KEY } from '../dist/family.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -88,6 +88,12 @@ try {
   assert.match(await byId('private-status').innerText(), /请从家长私库/);
   await login(roles[0]);
   assert.ok(await byId('launch').isDisabled());
+  await page.goto(base + '/play/');
+  await byId('private-status').getByText('请从家长私库发游戏会话。').waitFor();
+  assert.equal(await byId('private-shell').isHidden(), true);
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('private-synthetic-v1:'))), false);
+  assert.deepEqual((await privateRows()).events, []);
+  await login(roles[0]);
   await grant();
   assert.equal(await page.locator('#lobby a:visible').count(), 5);
   await sudoku();
@@ -172,7 +178,7 @@ try {
   await button('开始正式一局').click();
   await page.locator('[data-signal="go"]').waitFor();
   await button('点昆虫').dispatchEvent('click');
-  await page.clock.runFor(1800);
+  await page.locator('[data-signal=""]').waitFor();
   await button('结束本局').click();
   await back();
 
@@ -253,7 +259,9 @@ try {
   for (const source of ['egg-delivery', 'insect-light', 'number-detective']) {
     recordCompletion(legacy.rewards, source, 10, now, source);
   }
-  await page.addInitScript(({ key, legacy }) => localStorage.setItem(key, JSON.stringify(legacy)), { key: FAMILY_SAVE_KEY, legacy });
+  await page.addInitScript(({ key, legacy }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(legacy));
+  }, { key: FAMILY_SAVE_KEY, legacy });
   await page.goto(publicHost);
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).protection, FAMILY_SAVE_KEY);
   const migrated = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), FAMILY_SAVE_KEY);
@@ -265,8 +273,30 @@ try {
   assert.ok(await byId('reward-content').getByText('可兑换余额 680 分').isVisible());
   await byId('reward-close').click();
   await sudoku();
+  await back();
+  await open('number-detective');
+  await byId('new-game-mode').selectOption('practice');
+  await start();
+  await page.locator('.edu-controls button').first().click();
+  await context.setOffline(true);
+  for (let index = 0; index < 2; index++) await page.locator('.edu-controls button').first().click();
+  await page.getByText(/本局完成，获得 \d+ 分。/).waitFor();
+  const readPublicSave = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), FAMILY_SAVE_KEY);
+  const offlineSave = await readPublicSave();
+  const round = offlineSave.protection.rounds.find(row => row.game === 'number-detective');
+  assert.equal(round.end_reason, 'completed');
+  const earned = state => Object.values(state.rewards.months).flatMap(month => month.completions)
+    .filter(entry => entry.roundId === round.round_id);
+  assert.equal(earned(offlineSave).length, 1);
+  await context.setOffline(false);
+  await page.reload();
+  const onlineSave = await readPublicSave();
+  assert.deepEqual(onlineSave.rewards, offlineSave.rewards);
+  assert.deepEqual(remainingStarts(onlineSave, 'number-detective', now), remainingStarts(offlineSave, 'number-detective', now));
+  assert.equal(onlineSave.protection.rounds.filter(row => row.round_id === round.round_id).length, 1);
   assert.deepEqual(publicPrivateRequests, []);
-  evidence.migration = { legacy: 650, newGameCredits: 30, before: 680, after: 680, labels, publicPrivateRequests };
+  evidence.migration = { legacy: 650, newGameCredits: 30, before: 680, after: 680, labels, publicPrivateRequests,
+    offlineCompletionCreditsAfterReload: earned(onlineSave).length, networkChangePreservedLocalQuota: true };
   assert.deepEqual(errors, []);
   const directory = new URL(process.env.PRIVATE_CLOSEOUT_OUTPUT ?? '../output/evidence/closeout/', import.meta.url);
   await mkdir(directory, { recursive: true });

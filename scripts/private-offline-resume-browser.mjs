@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { get as httpGet } from "node:http";
+import { get as httpsGet } from "node:https";
+import { checkServerIdentity } from 'node:tls';
 import { once } from 'node:events';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { privateApi } from '../private/client.js';
 import { privateServer } from '../private/server.js';
 import { roles, seedSynthetic } from '../private/seed.js';
@@ -8,7 +11,12 @@ import { openStore } from '../private/store.js';
 import { solutions } from '../dist/dino.js';
 
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const directory = new URL('../output/evidence/offline-resume/', import.meta.url);
+const directory = new URL(process.env.PRIVATE_OFFLINE_OUTPUT ?? '../output/evidence/offline-resume/', import.meta.url);
+const bindHost = process.env.PRIVATE_STORE_HOST ?? '127.0.0.1';
+const tls = process.env.PRIVATE_STORE_TLS_CERT ? {
+  cert: await readFile(process.env.PRIVATE_STORE_TLS_CERT),
+  key: await readFile(process.env.PRIVATE_STORE_TLS_KEY),
+} : undefined;
 const fixedTime = Date.parse('2026-12-05T15:55:00Z');
 const date = '?from=2026-12-05&to=2026-12-06';
 const game = 'number-detective';
@@ -28,9 +36,9 @@ async function verify(engine) {
     for (const row of receipts) if (row.duplicate) replayed.add(row.event_id);
     return receipts;
   };
-  const server = privateServer(store);
+  const server = privateServer(store, { host: bindHost, tls });
   async function listen(port) {
-    server.listen(port, '127.0.0.1');
+    server.listen(port, bindHost);
     await once(server, 'listening');
   }
   async function stop() {
@@ -41,13 +49,21 @@ async function verify(engine) {
   }
   await listen(0);
   const { port } = server.address();
-  const base = 'http://127.0.0.1:' + port;
-  const browser = await playwright[engine].launch({ headless: true });
+  const base = (tls ? 'https://' : 'http://') + bindHost + ':' + port;
+  const spki = process.env.PRIVATE_TEST_TLS_SPKI;
+  const browser = await playwright[engine].launch({
+    headless: true,
+    ...(spki && engine === 'chromium' ? { args: ['--ignore-certificate-errors-spki-list=' + spki] } : {}),
+  });
   const context = await browser.newContext();
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const errors = [];
   const offlineDiagnostics = [];
+  const requests = [];
+  context.on('request', request => requests.push({
+    url: request.url(), method: request.method(), hasAuthorization: Boolean(request.headers().authorization),
+  }));
   page.on('pageerror', error => {
     // WebKit can report a failed offline fetch after the listener restarts.
     if (engine === 'webkit' &&
@@ -96,15 +112,14 @@ async function verify(engine) {
     await button('发游戏会话并进入大厅').click();
     await online();
   }
-  async function disconnect() {
-    if (engine === 'chromium') await context.setOffline(true);
+  async function disconnect({ internet = false } = {}) {
+    if (!internet && engine === 'chromium') await context.setOffline(true);
     await stop();
     await assert.rejects(fetch(base + '/play/'));
   }
   async function reconnect() {
     await listen(port);
     if (engine === 'chromium') await context.setOffline(false);
-    await page.evaluate(() => dispatchEvent(new Event('online')));
   }
   async function startDetective() {
     await open(game);
@@ -112,8 +127,37 @@ async function verify(engine) {
     await page.locator('#new-game-options button').click();
     await play.locator('h3').waitFor();
   }
+  async function replayPending() {
+    const queued = await pending();
+    assert.ok(queued.length);
+    const ids = new Set(queued.map(row => row.event_id));
+    await reconnect();
+    await online();
+    const delivered = (await events()).filter(row => ids.has(row.event_id));
+    assert.equal(delivered.length, queued.length);
+    for (const row of delivered) {
+      const original = queued.find(event => event.event_id === row.event_id);
+      assert.equal(row.round_id, original.round_id);
+      assert.equal(row.seq, original.seq);
+      assert.equal(row.gap_before, 0);
+    }
+    return delivered;
+  }
   try {
     await enter(0);
+    assert.equal(await page.evaluate(() => isSecureContext), true);
+    for (const headers of [{ Host: 'outside.invalid:' + port }, { Origin: 'https://outside.invalid' },
+      { 'Sec-Fetch-Site': 'cross-site' }, { Origin: (tls ? 'http://' : 'https://') + bindHost + ':' + port }]) {
+      const response = await new Promise((resolve, reject) => {
+        (tls ? httpsGet : httpGet)(base, { headers,
+          ...(tls ? { checkServerIdentity: (_, cert) => checkServerIdentity(bindHost, cert) } : {}),
+        }, result => {
+          result.resume();
+          resolve(result.statusCode);
+        }).on("error", reject);
+      });
+      assert.equal(response, 403, JSON.stringify(headers));
+    }
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     const cached = await page.evaluate(async () => {
       const keys = await caches.keys();
@@ -132,6 +176,27 @@ async function verify(engine) {
     assert.equal(original.snapshot.index, 1);
     const serverRound = store.db.prepare('SELECT deadline_utc FROM rounds WHERE round_id = ?').get(stream);
     assert.equal(original.deadline, Date.parse(serverRound.deadline_utc));
+    await disconnect({ internet: true });
+    assert.equal(await page.evaluate(() => navigator.onLine), true);
+    const publicUrl = 'https://nx-public.test/';
+    await context.route(publicUrl + '**', async route => {
+      const path = new URL(route.request().url()).pathname.slice(1) || 'index.html';
+      await route.fulfill({ path: new URL('../dist/' + path, import.meta.url).pathname });
+    });
+    const publicPage = await context.newPage();
+    const requestStart = requests.length;
+    await publicPage.goto(publicUrl);
+    await publicPage.locator('#lobby a[href="#sudoku"]').click();
+    await publicPage.locator('#sudoku-start').click();
+    await publicPage.locator('#board .cell:not(.fixed)').first().waitFor();
+    assert.deepEqual(await publicPage.evaluate(() => ({
+      grant: sessionStorage.getItem('synthetic-game-grant'),
+      hasPrivateQueue: Object.keys(localStorage).some(key => key.startsWith('private-synthetic-v1:')),
+    })), { grant: null, hasPrivateQueue: false });
+    assert.ok(requests.slice(requestStart).filter(row => row.url.startsWith(publicUrl)).length > 4);
+    await publicPage.waitForLoadState('networkidle');
+    await context.unrouteAll({ behavior: 'wait' });
+    await publicPage.close();
     await disconnect();
     await page.reload();
     if (engine === 'chromium') assert.equal(await page.evaluate(() => navigator.onLine), false);
@@ -175,6 +240,8 @@ async function verify(engine) {
     assert.equal((await pending()).length, 0);
     assert.deepEqual([...replayed].sort(), offlineEvents.map(event => event.event_id).sort());
     assert.equal((await events()).filter(row => row.round_id === stream && row.event_type === 'present').length, 3);
+    const sequence = (await events()).filter(row => row.round_id === stream).map(row => row.seq).sort((a, b) => a - b);
+    assert.deepEqual(sequence, sequence.map((_, index) => index + 1));
 
     await disconnect();
     await page.clock.fastForward(121000);
@@ -186,8 +253,7 @@ async function verify(engine) {
     assert.equal(expired.end_reason, 'timeout');
     assert.equal(expired.events.filter(event => event.event_type === 'item_interrupted').length, 1);
     assert.equal(expired.events.filter(event => event.event_type === 'answer').length, 2);
-    await reconnect();
-    await online();
+    await replayPending();
     const settled = (await events()).filter(row => row.round_id === stream);
     assert.equal(settled.filter(row => row.event_type === 'end' && row.end_reason === 'timeout').length, 1);
     assert.equal(settled.filter(row => row.outcome === 'interrupted' && row.event_type === 'answer').length, 1);
@@ -228,8 +294,8 @@ async function verify(engine) {
     await play.getByRole('button', { name: direction[hiddenRoute.plan.route.steps[0]], exact: true }).click();
     await play.getByText('走对一步。', { exact: true }).waitFor();
     assert.equal(await play.locator('.edu-route-cell').count(), 0);
-    await reconnect();
-    await online();
+    const eggRows = await replayPending();
+    assert.ok(eggRows.some(row => row.game === 'egg-delivery' && row.shanghai_date === '2026-12-06'));
 
     await page.locator('#choose-lobby').click();
     await open('sudoku');
@@ -255,6 +321,31 @@ async function verify(engine) {
     const sudokuStream = (await events()).filter(row => row.round_id === 'ui-' + observedBoard.id);
     assert.equal(sudokuStream.filter(row => row.event_type === 'present').length, 1);
     assert.equal(sudokuStream.filter(row => row.event_type === 'edit').length, 2);
+
+    await page.locator('#choose-lobby').click();
+    await open('insect-light');
+    await page.locator('#new-game-mode').selectOption('observation');
+    await page.locator('#new-game-options button').click();
+    await button('点昆虫').click();
+    await button('我会等一等').click();
+    await button('开始正式一局').click();
+    await play.locator('[data-signal="go"]').waitFor();
+    await page.clock.pauseAt(100 + await page.evaluate(() => Date.now()));
+    await online();
+    await disconnect();
+    await button('点昆虫').dispatchEvent('click');
+    await page.waitForFunction(key => {
+      const row = JSON.parse(localStorage.getItem(syntheticGame.savePrefix + key)).protection.rounds
+        .findLast(round => round.game === 'insect-light');
+      return row?.snapshot?.active?.tapped === true;
+    }, saveKey);
+    await page.clock.resume();
+    await play.locator('[data-signal=""]').waitFor();
+    await button('结束本局').click();
+    await play.getByText('本局已中断。', { exact: true }).waitFor();
+    const insectRows = await replayPending();
+    assert.ok(insectRows.some(row => row.event_type === 'answer' && row.details?.clicked && row.details?.opportunity),
+      JSON.stringify(insectRows.map(row => ({ type: row.event_type, outcome: row.outcome, details: row.details }))));
 
     await page.locator('#choose-lobby').click();
     await open('dino');
@@ -283,6 +374,12 @@ async function verify(engine) {
     await page.getByText('请联网后继续分配未见观察题。', { exact: true }).waitFor();
     assert.equal((await save()).dino.run.questions.length, 1);
     assert.equal((await pending()).filter(event => event.event_type === 'answer').length, 1);
+    const dinoRows = await replayPending();
+    assert.ok(dinoRows.some(row => row.game === 'dino-ten' && row.event_type === 'answer'));
+    await disconnect();
+    await page.locator('#dino-finish').click();
+    await page.waitForFunction(() => Object.keys(localStorage).some(key =>
+      key.startsWith('private-synthetic-v1:') && JSON.parse(localStorage.getItem(key)).event.event_type === 'end'));
     await listen(port);
     // Withdraw while the game still has undelivered actions.
     await parents[0](profile(0) + '/consent', 'PUT', { enabled: false });
@@ -323,17 +420,39 @@ async function verify(engine) {
     await reconnect();
     await page.reload();
     await online();
+    // A browser may satisfy the module import from its own module cache.
+    assert.equal(await page.evaluate(async () => (await fetch('/play/game.js')).ok), true);
     assert.equal(await page.evaluate(async () => {
       const [key] = (await caches.keys()).filter(name => name.startsWith('star-garden-private-shell:'));
       return (await (await caches.open(key)).match('/play/game.js'))?.ok;
     }), true);
+    await startDetective();
+    await online();
+    await disconnect();
+    await answer(0);
+    assert.ok((await pending()).length > 0);
+    await listen(port);
+    await parents[1](profile(1), 'DELETE');
+    if (engine === 'chromium') await context.setOffline(false);
+    await status.getByText('会话已失效，请返回家长私库。', { exact: true }).waitFor();
+    assert.deepEqual(await pending(), []);
+    assert.ok(requests.every(row => row.url.startsWith(base + '/') || row.url.startsWith(publicUrl)));
+    const authorized = requests.filter(row => row.hasAuthorization);
+    assert.ok(authorized.length && authorized.every(row => row.url.startsWith(base + '/api/')));
+    assert.ok(requests.every(row => !new URL(row.url).searchParams.has('token')));
     assert.deepEqual(errors, []);
+    const dates = [...new Set((await events()).map(row => row.shanghai_date))].sort();
+    assert.deepEqual(dates, ['2026-12-05', '2026-12-06']);
     const evidence = {
-      engine, disconnection: engine === 'chromium' ? 'Browser offline and private listener stopped' : 'Private listener stopped',
+      engine, origin: base, publicPlayableWithoutPrivateOrigin: true,
+      disconnection: 'Private listener stopped while browser online, then full browser offline in Chromium',
       cachedPaths: cached, sameRoundQuestionConditionDeadline: true, noAnonymousAccess: true, noOfflineNewRound: true,
       offlineEventIds: offlineEvents.map(event => event.event_id), replayedDuplicateIds: [...replayed],
       timeoutInterruptionDelivered: true, hiddenRouteStaysHidden: true, dinoAnsweredOfflineAndNextBlocked: true,
       sudokuObservationResumedWithoutDuplicatePresentation: true,
+      offlineReplayAcrossFiveGames: true, insectOfflineEvents: insectRows.length, dinoOfflineEvents: dinoRows.length,
+      dates,
+      deletedGrantAndQueueCleared: true, credentialsSameOriginOnly: true,
       expiredGrantDenied: true, revokedGrantAndQueueCleared: true, crossFamilyAttachAndQuery: 404,
       missingRequiredAssetWaitsForNetworkAndRecovers: true,
       offlineDiagnostics,

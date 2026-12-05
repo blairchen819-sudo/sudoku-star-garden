@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'none'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#fff9ed">
   <title>星星数独</title>
@@ -37,6 +37,7 @@
       <a href="#number-detective"><strong>数字小侦探</strong><small data-quota="number-detective"></small></a>
     </nav>
     <p class="lobby-note">每日次数按开局时的北京时间计算。</p>
+    <p id="public-offline-status" class="lobby-note" role="status" hidden>首次打开需要联网。请等到离线游戏文件就绪，再断网继续。</p>
   </main>
   <main id="new-game" hidden>
     <div class="intro"><h1 id="new-game-title"></h1></div>

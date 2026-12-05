@@ -1,6 +1,9 @@
-import { createServer } from 'node:http';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { readFileSync, readFile } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { BlockList, isIPv4 } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import { RequestError, requireThat } from './events.js';
 
 const contentTypes = {
@@ -90,18 +93,48 @@ async function readBody(req) {
   }
 }
 
-export function privateServer(store) {
+export function privateListener(host = '127.0.0.1') {
+  const peers = new BlockList();
+  if (host === '127.0.0.1') {
+    peers.addAddress(host);
+    return peers;
+  }
+  const octets = host.split('.').map(Number);
+  const [a, b] = octets;
+  const privateBits = a === 10 ? 8 : a === 172 && b >= 16 && b <= 31 ? 12 : a === 192 && b === 168 ? 16 : 0;
+  const address = Object.values(networkInterfaces()).flat().find(entry => entry.address === host && !entry.internal);
+  if (!isIPv4(host) || !privateBits || !address?.cidr) throw new Error('Bind to 127.0.0.1 or an assigned private IPv4 LAN address');
+  const bits = Number(address.cidr.split('/')[1]);
+  if (!Number.isInteger(bits) || bits < privateBits || bits > 32) throw new Error('Invalid private interface subnet');
+  const network = octets.map((value, index) => {
+    const count = Math.max(0, Math.min(8, bits - index * 8));
+    return value & (256 - 2 ** (8 - count));
+  }).join('.');
+  peers.addSubnet(network, bits);
+  return peers;
+}
+
+export function privateServer(store, { host = '127.0.0.1', tls } = {}) {
+  const peers = privateListener(host);
   const shell = offlineShell();
-  const server = createServer(async (req, res) => {
+  const scheme = tls ? 'https://' : 'http://';
+  const handle = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     try {
-      const host = '127.0.0.1:' + server.address().port;
-      requireThat(req.headers.host === host && (!req.headers.origin || req.headers.origin === 'http://' + host),
-        'loopback_origin_required', 403);
-      const url = new URL(req.url, 'http://' + host);
+      const port = server.address().port;
+      const authority = host + (port === (tls ? 443 : 80) ? '' : ':' + port);
+      const origin = scheme + authority;
+      requireThat(req.socket.localAddress === host && isIPv4(req.socket.remoteAddress) &&
+        peers.check(req.socket.remoteAddress) && req.headers.host === authority &&
+        (req.headers.origin === undefined || req.headers.origin === origin) &&
+        (!req.headers['sec-fetch-site'] || ['same-origin', 'none'].includes(req.headers['sec-fetch-site'])),
+      host === '127.0.0.1' ? 'loopback_origin_required' : 'lan_origin_required', 403);
+      const url = new URL(req.url, origin);
+      requireThat(url.origin === origin, 'invalid_request_target');
       if (req.method === 'GET' && url.pathname === '/play/offline-worker.js') {
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
         res.end(shell.worker);
@@ -161,6 +194,7 @@ export function privateServer(store) {
       res.statusCode = error instanceof RequestError ? error.status : 500;
       res.end(JSON.stringify({ error: error instanceof RequestError ? error.message : 'internal_error' }));
     }
-  });
+  };
+  const server = tls ? createHttpsServer(tls, handle) : createHttpServer(handle);
   return server;
 }

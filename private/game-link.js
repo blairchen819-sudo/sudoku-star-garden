@@ -90,6 +90,10 @@ async function prepareOfflineShell() {
 }
 
 async function launch(status) {
+  if (!globalThis.isSecureContext) {
+    status.textContent = '局域网私库游戏需要设备信任的 HTTPS，才可在此设备保存并续传流水。';
+    return;
+  }
   const grant = JSON.parse(sessionStorage.getItem(grantKey) ?? 'null');
   if (!grant) {
     status.textContent = '请从家长私库发游戏会话。';

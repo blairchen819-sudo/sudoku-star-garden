@@ -1,3 +1,5 @@
+import { DINO_CARD_POOL } from './dino-album.js';
+
 export const DAILY_LIMIT = 3;
 export const OBSERVATION_LIMIT = 1;
 export const MODES = Object.freeze(['practice', 'observation']);
@@ -93,16 +95,33 @@ export function gameFrame(root, title, onExit) {
   return { status, body, exit };
 }
 
-// The public game shell can reopen a saved round after a real connection loss.
+
+// Keep the existing worker script URL so installed public tabs can update in place.
 export function prepareOfflineGames() {
-  if (!navigator.serviceWorker) return;
-  void navigator.serviceWorker.register(new URL('./games-common.js', import.meta.url), { type: 'module' })
-    .catch(() => { /* Online play and its local saves remain available. */ });
+  const status = document.getElementById('public-offline-status');
+  const worker = navigator.serviceWorker;
+  if (!status) return;
+  const script = new URL('./games-common.js', import.meta.url).href;
+  status.hidden = false;
+  if (!worker) return;
+  const checkController = () => {
+    if (worker.controller?.scriptURL === script) worker.controller.postMessage('public-offline-status');
+  };
+  worker.addEventListener('message', ({ data, source }) => {
+    if (source === worker.controller && data === 'public-offline-ready') {
+      status.textContent = '离线游戏文件已就绪。此浏览器保留游戏文件和存档时，断网可以刷新并继续。首次打开需要联网。';
+    }
+  });
+  worker.addEventListener('controllerchange', checkController);
+  checkController();
+  void worker.register(script, { type: 'module', updateViaCache: 'none' })
+    .catch(() => { /* The initial message explains the online requirement. */ });
 }
 
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
-  const cacheName = 'star-garden-offline-v1:' + scope;
+  const cachePrefix = 'star-garden-offline-';
+  const cacheName = cachePrefix + 'v2:' + scope;
   const paths = [
     'index.html', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
@@ -112,30 +131,89 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
     ...[
       'manifest', 'membership', 'membership6-new', 'warmup', 'easy', 'medium', 'hard',
       'easy6', 'medium6', 'hard6', 'easy6-new', 'medium6-new', 'hard6-new',
-      'dino-two', 'dino-three', 'dino-two-ext', 'dino-three-ext',
+      'dino-two', 'dino-three', 'dino-wide', 'dino-two-ext', 'dino-three-ext',
       'dino-two-observe', 'dino-three-observe', 'egg-routes', 'insect-sequences', 'detective-questions',
     ].map(name => `library/${name}.js`),
+    ...[...DINO_CARD_POOL.shared, ...DINO_CARD_POOL.exclusive].flatMap(id => [
+      `media/dino/${id}.webp`, `media/dino/voice/${id}.mp3`,
+    ]),
   ];
   const assets = new Set(paths.map(path => new URL(path, scope).href));
-  // Also cache the optional shared dinosaur bank when that catalog is present.
-  const wideBank = new URL('library/dino-wide.js', scope).href;
+  const index = new URL('index.html', scope).href;
+  const mime = {
+    html: /^text\/html$/, css: /^text\/css$/, js: /^(text|application)\/javascript$/,
+    webp: /^image\/webp$/, mp3: /^audio\/mpeg$/,
+  };
+
+  async function fetchAsset(url) {
+    const response = await fetch(url, { credentials: 'omit', redirect: 'error', cache: 'reload' });
+    const type = response.headers.get('Content-Type')?.split(';')[0];
+    if (response.status !== 200 || !mime[url.split('.').at(-1)].test(type) ||
+        (url === index && !(await response.clone().text()).includes('id="public-offline-status"'))) {
+      throw new Error('Invalid public game asset: ' + url);
+    }
+    return response;
+  }
+
   self.addEventListener('install', event => event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
-    await cache.addAll([...assets].map(url => new Request(url, { cache: 'reload' })));
-    await cache.add(wideBank).catch(() => {});
-    await self.skipWaiting();
+    try {
+      const writes = await Promise.allSettled([...assets].map(async url => cache.put(url, await fetchAsset(url))));
+      for (const result of writes) if (result.status === 'rejected') throw result.reason;
+    } catch (error) {
+      await caches.delete(cacheName);
+      throw error;
+    }
   })()));
-  self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+
+  self.addEventListener('activate', event => event.waitUntil((async () => {
+    for (const name of await caches.keys()) {
+      if (name.startsWith(cachePrefix) && name.slice(name.indexOf(':') + 1) === scope && name !== cacheName) {
+        await caches.delete(name);
+      }
+    }
+    await self.clients.claim();
+  })()));
+
+  self.addEventListener('message', event => {
+    if (event.data !== 'public-offline-status') return;
+    event.waitUntil((async () => {
+      const cache = await caches.open(cacheName);
+      if ((await cache.keys()).length === assets.size) event.source?.postMessage('public-offline-ready');
+    })());
+  });
+
   self.addEventListener('fetch', event => {
     const { request } = event;
-    if (request.method !== 'GET') return;
+    if (request.method !== 'GET' || request.headers.has('Authorization')) return;
     const url = new URL(request.url);
     url.hash = '';
-    const shell = request.mode === 'navigate' && (url.href === scope || url.href === scope + 'index.html');
-    if (!shell && !assets.has(url.href) && url.href !== wideBank) return;
-    event.respondWith(fetch(request).catch(async () => {
-      const cache = await caches.open(cacheName);
-      return await cache.match(shell ? scope + 'index.html' : url.href) ?? Response.error();
-    }));
+    const shell = request.mode === 'navigate' && (url.href === scope || url.href === index);
+    if (!shell && !assets.has(url.href)) return;
+    event.respondWith((async () => {
+      const asset = shell ? index : url.href;
+      const response = await (await caches.open(cacheName)).match(asset) ?? await fetchAsset(asset);
+      const range = request.headers.get('Range');
+      return range && asset.endsWith('.mp3') ? audioRange(response, range) : response;
+    })());
+  });
+}
+
+async function audioRange(response, range) {
+  const body = await response.arrayBuffer();
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  const start = match?.[1] ? Number(match[1]) : Math.max(0, body.byteLength - Number(match?.[2]));
+  const end = match?.[1] && match[2] ? Math.min(Number(match[2]), body.byteLength - 1) : body.byteLength - 1;
+  if (!match || !(start <= end && end < body.byteLength)) {
+    return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${body.byteLength}` } });
+  }
+  return new Response(body.slice(start, end + 1), {
+    status: 206,
+    headers: {
+      'Content-Type': 'audio/mpeg',
+      'Content-Length': String(end - start + 1),
+      'Content-Range': `bytes ${start}-${end}/${body.byteLength}`,
+      'Accept-Ranges': 'bytes',
+    },
   });
 }

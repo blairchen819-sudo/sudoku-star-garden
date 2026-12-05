@@ -90,7 +90,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     const next = hash === 'dino' || hash === 'sudoku' || Object.hasOwn(newGames, hash) ? hash : 'lobby';
     if (next !== route) {
       dismiss();
-      if (route === 'dino') void exitDino();
+      if (route === 'dino' && privateGame) void exitDino();
       if (route === 'sudoku') void suspendSudoku();
       detach();
       notice.textContent = '';
