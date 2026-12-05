@@ -70,26 +70,64 @@ try {
     path: new URL('dino-cards-draw-portrait.png', evidence).pathname, fullPage: true,
   });
   await portrait.page.locator('#dino-open-from-result').tap();
-  await portrait.page.waitForFunction(() => document.getElementById('dino-album')?.open);
+  await portrait.page.waitForFunction(() => document.getElementById('dino-album')?.open
+    && !document.getElementById('dino-album-detail')?.hidden
+    && document.getElementById('dino-album-grid')?.hidden);
+  const portraitDetail = await portrait.page.evaluate(() => {
+    const detail = document.getElementById('dino-album-detail');
+    const rect = detail.getBoundingClientRect();
+    const dialog = document.getElementById('dino-album').getBoundingClientRect();
+    return {
+      text: detail.innerText,
+      top: rect.top,
+      visibleTop: rect.top >= dialog.top - 2 && rect.top < dialog.bottom,
+      gridHidden: document.getElementById('dino-album-grid').hidden,
+      source: detail.querySelector('a[href*="commons.wikimedia.org"], a[href*="wikimedia"]')?.textContent || '',
+    };
+  });
+  assert.equal(portraitDetail.gridHidden, true);
+  assert.ok(portraitDetail.visibleTop, 'detail must start on first screen without scrolling');
+  assert.match(portraitDetail.text, /植食|肉食/);
+  assert.match(portraitDetail.text, /馆方详情|在博物馆查看图片/);
+  assert.match(portraitDetail.text, /原始开放授权图|本地暂无同馆开放授权图/);
+  note(`portrait detail top=${Math.round(portraitDetail.top)} source=${portraitDetail.source || 'fallback'}`);
+  await portrait.page.screenshot({
+    path: new URL('dino-cards-detail-portrait.png', evidence).pathname,
+  });
+  await portrait.page.locator('#dino-album-back').tap();
+  await portrait.page.waitForFunction(() => !document.getElementById('dino-album-grid')?.hidden);
+  const exclusiveLabel = await portrait.page.locator('.dino-album-card[data-exclusive="true"][data-owned="false"]').first().innerText();
+  assert.match(exclusiveLabel, /三张牌专属/);
   await portrait.page.screenshot({
     path: new URL('dino-cards-album-portrait.png', evidence).pathname, fullPage: true,
   });
   await portrait.page.locator(`.dino-album-card[data-owned="true"]`).first().tap();
   await portrait.page.waitForFunction(() => !document.getElementById('dino-album-detail')?.hidden);
-  const detailText = await portrait.page.locator('#dino-album-detail').innerText();
-  assert.match(detailText, /植食|肉食/);
-  assert.match(detailText, /馆方详情|在博物馆查看图片/);
-  await portrait.page.screenshot({
-    path: new URL('dino-cards-detail-portrait.png', evidence).pathname, fullPage: true,
-  });
   await portrait.context.close();
 
   const landscape = await open(1194, 834);
   await landscape.page.locator('#choose-dino').tap();
   // Restore prior album via same origin storage is fresh; draw again then open album.
   await settleTwoCard(landscape.page);
-  await landscape.page.locator('#dino-album-open').tap();
-  await landscape.page.waitForFunction(() => document.getElementById('dino-album')?.open);
+  await landscape.page.locator('#dino-open-from-result').tap();
+  await landscape.page.waitForFunction(() => document.getElementById('dino-album')?.open
+    && !document.getElementById('dino-album-detail')?.hidden);
+  const landscapeDetail = await landscape.page.evaluate(() => {
+    const detail = document.getElementById('dino-album-detail');
+    const rect = detail.getBoundingClientRect();
+    const dialog = document.getElementById('dino-album').getBoundingClientRect();
+    return {
+      visibleTop: rect.top >= dialog.top - 2 && rect.top < dialog.bottom,
+      gridHidden: document.getElementById('dino-album-grid').hidden,
+    };
+  });
+  assert.equal(landscapeDetail.gridHidden, true);
+  assert.ok(landscapeDetail.visibleTop, 'landscape detail must start on first screen');
+  await landscape.page.screenshot({
+    path: new URL('dino-cards-detail-landscape.png', evidence).pathname,
+  });
+  await landscape.page.locator('#dino-album-back').tap();
+  await landscape.page.waitForFunction(() => !document.getElementById('dino-album-grid')?.hidden);
   const columns = await landscape.page.evaluate(() =>
     getComputedStyle(document.getElementById('dino-album-grid')).gridTemplateColumns.split(' ').length);
   note(`landscape album columns=${columns}`);
