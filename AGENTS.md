@@ -28,12 +28,13 @@
 - 读取并沿用 `.openai/hosting.json` 中的项目 ID。正式网址为 https://sudoku-star-garden.mirroredpumpkin8.chatgpt.site。该文件只留在本机，不进公开仓库（见下节）。
 - 游戏静态文件位于 `dist/`，无需构建。先跑 `npm test`，并用无头浏览器验证受改动影响的玩法。
 - 发布前确认 `ARCHITECTURE.md` 和 `PITFALLS.md` 已随本次改动更新。
-- 使用当前 Sites 技能，将通过验证的源码提交推到站点绑定的源仓库，再用同一提交的归档更新已绑定站点。发布后读取部署状态与正式网址。
+- 使用当前 Sites 技能，将通过验证的源码提交推到站点绑定的源仓库，再用同一提交的归档更新已绑定站点。发布后读取部署状态与正式网址。这里的「源仓库」只指 Sites 绑定的仓库，**不是下面的 GitHub 备份仓库**，发布流程不使用 GitHub 备份仓库。
 - 保留当前访问权限。访问权限变更以 Eric 的指示为准。
 
-## 公开仓库
+## GitHub 备份仓库
 
-GitHub 上有一个公开仓库 https://github.com/blairchen819-sudo/sudoku-star-garden ，只放游戏源码、测试、脚本和文档。
+公开仓库 https://github.com/blairchen819-sudo/sudoku-star-garden 是本项目的备份，并用来记录项目的更新状态。它与发布无关，发布不读取、不推送它。
 - **不放私人数据**：家庭进度、PIN、任何账号凭据、`output/` 里的本地日志与截图。
 - **不放** `.openai/hosting.json` 和 Sites 项目 ID。
-- 本地分支的历史里含有 `.openai/hosting.json`，**不要直接把本地分支推到公开仓库**。公开仓库用的是去掉该文件和项目 ID 的净化历史，提交哈希与本地不同。需要同步时，先在净化副本上挑选提交，再推送。
+- 本地分支的历史里含有 `.openai/hosting.json`，**不要直接把本地分支推到公开仓库**。公开仓库用的是去掉该文件和项目 ID、改用匿名提交邮箱的净化历史，提交哈希与本地不同。
+- 每次开发完成并提交后，同步到备份仓库：在临时目录克隆公开仓库，把本地新增的提交按顺序挑入，然后执行净化（删除 `.openai/`，把项目 ID 替换为占位文字，提交邮箱改为 `blairchen819-sudo@users.noreply.github.com`），运行 `npm test` 通过后推送到 `main`。同步后确认远端最新提交与本地一致。
