@@ -1,5 +1,7 @@
 # Codex 开发说明
 
+> **已过时，仅作历史参考。** 这是 2026-12-04 首版开发时的任务说明。其中「不发布到公网」「静态文件放在 `public/`」「Peter 负责试玩验收」等要求已不适用：静态目录现在是 `dist/`，发布规则以 [AGENTS.md](../AGENTS.md) 为准，现行结构见 [ARCHITECTURE.md](../ARCHITECTURE.md)。
+
 Build the complete project directly in this dedicated Git repository. Write the app using your tools. The Chinese-language game “星星数独” is for a child using Safari on an iPad, and should also fit a small phone. Deliver a polished fully playable original game, ready to serve as a no-build static site. Use HTML/CSS/ES modules, no third-party libraries, no external requests or child data, no dependencies or account. Stay within this repo. Codex may commit on the local work branch for engineering delivery. Peter owns the local or household Wi-Fi play entry and business acceptance. Do not publish to the public internet or an external repository. Do not access outside product data or credentials.
 
 Concept and art direction: a sunny sticker-book observatory, with dark violet ink #30264d, warm paper #fff9ed, lavender #efedff, plum #6245bb, grape #453092, lemon #ffdc77, mint #def5df. Draw an original friendly orbiting star purely with CSS shapes and CSS facial details, no SVG or external assets. Prefer native rounded type / Chinese PingFang SC plus system fallback, larger round digits, clean thick accents, no generic dashboard look. User opens straight into a ready-to-play starter puzzle. Visually distinct from branded games. Desktop/tablet landscape approx:

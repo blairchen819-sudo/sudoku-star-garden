@@ -71,3 +71,14 @@
 - **现象**：仓库没有 `node_modules`，直接运行脚本报找不到模块。
 - **解决**：开发机单独安装 Playwright 和 WebKit，用 `PLAYWRIGHT_MODULE` 指向它，例如 `PLAYWRIGHT_MODULE="$(npm root -g)/playwright"`。先用 `python3 -m http.server 8765 --bind 127.0.0.1 --directory dist` 启动本机服务，`SUDOKU_URL` 可指定其他地址。
 - **以后**：验收脚本的日志和截图写在 `output/playwright/`，该目录已被 git 忽略，不要指望它随提交保留。
+
+### P-013 规则改了，README 和文档没跟着改
+- **现象**：凑十改成每局固定 10 题、每天 3 局、只有完整 10 题才入账后，README 仍写着「每局 60 秒、最多 5 题、每天 15 题」，还说提前结束也抽卡。别人按 README 理解会判断错规则。
+- **原因**：功能提交只改了 `dist/` 和测试，没有一起改 README 和验收文档。
+- **解决**：2026-12-06 对照 `dist/dino.js` 重写了 README 的凑十一节，并在 `AGENTS.md` 加了「开发完成后必更新」的要求。
+- **以后**：规则、积分、额度、玩法有任何变化，同一次提交里改 README，并对照代码逐条核对数字（题数、局数、分数、时间）。
+
+### P-014 把项目 ID 留在 `docs/` 里，公开前才发现
+- **现象**：要公开仓库时，`.openai/hosting.json` 已经进过历史，验收文档里也写了同一个项目 ID。
+- **解决**：公开仓库用净化过的副本，删除 `.openai/`、替换文档里的项目 ID、改用匿名提交邮箱，然后在干净检出上跑 `npm test` 再推送。
+- **以后**：验收文档不写项目 ID、会话 ID 之类的内部标识。推送公开仓库前用 `git grep appgprj_` 和 `git ls-tree` 在要推送的分支上各查一遍。

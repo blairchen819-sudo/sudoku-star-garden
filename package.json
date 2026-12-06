@@ -5,7 +5,7 @@
   "scripts": {
     "test": "node --test"
   },
-  "dependencies": {
+  "devDependencies": {
     "playwright": "^1.57.0"
   }
 }
