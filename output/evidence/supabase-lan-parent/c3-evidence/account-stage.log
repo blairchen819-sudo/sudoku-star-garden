@@ -1,5 +1,2 @@
 604b514d58a99d23a286edfc98090ac52fc4dfd9 four account assets parsed, changed and duplicate patches rejected, answer then present/end verified
 6240dd68cc98b863f01d49e1ce3e2f02c365adba four account assets parsed, changed and duplicate patches rejected, answer then present/end verified
-repository-v12 clean local stage, unchanged root game assets, account evidence only in play/ 20271581226cf8308ade627c9b7a97444b6f010cc5f1affc08ffe1b85a6fd2b4
-public-v14 clean local stage, unchanged root game assets, account evidence only in play/ 8229d8d36cf8d161bd92a8f1268b27a5414f2706e5054354962239f6aa828221
-git diff --exit-code HEAD -- dist/ passed

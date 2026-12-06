@@ -69,7 +69,7 @@ function allowSudoku(round, deferSave = false) {`);
     if (sudokuReservation(roundId)) action();
     else if (privateGame?.atomicSudoku && sudokuPreview === roundId) writeFirstAccountMove(action);`);
   }
-  replace('const privateGame = globalThis.syntheticGame;', `import { activeClock, dinoQuestionKey, sudokuEvidence } from './account-evidence.js';
+  replace('const privateGame = globalThis.syntheticGame;', `import { activeClock, dinoQuestionKey, sudokuEvidence, sudokuObservationCompletion } from './account-evidence.js';
 
 const privateGame = globalThis.syntheticGame;
 const collecting = privateGame?.account && privateGame.collecting;
@@ -132,7 +132,8 @@ const dinoClock = collecting ? activeClock(() => evidenceEligible('dino-ten', '#
       }
       if (save() && discarded && previous && !previous.award) sudokuTrace?.end(previous, 'manual');`);
   replace('  if (!privateGame.account || privateGame.collecting) privateGame.setupSudokuObservation(() => game.level);',
-    `  if (!privateGame.account || privateGame.collecting) privateGame.setupSudokuObservation(() => game.level, collecting ? activeClock : null);`);
+    `  if (!privateGame.account || privateGame.collecting) privateGame.setupSudokuObservation(() => game.level,
+    collecting ? { activeClock, sudokuObservationCompletion } : null);`);
   replace('    const id = activeRound()?.id;\n    if (id && sudokuReservation(id))', `    const id = activeRound()?.id;
     sudokuTrace?.boundary(activeRound(), 'manual');
     if (id && sudokuReservation(id))`);

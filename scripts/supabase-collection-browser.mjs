@@ -65,7 +65,7 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
       ', browser status ' + await page.locator('#private-status').innerText() +
       ', game status ' + await page.locator('#status, #new-game-notice, #new-game-play [role=status]').allTextContents());
   }
-  async function sudoku(day) {
+  async function sudoku(day, checked = false) {
     const snapshot = await state();
     const round = snapshot.rounds[snapshot.level];
     const solution = await page.evaluate(async ({ level, round }) => {
@@ -77,20 +77,38 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
     const first = round.values.indexOf(0);
     const ordinary = predicate => waitForRow(day, 'sudoku', 'play', predicate);
     if (day === dates[1]) {
+      if (checked) {
+        await cells.nth(first).click();
+        await keypad(solution[first]);
+        await page.locator('#check').click();
+        await page.locator('#status').getByText('目前填的都对，继续填空格吧！', { exact: true }).waitFor();
+      }
       for (const [index, value] of round.values.entries()) {
-        if (value === solution[index]) continue;
+        if (value === solution[index] || (checked && index === first)) continue;
         await cells.nth(index).click();
         await keypad(solution[index]);
       }
       await page.getByText('已完成', { exact: true }).waitFor();
-      const { events } = await ordinary(row => row.end_reason === 'completed');
-      const end = events.find(row => row.end_reason === 'completed');
-      assert.equal(end.details.independent, true);
-      assert.equal(end.details.board, round.id.replaceAll(':', '-'));
+      const board = round.id.replaceAll(':', '-');
+      const isCompletion = row => row.end_reason === 'completed' && row.details.board === board;
+      const { events } = await ordinary(isCompletion);
+      const end = events.find(isCompletion);
+      assert.equal(end.event_type, 'end');
+      assert.equal(end.details.independent, !checked);
       assert.deepEqual(end.response.values, solution);
       assert.equal(end.hint.status, 'not_applicable');
       assert.ok(Number.isInteger(end.active_ms) && end.active_ms > 0, JSON.stringify(end));
-      c3.sudokuCompletion = { eventId: end.event_id, cells: solution.length, activeMs: end.active_ms };
+      const feedback = events.filter(row => row.round_id === end.round_id && row.event_type === 'feedback');
+      assert.equal(feedback.length, checked ? 1 : 0);
+      for (const row of feedback) {
+        assert.ok(row.seq < end.seq);
+        assert.deepEqual(row.feedback, { status: 'shown', timing: 'after', type: 'correctness' });
+        assert.equal(row.outcome, 'correct');
+      }
+      c3[checked ? 'sudokuCheckedCompletion' : 'sudokuCompletion'] = {
+        eventId: end.event_id, cells: solution.length, activeMs: end.active_ms, independent: end.details.independent,
+        feedback: feedback.map(row => row.event_id),
+      };
       return;
     }
     await cells.nth(first).click();
@@ -269,31 +287,36 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
       await page.locator('#sudoku-observation').click();
       const dialog = page.locator('#sudoku-observation-dialog');
       await dialog.waitFor();
-      if (day === dates[0]) {
-        const puzzle = await page.evaluate(async () => {
-          const key = syntheticGame.observationSaveKey;
-          const { id } = JSON.parse(sessionStorage.getItem(key));
-          const plan = syntheticGame.roundPlan(id);
-          const { puzzleFor } = await import('/play/puzzles.js');
-          return puzzleFor(plan.difficulty, plan.serial);
-        });
-        for (const [index, clue] of puzzle.clues.entries()) {
-          if (clue) continue;
-          await dialog.locator('.cell').nth(index).click();
-          await button(dialog, String(puzzle.solution[index])).click();
-        }
-        const { events } = await waitForRow(day, game, mode, row => row.end_reason === 'completed');
-        const end = events.find(row => row.end_reason === 'completed');
-        assert.equal(end.details.independent, true);
-        assert.equal(end.details.board, end.item_id);
-        assert.deepEqual(end.response.values, puzzle.solution);
-        assert.equal(end.hint.status, 'not_applicable');
-        assert.ok(end.active_ms > 0, JSON.stringify(end));
-        c3.sudokuObservationCompletion = { eventId: end.event_id, cells: puzzle.solution.length, activeMs: end.active_ms };
-      } else {
-        await dialog.locator('.cell:not(.fixed)').first().click();
-        await button(dialog, '1').click();
+      assert.equal(await button(dialog, '检查').count(), 0);
+      const { itemId, puzzle } = await page.evaluate(async () => {
+        const key = syntheticGame.observationSaveKey;
+        const { id } = JSON.parse(sessionStorage.getItem(key));
+        const plan = syntheticGame.roundPlan(id);
+        const { puzzleFor } = await import('/play/puzzles.js');
+        return { itemId: plan.item_id, puzzle: puzzleFor(plan.difficulty, plan.serial) };
+      });
+      for (const [index, clue] of puzzle.clues.entries()) {
+        if (clue) continue;
+        await dialog.locator('.cell').nth(index).click();
+        await button(dialog, String(puzzle.solution[index])).click();
       }
+      await dialog.getByText('观察完成 · 0 分', { exact: true }).waitFor();
+      const isCompletion = row => row.item_id === itemId && row.end_reason === 'completed';
+      const { events } = await waitForRow(day, game, mode, isCompletion);
+      const end = events.find(isCompletion);
+      assert.equal(end.event_type, 'end');
+      assert.equal(end.details.independent, true);
+      assert.equal(end.details.board, end.item_id);
+      assert.deepEqual(end.response.values, puzzle.solution);
+      assert.equal(end.hint.status, 'not_applicable');
+      assert.deepEqual(end.feedback, { status: 'none' });
+      assert.ok(!events.some(row => row.round_id === end.round_id && row.event_type === 'feedback'));
+      assert.ok(end.active_ms > 0, JSON.stringify(end));
+      c3.sudokuObservationCompletions ??= [];
+      c3.sudokuObservationCompletions.push({
+        eventId: end.event_id, cells: puzzle.solution.length, activeMs: end.active_ms,
+        independent: end.details.independent, feedback: end.feedback,
+      });
       await button(dialog, '结束观察').click();
     } else if (game === 'sudoku') {
       if (day === dates[1]) {
@@ -305,6 +328,13 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
       if (await start.isVisible()) await start.click();
       await page.locator('#board .cell:not(.fixed)').first().waitFor();
       await sudoku(day);
+      if (day === dates[1]) {
+        await page.locator('#modes button', { hasText: '6×6' }).click();
+        await page.locator('#levels [data-level=easy6]').click();
+        await page.locator('#board[data-level=easy6] .cell:not(.fixed)').first().waitFor();
+        if (await start.isVisible()) await start.click();
+        await sudoku(day, true);
+      }
     } else if (game === 'dino-ten') {
       await dino(day, observation);
       // Navigation triggers the normal Dino interruption path.
@@ -457,7 +487,7 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
     assert.equal(ordinary.next_offset, null);
     assert.equal(observation.next_offset, null);
     assert.equal(ordinary.events.filter(row => row.event_id === queued.event_id).length, 1);
-    assert.equal(ordinary.play_rounds.length, 10);
+    assert.equal(ordinary.play_rounds.length, 11);
     assert.equal(observation.play_rounds.length, 0);
     assert.equal(ordinary.assignments.length, 0);
     const allEvents = [...ordinary.events, ...observation.events];

@@ -57,6 +57,16 @@ export function activeClock(eligible) {
 const sudokuHint = { status: 'not_applicable' };
 const checkFeedback = { status: 'shown', timing: 'after', type: 'correctness' };
 
+export function sudokuObservationCompletion(values, board, observedStart, active_ms) {
+  return {
+    outcome: 'correct', response: { values },
+    details: { board, ...(observedStart && { independent: true }) },
+    // The dialog shows completion but offers no correctness check.
+    feedback: { status: 'none' },
+    ...(active_ms !== undefined && { active_ms }),
+  };
+}
+
 export function sudokuEvidence(game, eligible) {
   const clock = activeClock(eligible);
   let history;

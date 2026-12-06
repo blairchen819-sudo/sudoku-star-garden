@@ -10,7 +10,7 @@ The default text search configuration will be set to "english".
 
 Data page checksums are disabled.
 
-creating directory /var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-KvQRtj/data ... ok
+creating directory /var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-kkR3Zu/data ... ok
 creating subdirectories ... ok
 selecting dynamic shared memory implementation ... posix
 selecting default max_connections ... 100
@@ -23,16 +23,16 @@ syncing data to disk ... ok
 
 Success. You can now start the database server using:
 
-    '/opt/homebrew/opt/postgresql@16/bin/pg_ctl' -D /var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-KvQRtj/data -l logfile start
+    '/opt/homebrew/opt/postgresql@16/bin/pg_ctl' -D /var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-kkR3Zu/data -l logfile start
 
 Generating a 2048 bit RSA private key
-........................................................................................................................................................................................+++++
-.........................................................................................+++++
-writing new private key to '/var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-KvQRtj/key.pem'
+.....................................+++++
+...............+++++
+writing new private key to '/var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-kkR3Zu/key.pem'
 -----
 waiting for server to start.... done
 server started
-(node:97043) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(node:38811) ExperimentalWarning: SQLite is an experimental feature and might change at any time
 (Use `node --trace-warnings ...` to show where the warning was created)
 Migrations and role ACLs passed in real PostgreSQL protocol over TLSv1.3
 Public role isolation, legacy denial and LAN Host/Origin passed

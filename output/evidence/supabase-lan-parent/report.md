@@ -19,7 +19,7 @@
 
 ## 交付索引
 
-- [C3 数独证据、主动用时及普通凑十回查](c3-evidence/report.md)
+- [C3 数独独审补证、主动用时及普通凑十回查](c3-evidence/report.md) · [Chromium LAN 流水](c3-evidence/chromium-events.json) · [WebKit LAN 流水](c3-evidence/webkit-events.json)
 - [正式采集开关与五款实玩明细的合成隔离返工报告](collection/report.md)
 - [02 真实项目最小变更计划和回滚](02-production-plan-and-rollback.md)
 - [03 私网网关和现场验收](03-private-gateway-and-field-check.md)
@@ -29,12 +29,12 @@
 
 ## 验证记录
 
-- [npm test](npm-test.log) 为 105 通过、0 失败、7 项依赖真实 PostgreSQL 的条件跳过。[原 PostgreSQL 套件](postgres-baseline.log) 为 13 通过、无跳过，并跑通原私库 Chromium 回归。
+- [C3 补证 npm test](c3-evidence/npm-test.log) 为 111 通过、0 失败、7 项依赖 PostgreSQL 的条件跳过。见[C3 流水专项](c3-evidence/postgres-c3.log)及[账号生成专项](c3-evidence/account-stage.log)。[原 PostgreSQL 套件](postgres-baseline.log) 为 13 通过、无跳过，并跑通原私库 Chromium 回归。
 - [本轮 PostgreSQL 与双浏览器命令记录](postgres-browser.log)、[结构化结果](verification.json)、[首改竞态独立双浏览器日志](sudoku-reservation.log)、[首改竞态结果](reservation-verification.json)、[Deno 检查](deno-check.log)。
 - [公开 Chromium](public-chromium.log)、[公开 WebKit](public-webkit.log) 单独跑 v12 根 307 和原五款离线续玩。双入口测试另对生成站点验证 307、匿名零 API 请求和根缓存。
 - 复验 `PRIVATE_TEST_HOSTED=1 PRIVATE_TEST_PG_BIN=/opt/homebrew/opt/postgresql@16/bin npm run private:test:postgres`。测试用隔离临时 PostgreSQL、临时证书、合成身份与资料。没有执行生产脚本。两台设备对应两个独立浏览器上下文。
 
-候选源码文件与摘要见 [SHA-256 清单](candidate-files.sha256)。
+原隔离候选的源码文件与摘要见 [SHA-256 清单](candidate-files.sha256)。C3 独审补证的改动与验证见 [C3 报告](c3-evidence/report.md)。
 
 ## 四栏收口
 

@@ -22,12 +22,12 @@
       "engine": "chromium",
       "baseline": "6240dd68cc98b863f01d49e1ce3e2f02c365adba",
       "totals": {
-        "ordinary": 140,
-        "observation": 77,
-        "ordinarySnapshots": 10
+        "ordinary": 161,
+        "observation": 90,
+        "ordinarySnapshots": 11
       },
       "replay": {
-        "eventId": "d5148da5-81bf-429b-9ad6-1bb6b49e8da4",
+        "eventId": "09ab737f-fb86-4fed-a0be-fdb718461cb8",
         "count": 1,
         "receipts": [
           false,
@@ -37,7 +37,7 @@
         "resumedAfterReload": true,
         "withdrawn": 403,
         "freshGrantOldBatch": 404,
-        "discardedUnsentEvent": "8b1fbbcb-6273-4501-bc13-a4f1b66c8a17"
+        "discardedUnsentEvent": "e0a1838f-337b-4b63-a72d-5ab6b1096020"
       },
       "deletion": {
         "login": 403,
@@ -55,12 +55,12 @@
       "engine": "webkit",
       "baseline": "6240dd68cc98b863f01d49e1ce3e2f02c365adba",
       "totals": {
-        "ordinary": 140,
-        "observation": 77,
-        "ordinarySnapshots": 10
+        "ordinary": 161,
+        "observation": 90,
+        "ordinarySnapshots": 11
       },
       "replay": {
-        "eventId": "53769628-c326-465f-a770-5eedc9395fb5",
+        "eventId": "33b54430-aa84-4096-a1f1-50c485418374",
         "count": 1,
         "receipts": [
           false,
@@ -70,7 +70,7 @@
         "resumedAfterReload": true,
         "withdrawn": 403,
         "freshGrantOldBatch": 404,
-        "discardedUnsentEvent": "461c2a0c-f95b-4db1-9236-b38363ff53c1"
+        "discardedUnsentEvent": "c2236ca0-e224-4f2a-8e67-913971b02d58"
       },
       "deletion": {
         "login": 403,
