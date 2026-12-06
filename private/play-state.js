@@ -201,23 +201,24 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
           last.base + last.bonus === entry.points && last.credited === true, 'invalid_settlement', 409);
       } else if (game === 'insect-light') {
         const startedAt = round.started_at;
-        const firstToday = entry.source === 'insect-light' && round.mode !== 'observation' &&
-          !priorRounds.get(entry.roundId)?.end_reason &&
+        const fresh = entry.source === 'insect-light' && round.mode !== 'observation' &&
+          !priorRounds.get(entry.roundId)?.end_reason;
+        const firstToday = fresh &&
           !prior.protection.rounds.some(row => row.game === 'insect-light' && row.round_id !== entry.roundId &&
             row.mode !== 'observation' && row.started_shanghai_date === round.started_shanghai_date &&
             (row.summary?.points ?? 0) > 0);
         if (legacyInsect) {
-          requireThat(firstToday && round.end_reason === 'completed' && entry.points === LEGACY_INSECT_POINTS &&
+          // The previous server allowed several completed rounds a day.
+          requireThat(fresh && round.end_reason === 'completed' && entry.points === LEGACY_INSECT_POINTS &&
             round.summary?.points === LEGACY_INSECT_POINTS, 'invalid_settlement', 409);
         } else {
           const check = recomputeInsectLevels(round.plan?.levels, round.item_ids ?? []);
+          // The recorded levels must fit between the server start and the deadline.
           const earliest = Number.isFinite(startedAt) ? startedAt + check.minDurationMs : -Infinity;
-          // Settlement times are held inside the starting day, so a challenge
-          // crossing midnight is dated at that day's last millisecond.
-          const earliestEntry = Number.isFinite(startedAt) ? Math.min(earliest, shanghaiDayEnd(startedAt) - 1) : earliest;
           requireThat(firstToday && check.valid && check.passed >= 1 && round.plan?.passed === check.passed &&
             round.summary?.points === check.passed && entry.points === check.passed &&
-            acceptance >= earliest && entry.at + 5000 >= earliestEntry,
+            acceptance >= earliest && entry.at + 5000 >= earliest &&
+            (!Number.isFinite(round.deadline) || earliest <= round.deadline),
           'invalid_settlement', 409);
         }
       } else {

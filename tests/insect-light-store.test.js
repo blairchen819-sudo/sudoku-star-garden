@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import { dayMs } from '../private/events.js';
 import { roles, seedSynthetic } from '../private/seed.js';
 import { openStore } from '../private/store.js';
-import { insectLevelRules, shanghaiDayEnd } from '../dist/games-common.js';
+import { insectLevelRules, shanghaiDate, shanghaiDayEnd } from '../dist/games-common.js';
+
+const shanghaiDateOf = ms => shanghaiDate(ms);
 import { planInsect } from '../dist/insect-light.js';
 import { recordCompletion } from '../dist/rewards.js';
 
@@ -377,6 +379,13 @@ test('insect-light rounds reserved by the previous server keep their 10-point co
   db.close();
   assert.equal(settle('insect-new', 'op-old')().duplicate, false);
 
+  // The previous server allowed several completed rounds a day; a second one reserved there keeps 10 points.
+  const dbSame = new DatabaseSync(file);
+  dbSame.prepare(`INSERT INTO play_rounds SELECT profile_id, 'ui-insect-old1b', game, day, started_at_utc, deadline_utc, imported
+    FROM play_rounds WHERE round_id = 'ui-insect-new'`).run();
+  dbSame.close();
+  assert.equal(settle('insect-old1b', 'op-old1b')().duplicate, false);
+
   // An old round started at 23:59 and finished inside its 120-second deadline after midnight keeps the old time rule.
   now = Date.parse('2026-12-02T15:59:00.000Z');
   store.start(dev, { round_id: 'ui-insect-old2', game: 'insect-light', mode: 'play', duration_ms: 1 });
@@ -386,18 +395,24 @@ test('insect-light rounds reserved by the previous server keep their 10-point co
   db2.close();
   assert.equal(settle('insect-old2', 'op-old2')().duplicate, false);
 
-  // A new challenge started seconds before midnight settles at the starting day's last millisecond.
-  now = Date.parse('2026-12-03T15:59:55.000Z');
-  store.start(dev, { round_id: 'ui-insect-late', game: 'insect-light', mode: 'play', duration_ms: 1 });
-  const base = store.accountRead(dev);
-  const snap = structuredClone(base.snapshot);
-  const levels = [levelRecord(1), levelRecord(2, { misses: 9 })];
-  const dayEnd = shanghaiDayEnd(now);
-  snap.protection.rounds.push({ round_id: 'insect-late', game: 'insect-light', mode: 'practice',
-    started_shanghai_date: '2026-12-03', plan: { ...planInsect({ mode: 'practice', level: 2 }), passed: 1, levels },
-    item_ids: levels.map(entry => entry.item_id), end_reason: 'completed', summary: { points: 1 } });
-  recordCompletion(snap.rewards, 'insect-late', 1, dayEnd - 1, 'insect-light');
-  now += levelsDuration(2);
-  assert.ok(now > dayEnd + 5000);
-  assert.equal(store.accountWrite(dev, { operation_id: 'op-late', revision: base.revision, snapshot: snap }).duplicate, false);
+  // Levels must fit before the deadline: a challenge started at 23:59:55 cannot score level 1 after midnight.
+  const lateRound = (roundId, startIso, levels, passed) => {
+    now = Date.parse(startIso);
+    store.start(dev, { round_id: 'ui-' + roundId, game: 'insect-light', mode: 'play', duration_ms: 1 });
+    const base = store.accountRead(dev);
+    const snap = structuredClone(base.snapshot);
+    const dayEnd = shanghaiDayEnd(now);
+    snap.protection.rounds.push({ round_id: roundId, game: 'insect-light', mode: 'practice',
+      started_shanghai_date: shanghaiDateOf(now),
+      plan: { ...planInsect({ mode: 'practice', level: levels.length + 1 }), passed, levels },
+      item_ids: [...levels.map(entry => entry.item_id), planInsect({ mode: 'practice', level: levels.length + 1 }).sequence.id],
+      end_reason: 'timeout', summary: { points: passed } });
+    recordCompletion(snap.rewards, roundId, passed, dayEnd - 1, 'insect-light');
+    now = dayEnd + 30_000;
+    return () => store.accountWrite(dev, { operation_id: 'op-' + roundId, revision: base.revision, snapshot: snap });
+  };
+  assert.throws(lateRound('insect-late', '2026-12-03T15:59:55.000Z', [levelRecord(1)], 1),
+    { status: 409, message: 'invalid_settlement' });
+  // Started at 23:59:00, level 1 (26.55 s) finished before midnight; the timeout after midnight keeps 1 point.
+  assert.equal(lateRound('insect-early', '2026-12-04T15:59:00.000Z', [levelRecord(1)], 1)().duplicate, false);
 });

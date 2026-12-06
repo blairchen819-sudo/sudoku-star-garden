@@ -18,7 +18,7 @@ const reasons = {
 export function mapRendererEvent(event, { plan, item }) {
   const observation = plan.mode === 'observation';
   const common = {
-    bank_version: plan.bank_version, condition: plan.condition, difficulty: plan.difficulty,
+    bank_version: event.bank_version ?? plan.bank_version, condition: plan.condition, difficulty: plan.difficulty,
     item_id: event.item_id ?? event.interrupted_item ?? item,
     presentation_order: event.trial ?? event.presentation_order ?? plan.presentation_order ?? 1,
     phase: observation ? 'formal' : 'practice', category: observation ? 'observation' : 'play',
