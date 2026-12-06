@@ -1,0 +1,90 @@
+状态	文件	变更原因
+M	dist/account-sync.js	家庭账户本机保存待抽标志；只消费服务端已确认的数独积分，并在换档时保留旧册
+M	dist/family-play.js	家庭升级文档加载后清理版本查询参数，保留路由与会话
+M	dist/game-link.js	向已获授权的家庭游戏提供本机确认数据及消费回执
+A	dist/play/family-stars.js	每个档案独立保存旧册、种子和逐局裁决，复用加权函数及图鉴
+M	dist/play/game.js	家庭普通数独接入新图鉴和待抽流程，移除失效的旧抽卡分支
+M	dist/play/index.html	加载新版样式并提供图鉴版权入口
+A	dist/play/media/constellations/D3-CELESTIAL-LICENSE.txt	随家庭版星图分发相同的 BSD 许可全文
+A	dist/play/media/constellations/catalog.js	在家庭前缀下提供相同 36 张目录和双语数据
+A	dist/play/media/constellations/constellation-and.webp	增加同 ID 的公开新版插画
+M	dist/play/media/constellations/constellation-aql.webp	保留原 ID，并以公开新版插画替换旧素材
+A	dist/play/media/constellations/constellation-aqr.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-ari.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-aur.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-boo.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-cap.webp	增加同 ID 的公开新版插画
+M	dist/play/media/constellations/constellation-cas.webp	保留原 ID，并以公开新版插画替换旧素材
+A	dist/play/media/constellations/constellation-cep.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-cma.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-cmi.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-cnc.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-col.webp	增加同 ID 的公开新版插画
+M	dist/play/media/constellations/constellation-cru.webp	保留原 ID，并以公开新版插画替换旧素材
+M	dist/play/media/constellations/constellation-cyg.webp	保留原 ID，并以公开新版插画替换旧素材
+A	dist/play/media/constellations/constellation-del.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-dra.webp	增加同 ID 的公开新版插画
+M	dist/play/media/constellations/constellation-gem.webp	保留原 ID，并以公开新版插画替换旧素材
+A	dist/play/media/constellations/constellation-gru.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-her.webp	增加同 ID 的公开新版插画
+M	dist/play/media/constellations/constellation-leo.webp	保留原 ID，并以公开新版插画替换旧素材
+A	dist/play/media/constellations/constellation-lib.webp	增加同 ID 的公开新版插画
+M	dist/play/media/constellations/constellation-lyr.webp	保留原 ID，并以公开新版插画替换旧素材
+A	dist/play/media/constellations/constellation-oph.webp	增加同 ID 的公开新版插画
+M	dist/play/media/constellations/constellation-ori.webp	保留原 ID，并以公开新版插画替换旧素材
+A	dist/play/media/constellations/constellation-pav.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-peg.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-per.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/constellation-psc.webp	增加同 ID 的公开新版插画
+M	dist/play/media/constellations/constellation-sco.webp	保留原 ID，并以公开新版插画替换旧素材
+A	dist/play/media/constellations/constellation-sgr.webp	增加同 ID 的公开新版插画
+M	dist/play/media/constellations/constellation-tau.webp	保留原 ID，并以公开新版插画替换旧素材
+A	dist/play/media/constellations/constellation-tra.webp	增加同 ID 的公开新版插画
+M	dist/play/media/constellations/constellation-uma.webp	保留原 ID，并以公开新版插画替换旧素材
+M	dist/play/media/constellations/constellation-umi.webp	保留原 ID，并以公开新版插画替换旧素材
+A	dist/play/media/constellations/constellation-vir.webp	增加同 ID 的公开新版插画
+A	dist/play/media/constellations/credits.html	在家庭前缀下提供相同的许可与署名
+M	dist/play/offline-worker.js	更新 96 项精确预缓存，版权窄例外，带片段路由跨版接管
+A	dist/play/star-album.js	逐字节复用公开的卡目录、权重算法和历史兼容
+A	dist/play/star-cards.css	逐字节复用公开图鉴样式
+A	dist/play/star-ledger.js	逐字节复用公开的可持久化逐局裁决及图鉴投影
+A	dist/play/star-view.js	逐字节复用公开的正反面、双语、焦点和触控
+M	docs/star-cards-36.md	补家庭结算、权限与缓存边界、复验方法
+A	output/evidence/ipad-old-art/chromium/family-album-front.png	候选家庭 36 张图鉴正面与收藏状态
+A	output/evidence/ipad-old-art/chromium/family-bilingual-back.png	候选家庭卡背的中英说明和星图
+A	output/evidence/ipad-old-art/chromium/root-after-refresh.png	候选公开入口一次普通刷新后的 36 张
+A	output/evidence/ipad-old-art/chromium/v20-family-sudoku.png	已登录并受 v20 Worker 控制的家庭棋盘，图鉴入口隐藏
+A	output/evidence/ipad-old-art/dino-fixed-chromium.log	现有公开固定 5 分浏览器回归日志
+A	output/evidence/ipad-old-art/dino-fixed-unit.log	固定 5 分现有单元用例 TAP
+A	output/evidence/ipad-old-art/dino-fixed-webkit.log	现有公开固定 5 分浏览器回归日志
+A	output/evidence/ipad-old-art/dino-question-timer-account.log	家庭双设备定时及固定 5 分
+A	output/evidence/ipad-old-art/dino-retry-quota-account.log	家庭超时、重试、额度、跨日和 5 分
+A	output/evidence/ipad-old-art/edge-artifact.log	Edge 官方制品检查脚本、模块数量、迁移和 Deno 检查
+A	output/evidence/ipad-old-art/edge-loaded-manifest.log	基线与候选的 Edge 模块清单哈希对照
+A	output/evidence/ipad-old-art/edge-loaded-modules.sha256	37 个 Edge 实际加载文件的有序 SHA-256
+A	output/evidence/ipad-old-art/family-base-shell-chromium.log	现有家庭离线壳跨版本和首次安装回归日志
+A	output/evidence/ipad-old-art/family-base-shell-webkit.log	现有家庭离线壳跨版本和首次安装回归日志
+A	output/evidence/ipad-old-art/family-ipad-chromium.log	竖屏 v20 转新版、登录与盘面保存、逐局抽取、同源隔离与重定向日志
+A	output/evidence/ipad-old-art/family-ipad-webkit.log	竖屏 v20 转新版、登录与盘面保存、逐局抽取、同源隔离与重定向日志
+A	output/evidence/ipad-old-art/npm-candidate.log	完整候选 TAP
+A	output/evidence/ipad-old-art/npm-v20-comparison.log	逐项对照基线、失败和跳过
+A	output/evidence/ipad-old-art/npm-v20.log	完整 v20 TAP
+A	output/evidence/ipad-old-art/official-manifest.log	已提交静态清单的缓存版本与项数
+A	output/evidence/ipad-old-art/protected-diff.tsv	相对 v20 的逐文件保护面理由
+A	output/evidence/ipad-old-art/report.md	验收、产物边界、短差分复盘和可验证限制
+A	output/evidence/ipad-old-art/stage-site.log	用回环合成配置重新生成 Sites 输出并验算清单
+A	output/evidence/ipad-old-art/star-browser-chromium.log	现有公开 36 张浏览器验收日志
+A	output/evidence/ipad-old-art/star-browser-webkit.log	现有公开 36 张浏览器验收日志
+A	output/evidence/ipad-old-art/star-regressions-chromium.log	现有星座 v11 浏览器及种子失败恢复日志
+A	output/evidence/ipad-old-art/star-regressions-webkit.log	现有星座 v11 浏览器及种子失败恢复日志
+A	output/evidence/ipad-old-art/star-sites-chromium.log	公开版权 307 与负例日志
+A	output/evidence/ipad-old-art/star-sites-webkit.log	公开版权 307 与负例日志
+A	output/evidence/ipad-old-art/star-unit.log	四个指定星座测试文件的 TAP
+A	output/evidence/ipad-old-art/webkit/family-album-front.png	候选家庭 36 张图鉴正面与收藏状态
+A	output/evidence/ipad-old-art/webkit/family-bilingual-back.png	候选家庭卡背的中英说明和星图
+A	output/evidence/ipad-old-art/webkit/root-after-refresh.png	候选公开入口一次普通刷新后的 36 张
+A	output/evidence/ipad-old-art/webkit/v20-family-sudoku.png	已登录并受 v20 Worker 控制的家庭棋盘，图鉴入口隐藏
+A	scripts/family-star-cards-ipad-browser.mjs	双引擎竖屏、真实 v20 SW、合成家庭账户和跨入口回归
+M	scripts/local-staged-site.mjs	本机换合成 API 后按二进制字节重算精确清单
+M	scripts/play-manifest.mjs	生成及验证家庭与公用星座资源列表，重算版本哈希
+M	scripts/stage-supabase-direct.mjs	Sites staging 复用已提交的新家庭静态层，保留 Edge 生成流程

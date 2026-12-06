@@ -1,0 +1,10 @@
+Per-test TAP status matches for all 191 tests.
+Failures in v20 and candidate: 0
+Existing skips in both runs:
+ok - PostgreSQL migration is repeatable and API roles have no private schema access # SKIP run npm run private:test:postgres for a disposable local cluster
+ok - paired devices return original IDs for all five games on two Shanghai days # SKIP run npm run private:test:postgres for a disposable local cluster
+ok - independent pools serialize quotas and rollback event batches # SKIP run npm run private:test:postgres for a disposable local cluster
+ok - production flags persist approved retention across restarts and keep observation markers until deletion # SKIP run npm run private:test:postgres for a disposable local cluster
+ok - private:dev migrates and seeds synthetic mode only # SKIP run npm run private:test:postgres for a disposable local cluster
+ok - production PostgreSQL bootstraps one mode-0600 parent and keeps collection off # SKIP run npm run private:test:postgres for a disposable local cluster
+ok - production startup rejects TLS, authentication, application privilege and exposure failures # SKIP run npm run private:test:postgres for a disposable local cluster

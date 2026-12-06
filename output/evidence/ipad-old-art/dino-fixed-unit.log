@@ -1,0 +1,114 @@
+TAP version 13
+# (node:27422) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: classic 2-card fast round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 1 - classic 2-card fast round: nothing before the 10th question, then exactly 5 points, one card and one slot
+  ---
+  duration_ms: 6.081167
+  type: 'test'
+  ...
+# Subtest: classic 2-card slow round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 2 - classic 2-card slow round: nothing before the 10th question, then exactly 5 points, one card and one slot
+  ---
+  duration_ms: 2.602417
+  type: 'test'
+  ...
+# Subtest: classic 3-card fast round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 3 - classic 3-card fast round: nothing before the 10th question, then exactly 5 points, one card and one slot
+  ---
+  duration_ms: 2.310333
+  type: 'test'
+  ...
+# Subtest: classic 3-card slow round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 4 - classic 3-card slow round: nothing before the 10th question, then exactly 5 points, one card and one slot
+  ---
+  duration_ms: 1.545042
+  type: 'test'
+  ...
+# Subtest: extended 2-card fast round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 5 - extended 2-card fast round: nothing before the 10th question, then exactly 5 points, one card and one slot
+  ---
+  duration_ms: 4.104792
+  type: 'test'
+  ...
+# Subtest: extended 2-card slow round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 6 - extended 2-card slow round: nothing before the 10th question, then exactly 5 points, one card and one slot
+  ---
+  duration_ms: 0.960542
+  type: 'test'
+  ...
+# Subtest: extended 3-card fast round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 7 - extended 3-card fast round: nothing before the 10th question, then exactly 5 points, one card and one slot
+  ---
+  duration_ms: 1.245209
+  type: 'test'
+  ...
+# Subtest: extended 3-card slow round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 8 - extended 3-card slow round: nothing before the 10th question, then exactly 5 points, one card and one slot
+  ---
+  duration_ms: 5.375667
+  type: 'test'
+  ...
+# Subtest: wrong sums, reordered and same-number repeats never add points or advance
+ok 9 - wrong sums, reordered and same-number repeats never add points or advance
+  ---
+  duration_ms: 0.514667
+  type: 'test'
+  ...
+# Subtest: a 20-second timeout scores 0, draws nothing, keeps the slot and allows an immediate restart
+ok 10 - a 20-second timeout scores 0, draws nothing, keeps the slot and allows an immediate restart
+  ---
+  duration_ms: 0.788
+  type: 'test'
+  ...
+# Subtest: observation and early end never credit
+ok 11 - observation and early end never credit
+  ---
+  duration_ms: 0.755792
+  type: 'test'
+  ...
+# Subtest: a round resumed from the speed-scoring build settles once at 5 points
+ok 12 - a round resumed from the speed-scoring build settles once at 5 points
+  ---
+  duration_ms: 5.682167
+  type: 'test'
+  ...
+# Subtest: a completion already booked by an older tab is not booked, drawn or counted again
+ok 13 - a completion already booked by an older tab is not booked, drawn or counted again
+  ---
+  duration_ms: 1.002084
+  type: 'test'
+  ...
+# Subtest: a settlement call before every question is cleared ends the round without credit
+ok 14 - a settlement call before every question is cleared ends the round without credit
+  ---
+  duration_ms: 1.132792
+  type: 'test'
+  ...
+# Subtest: family server books 5 once; a speed-scored settlement from an unrefreshed page is refused
+ok 15 - family server books 5 once; a speed-scored settlement from an unrefreshed page is refused
+  ---
+  duration_ms: 181.922167
+  type: 'test'
+  ...
+# Subtest: family server refuses a settlement that is not one whole round with its own card
+ok 16 - family server refuses a settlement that is not one whole round with its own card
+  ---
+  duration_ms: 160.638459
+  type: 'test'
+  ...
+# Subtest: family server refuses 5 points before the tenth question and accepts a resumed older round at 5
+ok 17 - family server refuses 5 points before the tenth question and accepts a resumed older round at 5
+  ---
+  duration_ms: 130.493833
+  type: 'test'
+  ...
+1..17
+# tests 17
+# suites 0
+# pass 17
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1094.095375

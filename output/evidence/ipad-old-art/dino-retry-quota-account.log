@@ -1,0 +1,7 @@
+(node:37257) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS account · two finished rounds on device A: server and lobby show one protective start left
+PASS account · four consecutive timeouts, with a reload and a second device, keep one server start; repeated syncs leave the revision unchanged
+PASS account · device B finishes the retry: one more settlement (5 points) and one more card, server balance zero
+PASS account · zero balance: the device A start and a direct server start are both refused; reload and resync change nothing
+PASS account · after the Shanghai midnight the server and lobby show three starts, and a timeout there keeps all three

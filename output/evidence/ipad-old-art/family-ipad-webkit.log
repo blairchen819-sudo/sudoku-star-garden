@@ -1,0 +1,22 @@
+(node:41626) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+webkit iPad Mini portrait { width: 768, height: 1024 }
+v20 family controller and caches: {"controller":"http://127.0.0.1:58534/play/offline-worker.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:58534/","star-garden-private-shell:0f4ca257d56560e050f549f98240c253c9e50d7ee8a18f18dad5c8c329815971"]}
+v20 root controller and caches: {"controller":"http://127.0.0.1:58534/games-common.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:58534/","star-garden-private-shell:0f4ca257d56560e050f549f98240c253c9e50d7ee8a18f18dad5c8c329815971"]}
+v20 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+one ordinary refresh plus worker handoff: [
+  '/play/#sudoku',
+  '/play/?shell=b89345a589e16d38b00d1fcb716dd29595ca05109566500a2e42f02b516a33d9#sudoku',
+  '/play/#sudoku'
+]
+candidate family controller and caches: {"controller":"http://127.0.0.1:58534/play/offline-worker.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:58534/","star-garden-private-shell:b89345a589e16d38b00d1fcb716dd29595ca05109566500a2e42f02b516a33d9"]}
+candidate Orion uses public SHA-256 after one normal reload; v20 grant and operational save preserved
+family: 12 old IDs and repeat counts, 24 locked, bilingual flip, legacy pending and offline 307 credits verified
+candidate root controller and caches: {"controller":"http://127.0.0.1:58534/games-common.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:58534/","star-garden-private-shell:b89345a589e16d38b00d1fcb716dd29595ca05109566500a2e42f02b516a33d9"]}
+family: wrong/incomplete boards gave nothing; accepted rare, no-card and repeated rare; lost receipt and peer reload deduplicated
+family: server rejection rolled back the score and issued no card
+shared origin: the same roundId produced different scoped results; root seed/save and family seed/ledger stayed independent
+family worker refuses invalid-credits and clears the incomplete cache
+family worker refuses invalid-library and clears the incomplete cache
+v20-only limitation reproduced: a newer remote revision could replace synthetic legacy star fields before any upgrade code runs

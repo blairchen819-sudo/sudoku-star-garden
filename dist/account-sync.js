@@ -38,7 +38,7 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   const put = record => localStorage.setItem(key, JSON.stringify(record));
   const storage = {
     getItem: () => read().local,
-    setItem(_, raw, { sudokuOpening = false } = {}) {
+    setItem(_, raw, { sudokuOpening = false, starRoundId } = {}) {
       const current = read();
       const snapshot = projectSave(raw);
       const serialized = JSON.stringify(snapshot);
@@ -48,10 +48,47 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
       const changes = sudokuOpening
         ? { openings: [...(current.openings ?? []), snapshot], draft: null }
         : { draft: serialized === current.projection ? current.draft : snapshot };
-      put({ ...current, ...changes, local: raw, projection: serialized });
+      const starPending = starRoundId ? { ...current.starPending, [starRoundId]: true } : current.starPending;
+      put({ ...current, ...changes, local: raw, projection: serialized, starPending });
       void sync().catch(() => {});
     },
   };
+  function starState(record) {
+    const local = JSON.parse(record.local);
+    return { legacy: local?.constellations ?? record.starHistory, confirmed: record.starConfirmed ?? {},
+      pending: record.starPending ?? {} };
+  }
+
+  function confirmStars(current, snapshot, discard = false) {
+    const { legacy, pending, confirmed } = starState(current);
+    const next = { ...confirmed };
+    const waiting = discard ? {} : { ...pending };
+    const completed = new Set(snapshot.completed);
+    const awards = new Map(Object.values(snapshot.rewards.months).flatMap(month => month.completions
+      .filter(row => row.source === 'sudoku' && row.points > 0).map(row => [row.roundId, row.at])));
+    for (const id of new Set([...Object.keys(pending), ...(legacy?.pending ?? [])])) {
+      if (!completed.has(id) || !awards.has(id)) continue;
+      next[id] = { at: awards.get(id), legacy: Boolean(legacy?.pending?.includes(id)) };
+      delete waiting[id];
+    }
+    return { starConfirmed: next, starPending: waiting, starHistory: legacy };
+  }
+
+  function readStars() {
+    const record = read();
+    if (!record.local || hasUpdates(record)) return starState(record);
+    const metadata = confirmStars(record, JSON.parse(record.local));
+    return starState({ ...record, ...metadata });
+  }
+
+  function clearStars(ids) {
+    const record = read();
+    const confirmed = { ...record.starConfirmed };
+    if (!ids.some(id => Object.hasOwn(confirmed, id))) return;
+    for (const id of ids) delete confirmed[id];
+    put({ ...record, starConfirmed: confirmed });
+  }
+
   let pulling;
   let notice;
   let stopped = false;
@@ -63,13 +100,14 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     const current = read();
     if (equivalent && (current.draft || current.openings?.length)) {
       // Edits made during the request still need to be sent.
-      put({ ...current, revision: remote.revision, pending: null });
+      put({ ...current, ...confirmStars(current, remote.snapshot), revision: remote.revision, pending: null });
       return;
     }
     if (!failure && !equivalent && (hasUpdates(current) || remote.revision < current.revision)) return;
     const local = JSON.stringify(remote.snapshot);
     // Use the same projection for the baseline and for subsequent writes.
-    put({ ...empty, revision: remote.revision, local, projection: JSON.stringify(projectSave(local)) });
+    put({ ...empty, ...confirmStars(current, remote.snapshot, Boolean(failure)),
+      revision: remote.revision, local, projection: JSON.stringify(projectSave(local)) });
     if (equivalent) notice = undefined;
     if (failure) notice = ({
       save_conflict: '其他设备或家长先更新了档案，待送的本机改动未生效。',
@@ -103,7 +141,9 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
         const { revision } = await request('/game/play-state', 'PUT', record.pending);
         if (stopped) return;
         const latest = read();
-        put({ ...latest, revision, pending: null });
+        const acceptedStars = confirmStars(latest, record.pending.snapshot);
+        put({ ...latest, ...acceptedStars, revision, pending: null });
+        if (!equalJson(latest.starConfirmed ?? {}, acceptedStars.starConfirmed)) changed();
       } catch (error) {
         if (![400, 409, 413].includes(error.status)) throw error;
         const remote = await request('/game/play-state');
@@ -126,5 +166,5 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     stopped = true;
     if (read() !== empty) localStorage.removeItem(key);
   }
-  return { storage, sync, clear, notice: () => notice, pending: () => hasUpdates(read()) };
+  return { storage, sync, clear, readStars, clearStars, notice: () => notice, pending: () => hasUpdates(read()) };
 }

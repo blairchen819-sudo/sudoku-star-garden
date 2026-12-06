@@ -27,23 +27,9 @@ const saveStorage = privateGame?.storage ?? localStorage;
 const saveKey = (privateGame?.savePrefix ?? '') + FAMILY_SAVE_KEY;
 const familyClock = createFamilyClock();
 void preloadLibraries();
-// The private shell, its offline manifest and the staged Edge bundle carry only playAssets.
-const starsLoading = privateGame ? Promise.resolve(null) : loadStars();
-let stars = null;
-let starView = null;
-
-async function loadStars() {
-  try {
-    const [album, view] = await Promise.all([import('./star-album.js'), import('./star-view.js')]);
-    const sheet = document.createElement('link');
-    sheet.rel = 'stylesheet';
-    sheet.href = new URL('./star-cards.css', import.meta.url).href;
-    document.head.append(sheet);
-    return { ...album, ...view };
-  } catch {
-    return null;
-  }
-}
+const starsLoading = privateGame ? import('./family-stars.js').catch(() => null) : null;
+let familyStars;
+let starRetry;
 
 const get = (id) => document.getElementById(id);
 const board = get('board');
@@ -87,7 +73,7 @@ let levelRequest = 0;
 const activeRound = () => game.rounds[game.level];
 const activePuzzle = () => activeRound() && puzzleForRound(game.level, activeRound());
 const locks = navigator.locks;
-// Shared by the write-lock fallback and the public album's card seed; the private shell needs it only without locks.
+// The private shell needs IndexedDB for serialization only when Web Locks are unavailable.
 const writeDatabase = locks && privateGame ? null : openWriteDatabase();
 const database = locks ? null : writeDatabase;
 let safeWrites = Boolean(locks);
@@ -191,18 +177,18 @@ function makeButton(label) {
   return button;
 }
 
-function save() {
+function save(starRoundId) {
   try {
     if (privateGame?.closed()) throw new Error('Private game grant closed');
     if (!serializedWrite) throw new Error('Cross-tab storage unavailable');
     const current = saveStorage.getItem(saveKey);
     if ((current !== null || familySaved) && current !== rawSave) throw new Error('Current family save could not be read');
     const snapshot = serializeFamily(game);
-    saveStorage.setItem(saveKey, snapshot, { sudokuOpening: openingSudoku });
+    saveStorage.setItem(saveKey, snapshot, { sudokuOpening: openingSudoku, starRoundId });
     familySaved = true;
     rawSave = snapshot;
     get('save-warning').hidden = true;
-    if (stars && pendingStars().length) queueMicrotask(() => void settlePendingStars());
+    if (starRoundId) void refreshStars();
     return true;
   } catch {
     get('save-warning').hidden = false;
@@ -257,21 +243,42 @@ function refreshFromStorage() {
 function refreshFamilyView({ key }) {
   if (key === null || key === saveKey || (saveKeys.includes(key) && !saveStorage.getItem(saveKey))) {
     const previousRewards = JSON.stringify(game.rewards);
-    const albumBefore = game.constellations;
     refreshFromStorage();
     if (JSON.stringify(game.rewards) !== previousRewards) refreshRewards();
     dinoView.refresh();
     lobbyView?.refresh();
-    if (JSON.stringify(game.constellations ?? null) !== JSON.stringify(albumBefore ?? null)) {
-      starView?.refresh();
-      replayPeerStar(albumBefore);
-      if (pendingStars().length) void settlePendingStars();
-    }
-    retryOwedStars();
   }
+  if (key === null || key === saveKey || key === familyStars?.key) void refreshStars();
 }
 window.addEventListener('storage', refreshFamilyView);
 window.addEventListener('family-sync', () => refreshFamilyView({ key: saveKey }));
+window.addEventListener('focus', refreshStars);
+window.addEventListener('pageshow', refreshStars);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void refreshStars();
+});
+
+async function refreshStars() {
+  if (!familyStars || privateGame.closed()) return;
+  try {
+    await write(serialized => {
+      if (!serialized || privateGame.closed()) return;
+      const { snapshot, legacy } = loadSnapshot();
+      const applied = familyStars.refresh(readFamily(snapshot, legacy));
+      const round = ready && activeRound();
+      if (round?.award && location.hash === '#sudoku') {
+        say(victoryMessage(round));
+        const draw = applied.get(round.id);
+        if (draw?.id && draw.rule === 'v2') familyStars.showDraw(round.id, cells[selected]);
+      }
+    });
+  } catch {
+    if (!starRetry) starRetry = setTimeout(() => {
+      starRetry = null;
+      void refreshStars();
+    }, 3000);
+  }
+}
 
 function say(message) {
   if (status.textContent !== message) status.textContent = message;
@@ -468,158 +475,9 @@ function select(index, focus = false) {
   else say(pencil ? '笔记打开了，可以记下几个可能的数字。' : '选一个数字填进去。');
 }
 
-// Awarded rounds still owed a card: the album module was not loaded yet, or the award save failed.
-function pendingStars() {
-  const pending = game.constellations?.pending;
-  return Array.isArray(pending) ? pending.filter(id => typeof id === 'string' && game.completed.includes(id)) : [];
-}
-
-function markPendingStar(id) {
-  game.constellations = { ...game.constellations, pending: [...new Set([...pendingStars(), id])] };
-}
-
-// Another tab settled the active round's owed card: read the same card back into the victory text, without a dialog.
-function replayPeerStar(albumBefore) {
-  const round = ready ? activeRound() : null;
-  if (!stars || !round?.award || albumBefore?.draws?.[round.id] || !game.constellations?.draws?.[round.id]) return;
-  say(victoryMessage(round));
-}
-
-// The family's card seed. Web Locks only serialize writes; another tab's localStorage can still return a save
-// without the seed, so the authoritative copy lives in IndexedDB, whose readwrite transactions are serialized
-// and visible across tabs once committed. Boards are settled only after this seed is known.
-const STAR_SEED_KEY = 'star-seed';
-let starSeed = null;
-let seedEnsuring = null;
-let seedRetry = null;
-let seedRetryDelay = 500;
-
-async function resolveStarSeed(hint) {
-  const connection = await writeDatabase;
-  if (!connection) return { unavailable: true, seed: null };
-  return new Promise(resolve => {
-    const failed = () => resolve({ unavailable: false, seed: null });
-    try {
-      const transaction = connection.transaction('writes', 'readwrite');
-      const store = transaction.objectStore('writes');
-      let seed = null;
-      const request = store.get(STAR_SEED_KEY);
-      request.onsuccess = () => {
-        seed = stars.validStarSeed(request.result);
-        if (seed) return;
-        seed = stars.validStarSeed(hint) ?? stars.randomStarSeed();
-        store.put(seed, STAR_SEED_KEY);
-      };
-      transaction.oncomplete = () => resolve({ unavailable: false, seed });
-      transaction.onerror = failed;
-      transaction.onabort = failed;
-    } catch {
-      failed();
-    }
-  });
-}
-
-// Concurrent calls share one attempt.
-function ensureStarSeed() {
-  seedEnsuring ??= resolveSeed().finally(() => { seedEnsuring = null; });
-  return seedEnsuring;
-}
-
-// Owed cards retry the seed after a won board, a synced save, the page showing again, and on a backoff timer
-// after a failed attempt, so a board left on its victory screen still gets its card.
-function retryOwedStars() {
-  if (stars && !starSeed && pendingStars().length) void ensureStarSeed();
-}
-
-function retrySeedLater() {
-  if (seedRetry || starSeed || !pendingStars().length) return;
-  seedRetry = setTimeout(() => {
-    seedRetry = null;
-    retryOwedStars();
-  }, seedRetryDelay);
-  seedRetryDelay = Math.min(seedRetryDelay * 2, 30000);
-}
-
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') retryOwedStars();
-});
-window.addEventListener('focus', retryOwedStars);
-
-// Only when IndexedDB cannot be opened at all is the save's own seed read and written inside the serialized
-// write. A failed seed transaction on an open database leaves the seed unknown, so owed cards stay owed.
-async function resolveSeed() {
-  if (starSeed) return;
-  try {
-    const { unavailable, seed: authoritative } = await resolveStarSeed(game.constellations?.seed);
-    if (!unavailable && !authoritative) {
-      get('save-warning').hidden = false;
-      retrySeedLater();
-      return;
-    }
-    await write(serialized => {
-      if (!serialized) return;
-      refreshFromStorage();
-      const seed = authoritative ?? stars.validStarSeed(game.constellations?.seed) ?? stars.randomStarSeed();
-      if (game.constellations?.seed !== seed) {
-        const before = game.constellations;
-        game.constellations = stars.withStarSeed(game.constellations, seed);
-        if (!save()) {
-          game.constellations = before;
-          if (!authoritative) return;
-        }
-      }
-      starSeed = seed;
-    });
-  } catch {
-    get('save-warning').hidden = false;
-  }
-  if (!starSeed) return retrySeedLater();
-  clearTimeout(seedRetry);
-  seedRetry = null;
-  if (pendingStars().length) void settlePendingStars();
-}
-
-// Background settlement: callers do not await it, so it never rejects; a failed read keeps the marker for a later try.
-function settlePendingStars() {
-  if (!stars || !starSeed) return Promise.resolve();
-  return write(serialized => {
-    if (!serialized) return;
-    const albumBefore = game.constellations;
-    refreshFromStorage();
-    replayPeerStar(albumBefore);
-    const pending = pendingStars();
-    if (!pending.length) return;
-    let stored;
-    try {
-      stored = loadSnapshot().snapshot;
-    } catch {
-      get('save-warning').hidden = false;
-      return;
-    }
-    if (stored !== rawSave) return;
-    const before = game.constellations;
-    game.constellations = stars.withStarSeed(game.constellations, starSeed);
-    const draws = new Map(pending.map(id => [id, stars.settleStarDraw(game, id)]));
-    if (!save()) {
-      game.constellations = before;
-      return;
-    }
-    starView.refresh();
-    const round = ready ? activeRound() : null;
-    if (!round?.award) return;
-    say(victoryMessage(round));
-    const draw = draws.get(round.id);
-    if (draw && !draw.replayed && !get('sudoku').hidden && !document.querySelector('dialog[open]')) {
-      starView.showDraw(draw, cells[selected]);
-    }
-  }).catch(() => {
-    get('save-warning').hidden = false;
-  });
-}
-
 function victoryMessage(round) {
   const stickers = round.unlocked.length ? ` 获得贴纸「${round.unlocked.join('」「')}」！` : '';
-  const star = stars?.describeStarDraw(game.constellations?.draws?.[round.id]);
+  const star = familyStars?.message(round.id);
   return `过关啦！获得 ${round.award} 分。${stickers}${star ? ` ${star}` : ''}`;
 }
 
@@ -629,29 +487,21 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
   showCheck = false;
   const places = round.values.map((_, i) => place(i, LEVELS[game.level]));
   const won = awardCompletion(game, game.level, activePuzzle().solution);
-  const albumBefore = game.constellations;
-  let draw = null;
+  let starRoundId;
   if (won) {
     const reservation = sudokuReservation(round.id);
     if (reservation) reservation.end_reason = "completed";
     pencil = false;
     document.body.classList.add('victory');
-    // Same save as the award; keyed by round id so refreshes and peer tabs read it back.
-    // Before the seed is known the card stays owed, so the first card shown always comes from that seed.
-    if (stars && starSeed) {
-      game.constellations = stars.withStarSeed(game.constellations, starSeed);
-      for (const id of pendingStars()) stars.settleStarDraw(game, id);
-      draw = stars.settleStarDraw(game, round.id);
-    } else if (!privateGame) markPendingStar(round.id);
+    if (privateGame && reservation && reservation.mode !== 'observation') {
+      starRoundId = round.id;
+      if (!privateGame.account) {
+        game.constellationsV2 = { ...game.constellationsV2,
+          pending: [...new Set([...(game.constellationsV2?.pending ?? []), round.id])] };
+      }
+    }
   }
-  const saved = save();
-  if (won && !privateGame && !saved) {
-    // Only a stored award may carry its card; the marker rides along if a later save stores the award.
-    game.constellations = albumBefore;
-    markPendingStar(round.id);
-    draw = null;
-  }
-  if (won) retryOwedStars();
+  const saved = save(starRoundId);
   if (saved && privateGame) {
     if (sudokuTrace) {
       sudokuTrace.move(round, eventType, changedCells, { ...evidence, first: openingSudoku });
@@ -668,11 +518,8 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
   lobbyView?.refresh();
   render();
   if (won) renderLibrary();
-  if (won) {
-    say(victoryMessage(round));
-    // Keypad buttons are disabled once the board is won, so closing returns to the board cell.
-    if (draw) starView?.showDraw(draw, cells[selected]);
-  } else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
+  if (won) say(victoryMessage(round));
+  else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
   else say(message);
 }
 
@@ -1263,21 +1110,10 @@ lobbyView = setupLobby({
   syncLegacy: dinoView.refresh,
   syncSudoku: syncSudokuAccess,
 });
-// The board never waits for the album; settlements made before it loads are drawn here.
-void starsLoading.then(loaded => {
-  if (!loaded) return;
-  starView = loaded.setupStars({
-    getAlbum: () => loaded.normalizeStarAlbum(game.constellations),
-    onOpenChange: open => {
-      if (open) rewardView.dismiss();
-    },
-  });
-  starView.setOpener(get('star-album-open'));
-  starView.refresh();
-  stars = loaded;
-  get('star-album-open').dataset.ready = '';
-  if (ready && activeRound()?.award) say(victoryMessage(activeRound()));
-  void ensureStarSeed();
+void starsLoading?.then(loaded => {
+  if (!loaded || privateGame.closed()) return;
+  familyStars = loaded.setupFamilyStars(saveKey, privateGame, () => rewardView.dismiss());
+  void refreshStars();
 });
 await updateFamily(() => null, { checkpoint: false });
 dinoView.refresh();

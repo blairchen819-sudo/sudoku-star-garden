@@ -1,0 +1,114 @@
+.constellation-ui {
+  --sky: #10182c;
+  --tile: #1c2943;
+  --ink: #fff5dc;
+  --muted: #c2d2e5;
+  --line: #566d90;
+  --honey: #ffda8e;
+  color: var(--ink);
+  background: var(--sky);
+  font: 16px/1.55 system-ui, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  overflow-wrap: anywhere;
+}
+.constellation-ui *, .constellation-ui *::before { box-sizing: border-box; }
+.constellation-ui a { color: var(--honey); }
+.constellation-ui :is(button, a, summary):focus-visible { outline: 3px solid var(--honey); outline-offset: 2px; }
+body:has(.star-license) { margin: 0; color-scheme: dark; background: #10182c; }
+.star-license { max-width: 48rem; padding: clamp(16px, 5vw, 42px); margin: auto; }
+.star-license li { margin-block: 1rem; }
+#star-album.star-album-shell, #star-card-dialog.star-dialog {
+  box-sizing: border-box;
+  width: min(960px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  min-height: 0;
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: clamp(12px, 3vw, 24px);
+  overflow: auto;
+}
+#star-card-dialog.star-dialog { width: min(540px, calc(100% - 24px)); }
+#star-card-dialog[data-state="drawn"] { border-color: var(--honey); }
+.constellation-ui::backdrop { background: #080d1cdd; }
+.star-header, .star-progress, .star-detail-controls { display: flex; align-items: center; gap: 8px 16px; }
+.star-header, .star-progress { justify-content: space-between; }
+.star-progress { flex-wrap: wrap; margin-block: .6rem 1rem; }
+.star-progress p, .star-header h2, .star-game { margin: 0; }
+.star-game, .star-face { color: var(--honey); }
+.star-intro, .star-english, .star-copy-en, .star-credits { color: var(--muted); }
+.star-english { display: block; }
+.star-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(8px, 2vw, 18px); }
+@media (min-width: 680px) { .star-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.star-tile {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  text-align: start;
+  color: inherit;
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font: inherit;
+  cursor: pointer;
+}
+.star-sky { display: block; position: relative; border-radius: 10px; overflow: hidden; background: #172139; }
+.star-picture {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  object-position: center 38%;
+}
+.star-tile[data-state="locked"] .star-picture, [data-state="locked"] #star-card-body .star-picture {
+  filter: saturate(.15) brightness(.43);
+}
+.star-chart { display: block; }
+.star-sky .star-chart {
+  position: absolute;
+  width: 43%;
+  bottom: 3%;
+  right: 4%;
+  border-radius: 50%;
+  background: #111b30b8;
+}
+.star-chart polyline { fill: none; stroke: #bfe3ed; stroke-width: 1; stroke-linejoin: round; }
+.star-chart circle { fill: #fff0c5; }
+.star-chart .star-chart-marker { fill: #334d76; }
+.star-chart text { fill: white; font: bold 5px system-ui; text-anchor: middle; dominant-baseline: central; }
+.star-caption { display: block; padding: .45rem .65rem .65rem; }
+.star-caption strong { display: block; }
+.star-state { color: var(--honey); font-size: .85rem; font-weight: 700; }
+[data-state="locked"] .star-state { color: var(--muted); }
+.star-action {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: .4rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: #253753;
+  font: inherit;
+  cursor: pointer;
+}
+.star-detail-controls {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--sky);
+  padding-block: 4px 8px;
+}
+.star-face { margin-inline-end: auto; }
+#star-card-body h2 { margin-block: .15rem; }
+#star-card-body .star-state { margin-block: .4rem .6rem; }
+#star-card-body .star-sky { width: min(100%, 285px); margin-inline: auto; }
+#star-card-body .star-picture { max-height: 49dvh; aspect-ratio: 2 / 3; object-fit: contain; }
+.star-back h3 { margin-block: 1rem .2rem; color: var(--honey); }
+.star-back p { margin-block: .15rem; }
+.star-back > .star-chart { width: min(100%, 245px); background: var(--tile); border-radius: 12px; margin-inline: auto; }
+.star-featured { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem 1.3rem; padding-inline-start: 1.5rem; }
+.star-featured li { padding-block: .25rem; }
+.star-badges { padding-inline-start: 1.25rem; }
+.star-credits summary { min-height: 44px; align-content: center; cursor: pointer; }

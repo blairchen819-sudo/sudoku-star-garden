@@ -495,6 +495,8 @@ async function launch(status) {
   globalThis.syntheticGame = {
     savePrefix,
     storage: accountSync?.storage,
+    readStars: accountSync?.readStars,
+    clearStars: accountSync?.clearStars,
     account: grant.account,
     collecting: grant.collect,
     sync: accountSync?.sync,

@@ -1,0 +1,4 @@
+(node:37255) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS account · ten questions across two devices: reservation 200 s, 10 present + 20 correct answer events, one settlement of 5 points, one card
+PASS account · 20 s timeout ends the round as time with a timeout end event; no points or card; protective starts 3 → 2 (only the completed round spends one)
