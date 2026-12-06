@@ -25,7 +25,8 @@ const digest = async (directory, path) => createHash('sha256').update(await read
 
 const previous = await realpath(await mkdtemp(join(tmpdir(), 'edge-artifact-released-')));
 try {
-  run('sh', ['-c', `git archive ${released} | tar -x -C "${previous}"`], root);
+  // Needs a git checkout that holds the released commit.
+  execFileSync('tar', ['-x', '-C', previous], { input: execFileSync('git', ['archive', released], { cwd: root, maxBuffer: 1 << 28 }) });
   const before = graph(previous);
   const after = graph(root);
   assert.deepEqual(after, before, 'the Edge function loads a different module set');
