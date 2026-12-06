@@ -188,6 +188,7 @@ function save() {
     familySaved = true;
     rawSave = snapshot;
     get('save-warning').hidden = true;
+    if (stars && pendingStars().length) queueMicrotask(() => void settlePendingStars());
     return true;
   } catch {
     get('save-warning').hidden = false;
@@ -241,11 +242,15 @@ function refreshFromStorage() {
 function refreshFamilyView({ key }) {
   if (key === null || key === saveKey || (saveKeys.includes(key) && !saveStorage.getItem(saveKey))) {
     const previousRewards = JSON.stringify(game.rewards);
+    const previousAlbum = JSON.stringify(game.constellations ?? null);
     refreshFromStorage();
     if (JSON.stringify(game.rewards) !== previousRewards) refreshRewards();
     dinoView.refresh();
     lobbyView?.refresh();
-    if (get('star-album').open) starView?.refresh();
+    if (JSON.stringify(game.constellations ?? null) !== previousAlbum) {
+      starView?.refresh();
+      if (pendingStars().length) void settlePendingStars();
+    }
   }
 }
 window.addEventListener('storage', refreshFamilyView);
@@ -438,6 +443,40 @@ function select(index, focus = false) {
   else say(pencil ? '笔记打开了，可以记下几个可能的数字。' : '选一个数字填进去。');
 }
 
+// Awarded rounds still owed a card: the album module was not loaded yet, or the award save failed.
+function pendingStars() {
+  const pending = game.constellations?.pending;
+  return Array.isArray(pending) ? pending.filter(id => typeof id === 'string' && game.completed.includes(id)) : [];
+}
+
+function markPendingStar(id) {
+  game.constellations = { ...game.constellations, pending: [...new Set([...pendingStars(), id])] };
+}
+
+function settlePendingStars() {
+  if (!stars) return;
+  return write(serialized => {
+    if (!serialized) return;
+    refreshFromStorage();
+    const pending = pendingStars();
+    if (!pending.length || loadSnapshot().snapshot !== rawSave) return;
+    const before = game.constellations;
+    const draws = new Map(pending.map(id => [id, stars.settleStarDraw(game, id)]));
+    if (!save()) {
+      game.constellations = before;
+      return;
+    }
+    starView.refresh();
+    const round = ready ? activeRound() : null;
+    if (!round?.award) return;
+    say(victoryMessage(round));
+    const draw = draws.get(round.id);
+    if (draw && !draw.replayed && !get('sudoku').hidden && !document.querySelector('dialog[open]')) {
+      starView.showDraw(draw, cells[selected]);
+    }
+  });
+}
+
 function victoryMessage(round) {
   const stickers = round.unlocked.length ? ` 获得贴纸「${round.unlocked.join('」「')}」！` : '';
   const star = stars?.describeStarDraw(game.constellations?.draws?.[round.id]);
@@ -450,6 +489,7 @@ function applyMove(changed, message, eventType = "edit") {
   showCheck = false;
   const places = round.values.map((_, i) => place(i, LEVELS[game.level]));
   const won = awardCompletion(game, game.level, activePuzzle().solution);
+  const albumBefore = game.constellations;
   let draw = null;
   if (won) {
     const reservation = sudokuReservation(round.id);
@@ -457,9 +497,18 @@ function applyMove(changed, message, eventType = "edit") {
     pencil = false;
     document.body.classList.add('victory');
     // Same save as the award; keyed by round id so refreshes and peer tabs read it back.
-    draw = stars?.settleStarDraw(game, round.id) ?? null;
+    if (stars) {
+      for (const id of pendingStars()) stars.settleStarDraw(game, id);
+      draw = stars.settleStarDraw(game, round.id);
+    } else if (!privateGame) markPendingStar(round.id);
   }
   const saved = save();
+  if (won && !privateGame && !saved) {
+    // Only a stored award may carry its card; the marker rides along if a later save stores the award.
+    game.constellations = albumBefore;
+    markPendingStar(round.id);
+    draw = null;
+  }
   if (saved && privateGame) {
     privateGame.emit(round.id, {
       event_type: eventType, item_id: round.id.replaceAll(':', '-'),
@@ -979,20 +1028,24 @@ lobbyView = setupLobby({
   syncLegacy: dinoView.refresh,
   syncSudoku: syncSudokuStart,
 });
-stars = await starsLoading;
-if (stars) {
-  starView = stars.setupStars({
-    getAlbum: () => stars.normalizeStarAlbum(game.constellations),
+// The board never waits for the album; settlements made before it loads are drawn here.
+void starsLoading.then(loaded => {
+  if (!loaded) return;
+  starView = loaded.setupStars({
+    getAlbum: () => loaded.normalizeStarAlbum(game.constellations),
     onOpenChange: open => {
       if (open) rewardView.dismiss();
     },
   });
   starView.setOpener(get('star-album-open'));
+  starView.refresh();
+  stars = loaded;
   get('star-album-open').dataset.ready = '';
-}
+  if (ready && activeRound()?.award) say(victoryMessage(activeRound()));
+  if (pendingStars().length) void settlePendingStars();
+});
 await updateFamily(() => null, { checkpoint: false });
 dinoView.refresh();
-starView?.refresh();
 await showActiveRound();
 
 lobbyView.refresh();

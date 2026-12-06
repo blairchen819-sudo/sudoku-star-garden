@@ -35,9 +35,10 @@ const CANDIDATE_SHA256 = {
   'media/constellations/constellation-umi.webp': 'eabe2279739e038d9dfd24cca6f83a15bc97aa594803f5a925c0a7a391fb0e32',
   'source/D3-CELESTIAL-LICENSE.txt': 'a8c79239001ad4bea243d1796b85084e1fc39309c5c5a663930a1b46320254c6',
   'star-album.js': '87545984623440fe2575ea5ab6c746d3c4b525ecb4dd086a720b5d143e7aa347',
-  'star-view.js': 'd5903617c45005cffdc0ab5682c57e50d9f717877398d9e625be25b724726b8a',
   'star-cards.css': 'ed21e436e4a627fe6bfd7c4527b3a8a6df622eabfdd5f9c4bb694c38cf859efa',
 };
+// v11 renders album tiles once and updates them in place (candidate sha d5903617…); see docs/star-cards-v11-integration.md.
+const V11_STAR_VIEW_SHA256 = '98d17cc3a7962ff2cc4611d09f028f1fce97bc043a95bf65c297f9bc9db3dd57';
 
 function walk(url) {
   return readdirSync(url).flatMap(name => {
@@ -76,6 +77,21 @@ test('constellation assets stay byte-identical to the accepted candidate', () =>
   for (const [path, sha] of Object.entries(CANDIDATE_SHA256)) {
     assert.equal(createHash('sha256').update(readFileSync(new URL(path, dist))).digest('hex'), sha, path);
   }
+  assert.equal(createHash('sha256').update(readFileSync(new URL('star-view.js', dist))).digest('hex'), V11_STAR_VIEW_SHA256);
+});
+
+test('a pending card marker survives the family save and is consumed by the draw', () => {
+  const family = readFamily(v11Save(), false);
+  settle(family, 'warmup');
+  const id = family.rounds.warmup.id;
+  family.constellations = { pending: [id] };
+  const stored = readFamily(serializeFamily(family), false);
+  assert.deepEqual(stored.constellations, { pending: [id] });
+  assert.equal(JSON.parse(exportPlaySave(stored)).constellations, undefined);
+  const draw = settleStarDraw(stored, id, [0]);
+  assert.equal(stored.constellations.pending, undefined);
+  assert.deepEqual(Object.keys(stored.constellations.draws), [id]);
+  assert.equal(settleStarDraw(stored, id, [5]).id, draw.id);
 });
 
 test('public offline cache lists every album module and card image at cache v4', () => {

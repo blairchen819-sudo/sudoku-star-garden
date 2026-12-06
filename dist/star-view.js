@@ -36,28 +36,39 @@ export function setupStars({ getAlbum, onOpenChange }) {
   const body = get('star-card-body');
   let opener = null;
   let detailOpener = null;
+  const tiles = new Map();
 
+  // Tiles are built once and updated in place so cross-tab refreshes keep focus and the detail opener.
   function renderGrid() {
     const album = getAlbum();
     const counts = album?.counts || {};
     get('star-album-progress').textContent =
       `已收集 ${collectedStarCount(album)} / ${STAR_CARD_TOTAL}`;
-    const grid = get('star-album-grid');
-    grid.replaceChildren(...STAR_CARDS.map(card => {
+    if (!tiles.size) {
+      get('star-album-grid').replaceChildren(...STAR_CARDS.map(card => {
+        const button = el('button', null, 'star-tile');
+        button.type = 'button';
+        button.dataset.cardId = card.id;
+        const state = el('span', null, 'star-state');
+        const caption = el('span', null, 'star-caption');
+        caption.append(el('strong', card.name[ZH]), english('span', card.name.en, 'star-english'), state);
+        const image = picture(card, false);
+        button.append(image, caption);
+        button.addEventListener('click', () =>
+          showCard(card, getAlbum()?.counts?.[card.id] ? 'owned' : 'locked', button));
+        tiles.set(card.id, { button, image, state });
+        return button;
+      }));
+    }
+    for (const card of STAR_CARDS) {
+      const { button, image, state } = tiles.get(card.id);
       const owned = counts[card.id] || 0;
-      const button = el('button', null, 'star-tile');
-      button.type = 'button';
       button.dataset.state = owned ? 'owned' : 'locked';
-      const caption = el('span', null, 'star-caption');
-      caption.append(
-        el('strong', card.name[ZH]),
-        english('span', card.name.en, 'star-english'),
-        el('span', owned ? `已收集 · ${owned} 张` : '未解锁', 'star-state'),
-      );
-      button.append(picture(card, Boolean(owned)), caption);
-      button.addEventListener('click', () => showCard(card, owned ? 'owned' : 'locked', button));
-      return button;
-    }));
+      image.alt = owned ? card.image.alt[ZH] : '未解锁星座';
+      if (owned) delete image.dataset.locked;
+      else image.dataset.locked = 'true';
+      state.textContent = owned ? `已收集 · ${owned} 张` : '未解锁';
+    }
   }
 
   function showCard(card, state, trigger, drawMeta = null) {

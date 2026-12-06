@@ -2,6 +2,8 @@
 
 基线为五款公开站 v11 提交 `efc7c4a15d8379261d33885d5e932b840c0f2e8d`。卡片、素材与实现取自已验收候选 `acf7ff2c249092598455489d42d6444a531afea9`，候选工作树只读。本单只在 `feat/edu-star-cards-v11-integration-1206` 做本地提交，没有推送、Sites 发布或访问权限变更。
 
+首次集成提交为 `7785c530d841d8d1f608fc60a29619f24423a24a`。独立评审在该提交上提出三项阻断，修复见「独立评审修复」一节。
+
 ## 方案
 
 同一套 Edna 12 张卡（schemaVersion 1，collectionId `star-sudoku-constellations`，ID 为 ori、cas、cru、uma、umi、cyg、lyr、aql、sco、tau、gem、leo）接入 v11 数独。图鉴、详情和抽卡弹窗独立于恐龙图鉴。中英科普与神话分段显示。
@@ -12,7 +14,7 @@
 2. `scripts/stage-supabase-direct.mjs` 只把 `playAssets` 里的 JS 复制给 Edge 函数。`family.js` 若引入 `star-album.js`，Edge 包会缺少该文件。
 3. 默认不扩大私库面。私库白名单、离线 worker 与 Edge 暂存脚本都没有改动。
 
-**存档与结算。** 数独首次有效结算（`awardCompletion` 返回真）时，`settleStarDraw(game, round.id)` 与积分写入同一次 `save()`。`draws[roundId]` 保证幂等。刷新、跨标签同步和重载后的状态文字都从 `draws[round.id]` 读回同一张卡。`family.js` 未改动：`readSave`/`readFamily`/`serializeFamily` 原样透传顶层 `constellations`，`exportPlaySave` 按显式字段投影，因此会去掉该字段。旧档升级时不预先写入空收藏，收藏在首张卡时写入，读取时用 `normalizeStarAlbum` 视作空收藏。这一点与原候选不同：原候选在 `readFamily` 中补空收藏，需要静态引入星座模块，与上面第 1、2 点冲突。
+**存档与结算。** 数独首次有效结算（`awardCompletion` 返回真）时，`settleStarDraw(game, round.id)` 与积分写入同一次 `save()`，保存成功后才弹卡。星座模块还没加载完时，同一次保存改为写入待发标记 `constellations.pending`，模块就绪后再补发（见「独立评审修复」）。`draws[roundId]` 保证幂等。刷新、跨标签同步和重载后的状态文字都从 `draws[round.id]` 读回同一张卡。`family.js` 未改动：`readSave`/`readFamily`/`serializeFamily` 原样透传顶层 `constellations`，`exportPlaySave` 按显式字段投影，因此会去掉该字段。旧档升级时不预先写入空收藏，收藏在首张卡时写入，读取时用 `normalizeStarAlbum` 视作空收藏。这一点与原候选不同：原候选在 `readFamily` 中补空收藏，需要静态引入星座模块，与上面第 1、2 点冲突。
 
 **规则对照。**
 
@@ -23,22 +25,81 @@
 
 **入口与样式。** 「星座」按钮位于顶栏「贴纸册」之后。`lobby-host.js` 与 `dino-view.js` 的顶栏可见性列表加入该按钮，所以它只在数独路由显示。`style.css` 用 `#star-album-open:not([data-ready])` 隐藏未就绪的按钮，私库壳和模块加载失败时都不显示。两个星座弹窗包在 `<div class="star-dialogs">` 中。原因是 `star-cards.css` 中有 `body:has(> .constellation-ui)` 规则，原本为独立预览页设计，原候选中这条规则命中游戏页，把整页背景染成深蓝。包裹后 `star-cards.css` 仍与候选逐字节一致，页面背景恢复 v11 原色（无头断言）。顶栏不需要移植原候选的 ≤640px 断点改动，因为 v11 已在 ≤700px 改为换行布局，实测五种竖屏宽度下顶栏高度和棋盘位置与 v11 完全一致（`layout-compare.txt`）。
 
-**公开离线。** 按 [NX-01 公开入口与断网续玩](public-offline-external.md) 的规则，`games-common.js` 新增 `PUBLIC_STAR_ASSETS`（3 个模块/样式与 12 张 WebP），并入精确预取清单，缓存从 v3 升到 v4，共 118 项（v11 为 103 项）。清单直接列出卡 ID，不引入 `star-album.js`，原因同上：私库壳和 Edge 包也带 `games-common.js`。`cards.json` 和 `source/D3-CELESTIAL-LICENSE.txt` 不进预取清单，运行时不读取它们。断网时详情里的「授权说明」链接打不开，游戏、抽卡与卡面不受影响。若星座模块加载失败（只可能发生在首次联网未完成时），数独照常结算，不发卡，也不显示「星座」按钮。
+**公开离线。** 按 [NX-01 公开入口与断网续玩](public-offline-external.md) 的规则，`games-common.js` 新增 `PUBLIC_STAR_ASSETS`（3 个模块/样式与 12 张 WebP），并入精确预取清单，缓存从 v3 升到 v4，共 118 项（v11 为 103 项）。清单直接列出卡 ID，不引入 `star-album.js`，原因同上：私库壳和 Edge 包也带 `games-common.js`。`cards.json` 和 `source/D3-CELESTIAL-LICENSE.txt` 不进预取清单，运行时不读取它们。断网时详情里的「授权说明」链接打不开，游戏、抽卡与卡面不受影响。若星座模块加载失败（只可能发生在首次联网未完成时），数独照常结算，不显示「星座」按钮。结算时写下的待发标记留在存档里，下次模块加载成功后补发。
+
+## 独立评审修复
+
+独立评审（Codex GPT-6.2 Sol）在 `7785c53` 上提出三项阻断。三项都已转为仓库内回归 `scripts/star-cards-v11-regressions.mjs`（WebKit、竖屏触控、自带 loopback 源站、合成存档）。
+
+**确认方法。** 用 `git archive 7785c53 dist` 解出旧版，以 `STAR_DIST=<旧 dist>` 运行同一脚本，三项都失败，失败原因与评审一致（日志 `star-cards-v11-regressions-7785c53.txt`）：
+
+- startup：棋盘等待星座模块。
+- quota：`{"draws":0,"dialogOpen":true,"warning":true}`。
+- focus：无关的跨标签保存后焦点落到 BODY。
+
+修复后用同一脚本运行，三项全部通过（`star-cards-v11-regressions.txt`）。评审原始复现脚本也在修复版上复跑：
+
+- `review-startup`：通过。
+- `review-quota`、`review-focus`：在等待出错状态（弹卡、焦点落到 BODY）时超时。这两个脚本先等出错状态出现再断言，超时说明出错状态不再出现。
+
+**1. 启动不再等待星座模块。** 原实现在 `game.js` 顶层 `await` 星座模块，模块慢时棋盘和大厅都不初始化。现在 `starsLoading.then(...)` 在后台挂载图鉴，棋盘、大厅与 `showActiveRound` 照常执行。模块就绪前结算的处理如下：
+
+- `applyMove` 在保存积分的同一次 `save()` 中写入 `constellations.pending: [roundId]`。这是一个新对象，不改动原收藏。
+- 模块就绪后，`settlePendingStars()` 在 v11 写锁内运行：先 `refreshFromStorage`，再确认存储快照与 `rawSave` 一致，然后对每个待发回合调用 `settleStarDraw`，并在同一次 `save()` 中写入。
+- 待发回合必须已在 `completed` 中。`settleStarDraw` 经 `normalizeStarAlbum` 去掉 `pending` 字段，`draws[roundId]` 保证同一回合只发一次。保存失败时回滚到写前收藏，标记保留。
+- 补发后，若当前回合正是这一回合、数独页可见且没有其他弹窗，就弹出抽卡窗口；否则只写入图鉴，并刷新状态文字。
+- 模块已就绪时再结算，会把之前积压的待发回合与本回合放进同一次保存，避免 `normalizeStarAlbum` 丢掉旧标记。
+- 跨标签收到带待发标记的存档时，已加载模块的标签负责补发。两个标签同时补发时由写锁和快照比对保证只写一次。
+- 私库壳不加载模块，也不写标记。`exportPlaySave` 的投影本来就去掉整个 `constellations`，所以标记同样不会进入导出、账号同步或私库事件（新增单测覆盖）。
+
+选择标记而不是在内存里排队，是为了让「模块未就绪时刷新或关页」也不丢卡：标记与积分同一次落盘，任何一次后续加载都能补发。
+
+回归 startup：
+
+- 服务器挂起 `star-album.js`。750 ms 内 `#board` 已有 `puzzleId`，「星座」按钮仍隐藏。
+- 挂起期间完成一题：存档只有 `{ pending: [roundId] }`，不弹卡。
+- 挂起中刷新，再放行模块：弹出「新发现」，`draws` 只有该回合，`pending` 消失，总张数为 1。
+- 再刷新只回放同一张卡，不再弹窗。
+
+**2. 保存失败不弹卡。** `applyMove` 在结算前记下 `albumBefore`。`save()` 失败时把 `game.constellations` 恢复为写前对象，丢弃本次抽卡，并沿用 v11 的 `#save-warning` 提示，不打开弹窗。同时在内存中记一个待发标记。v11 失败时把积分留在内存里，下一次成功保存会把积分一并写入；标记跟着积分一起落盘，再由 `settlePendingStars` 补发。这样卡只跟随已落盘的积分出现，既不提前出现，也不会丢。
+
+回归 quota：
+
+- 最后一格写入时 `setItem` 对家庭存档键抛出 `QuotaExceededError`。断言 `{"draws":0,"dialogOpen":false,"warning":true}`，持久化存档与写前完全一致。
+- 恢复 `setItem` 后点「换一题」：积分与卡在同一次成功保存后落盘，只有 1 张，没有残留标记。
+- 另开一个上下文，写失败后直接刷新：没有积分，也没有卡。
+
+**3. 跨标签同步保留图鉴焦点。** 修复分两处：
+
+- `refreshFamilyView` 在 `refreshFromStorage` 前后比较 `JSON.stringify(game.constellations)`，只有星座数据实际变化时才调用 `starView.refresh()`。
+- `star-view.js` 的 `renderGrid` 改为首次渲染时建好 12 个卡片按钮（带 `data-card-id`），之后只原地更新 `data-state`、状态文字、图片 `alt` 与 `data-locked`。点击处理在点击时读取当前收藏，不再捕获渲染时的张数。
+
+卡片节点不再重建，焦点和详情弹窗记录的 `detailOpener` 都保持有效。详情弹窗内容不随同步改写，打开中不会被打断。
+
+回归 focus：
+
+- 聚焦已收集卡片后，另一标签写入无关字段：焦点仍在同一节点（以节点上的 JS 标记核对）。
+- 另一标签新增一张卡：进度变为 2/12，新卡显示已收集，焦点不动。
+- 详情打开时另一标签再新增一张：进度 3/12，详情保持打开，焦点仍在关闭按钮；关闭后回到原卡片节点。
+
+**与候选的差异。** `dist/star-view.js` 不再与候选逐字节一致。候选 sha256 为 `d5903617c45005cffdc0ab5682c57e50d9f717877398d9e625be25b724726b8a`，v11 版为 `98d17cc3a7962ff2cc4611d09f028f1fce97bc043a95bf65c297f9bc9db3dd57`，只改了 `renderGrid`，原因见第 3 项。卡面、文字与样式不变，`cards.json`、12 张 WebP、`star-album.js`、`star-cards.css`、授权文件仍与候选逐字节一致。测试的 sha 表把 `star-view.js` 单列为 v11 值。
 
 ## 改动文件
 
 | 文件 | 改动 |
 | --- | --- |
-| `dist/game.js` | 公开版动态加载星座模块并注入样式；首次结算抽卡；胜利文案附带卡名；跨标签存储事件刷新已打开的图鉴 |
+| `dist/game.js` | 公开版后台加载星座模块并注入样式，不阻塞启动；首次结算抽卡，保存成功后才弹卡，失败回滚；模块未就绪时写待发标记并补发；胜利文案附带卡名；跨标签只在星座数据变化时刷新图鉴 |
 | `dist/index.html` | 顶栏「星座」按钮；包裹后的图鉴与卡片弹窗 |
 | `dist/style.css` | 未就绪时隐藏「星座」按钮 |
 | `dist/lobby-host.js`、`dist/dino-view.js` | 顶栏按路由显示列表加入 `star-album-open` |
 | `dist/games-common.js` | `PUBLIC_STAR_ASSETS` 进入公开预取清单，缓存 v4 |
 | `dist/family.js` | 未改动（理由见上文） |
-| `dist/star-album.js`、`dist/star-view.js`、`dist/star-cards.css`、`dist/media/constellations/*`、`dist/source/D3-CELESTIAL-LICENSE.txt` | 与候选逐字节一致 |
+| `dist/star-album.js`、`dist/star-cards.css`、`dist/media/constellations/*`、`dist/source/D3-CELESTIAL-LICENSE.txt` | 与候选逐字节一致 |
+| `dist/star-view.js` | 仅 `renderGrid` 改为卡片节点建一次、原地更新（与候选的差异见上文） |
 | `tests/star-album.test.js` | 候选单测；两项旧档用例改为 v11 语义（首张卡时写入收藏） |
-| `tests/star-cards-v11.test.js` | 素材 sha256、预取清单、私库/Edge 隔离、导出/导入/账号同步/事件契约不外传、v11 旧档升级只多星座字段 |
+| `tests/star-cards-v11.test.js` | 素材 sha256（`star-view.js` 单列 v11 值）、预取清单、私库/Edge 隔离、导出/导入/账号同步/事件契约不外传、v11 旧档升级只多星座字段、待发标记随存档保留且被抽卡消费 |
 | `scripts/star-cards-v11-browser-check.mjs` | 本单 WebKit 竖屏触控走查（见下文） |
+| `scripts/star-cards-v11-regressions.mjs` | 独立评审三项阻断的 WebKit 回归（startup / quota / focus） |
 | `scripts/star-cards-browser-check.mjs` | 候选脚本；改为直接进入 `#sudoku` |
 | `scripts/star-dialog.mjs` | 与候选逐字节一致 |
 | `scripts/browser-check.mjs`、`scripts/dino-browser-check.mjs` | 并入候选的抽卡弹窗关闭钩子 |
@@ -48,7 +109,7 @@
 
 ## 素材 sha256 对照
 
-下列文件的 sha256 与 `git show acf7ff2c:<path>` 逐一相同，`tests/star-cards-v11.test.js` 每次 `npm test` 都会复核。
+除 `dist/star-view.js` 外，下列文件的 sha256 与 `git show acf7ff2c:<path>` 逐一相同，`tests/star-cards-v11.test.js` 每次 `npm test` 都会复核。`dist/star-view.js` 一行是候选值；v11 版为 `98d17cc3a7962ff2cc4611d09f028f1fce97bc043a95bf65c297f9bc9db3dd57`，测试按 v11 值复核。
 
 | 路径 | sha256 |
 | --- | --- |
@@ -75,13 +136,16 @@
 
 证据保存在 `output/evidence/star-cards-v11/`。该目录只在本机生成，已被 gitignore。
 
-`npm test`：124 项，117 通过，7 跳过，0 失败（`npm-test.txt`）。7 项跳过都需要一次性本地 PostgreSQL 集群，与 v11 基线相同（基线 109 项，102 通过，7 跳过）。新增 15 项全部通过。
+`npm test`：125 项，118 通过，7 跳过，0 失败（`npm-test.txt`）。7 项跳过都需要一次性本地 PostgreSQL 集群，与 v11 基线相同（基线 109 项，102 通过，7 跳过）。新增 16 项全部通过。
+
+下表为评审修复后的复跑结果，日志在 `runs/`，汇总在 `runs/summary-fix.txt`。
 
 无头浏览器脚本用 Playwright 1.57 全局安装（WebKit 26.4，私库脚本用 Chromium），只连 loopback 源站与内存 SQLite 私库，不连 Supabase。对照组在 `/tmp` 下的基线克隆中运行同一脚本。日志在 `runs/`，基线日志在 `runs/v11-baseline/`。
 
 | 脚本 | 集成版 | v11 基线 | 结论 |
 | --- | --- | --- | --- |
 | `star-cards-v11-browser-check` | 通过 | 不适用 | 本单 |
+| `star-cards-v11-regressions` | 通过（`7785c53` 上三项失败） | 不适用 | 评审修复 |
 | `star-cards-browser-check`（候选） | 通过 | 不适用 | 本单 |
 | `lobby-browser-check` | 通过 | 通过 | 无回归 |
 | `new-games-browser-check` | 通过 | 通过 | 无回归 |
@@ -161,6 +225,8 @@
 npm test
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist   # 浏览器打开 http://127.0.0.1:8765/#sudoku
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-v11-browser-check.mjs
+PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-v11-regressions.mjs
+# 对照旧提交：git archive 7785c53 dist | tar -x -C /tmp/old && STAR_DIST=/tmp/old/dist/ STAR_LABEL=7785c53 …（同上，预期三项失败）
 SUDOKU_URL=http://127.0.0.1:8765/ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-browser.mjs
 PUBLIC_OFFLINE_BROWSER=webkit PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-browser.mjs
@@ -174,7 +240,8 @@ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-route-
 v12 及以后改动下列文件时，需复跑对应项目：
 
 - `dist/family.js`、`dist/progress.js`（存档形状、`readSave` 字段透传、`exportPlaySave` 投影）：`npm test`（重点是 `star-cards-v11` 的导出/导入、账号同步与旧档升级用例）和 `star-cards-v11-browser-check`。若投影改为透传未知字段，或 `readFamily` 改为白名单重建，必须重新确认星座收藏既不丢失也不外传。
-- `dist/game.js`（`applyMove`、`awardCompletion` 调用、`refreshFromStorage`、写锁、`victoryMessage`）：`star-cards-v11-browser-check`（结算、错误填满、刷新、跨标签）、`public-offline-browser` 双引擎、`lobby-browser-check`。
+- `dist/game.js`（`applyMove`、`awardCompletion` 调用、`save()` 失败路径与 `#save-warning`、`refreshFromStorage`、`refreshFamilyView`、写锁、启动顺序、`victoryMessage`）：`star-cards-v11-browser-check`（结算、错误填满、刷新、跨标签）、`star-cards-v11-regressions`（启动不等模块、待发补发、写失败不弹卡、跨标签焦点）、`public-offline-browser` 双引擎、`lobby-browser-check`。顶层不可再 `await` 星座模块；`updateFamily` 不比较 `constellations`，星座写入不能改走它。
+- `dist/star-view.js`：`star-cards-v11-regressions` 的 focus 用例与 `star-cards-v11-browser-check`；改动后同步更新测试中的 v11 sha。`renderGrid` 必须继续原地更新卡片节点。
 - `dist/index.html`（顶栏、弹窗结构、CSP）：`star-cards-v11-browser-check`（入口可见性、背景色断言、同源请求）、布局对照、`private-browser-check`（私库壳由该 HTML 生成）。弹窗不可再变回 `body` 的直接子元素。CSP 必须继续允许同源 `style-src` 与 `img-src`。
 - `dist/style.css`：`star-cards-v11-browser-check` 截图、布局对照，以及 `#star-album-open:not([data-ready])` 规则是否仍然存在。
 - `dist/lobby-host.js`、`dist/dino-view.js`（顶栏按路由显示列表）：`star-cards-v11-browser-check` 的五入口步骤。
