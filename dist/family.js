@@ -1,5 +1,6 @@
 import { newDino, normalizeDino } from './dino.js';
 import { readSave } from './progress.js';
+import { newStarAlbum, normalizeStarAlbum } from './star-album.js';
 
 export const FAMILY_SAVE_KEY = 'sudoku-star-garden-v6';
 
@@ -15,14 +16,23 @@ export function readFamily(raw, legacy) {
         entry.id = `legacy-redeem:${month}:${index}`;
       });
     }
-    return { ...game, dino: newDino(), parent: { pin: null, failures: 0, retryAt: 0, attempt: null }, clockFloor: 0, wallFloor: 0 };
+    return {
+      ...game,
+      dino: newDino(),
+      // Old archives only gain an empty constellation album; no retroactive draws.
+      constellations: newStarAlbum(),
+      parent: { pin: null, failures: 0, retryAt: 0, attempt: null },
+      clockFloor: 0,
+      wallFloor: 0,
+    };
   }
   const dino = normalizeDino(game.dino);
   if (!dino || !game.parent ||
     !Number.isSafeInteger(game.clockFloor) || game.clockFloor < 0 ||
     !Number.isSafeInteger(game.wallFloor) || game.wallFloor < 0) throw new Error('Invalid family save');
   // Keep in-flight runs from older 9-card decks, but route later deals through the new banks.
-  return { ...game, dino };
+  // Missing constellations (pre-star-card family saves) upgrade to an empty album only.
+  return { ...game, dino, constellations: normalizeStarAlbum(game.constellations) };
 }
 
 // performance.now remains monotonic within a document. Across documents the

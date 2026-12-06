@@ -105,7 +105,7 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     visible = showDino;
     get('sudoku').hidden = visible;
     get('dino').hidden = !visible;
-    for (const id of ['sudoku-total', 'collection', 'library']) get(id).hidden = visible;
+    for (const id of ['sudoku-total', 'collection', 'star-album-open', 'library']) get(id).hidden = visible;
     chooseSudoku.setAttribute('aria-pressed', String(!visible));
     chooseDino.setAttribute('aria-pressed', String(visible));
     showNotice('');

@@ -34,6 +34,10 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory dist
 
 更新后，正在玩的旧 6×6 棋盘和已解记录仍保存在当前浏览器里。继续解完的题目按当前档位结算。还有同档存档时，可在「换一题」里选择继续存档题。「换新题」会进入新库，6×6 题库的已解数只统计新题。完成首题、积累积分或完成挑战可以收集六张贴纸。桌面还支持方向键、数字键和退格键。
 
+## 星座图鉴
+
+数独 4×4 / 6×6 / 9×9 在**首次有效通关结算**时抽一张星座卡（与积分同一次存档）。12 张卡等概率，重复只加张数、不加分。旧档升级只增加空的星座收藏，不给已结算旧盘补卡。大厅「星座图鉴」可查看锁定 / 已收集 / 重复张数与中英科普；神话单独成段。收藏命名空间为 `star-sudoku-constellations`，与恐龙图鉴隔离。素材与授权说明见[星座集卡验收](docs/star-cards-verification.md)。
+
 ## 恐龙凑十
 
 选「入门」用两张牌凑成 10，选「进阶」用三张。先说出想法，点够牌，再点「确定这组牌」。可以再找同题的另一组，或点「下一题」。同一张牌只能选一次，有两张相同数字的实体牌时可以各选一张。相同数字组合调换顺序或换同数字的牌仍是同一个答案。入门与进阶题库各 120 题，本机按档洗牌出题；刷新或切换游戏会接回原局。
@@ -74,6 +78,7 @@ node scripts/dino-puzzle-bank.mjs verify
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/dino-browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/dino-cards-browser-check.mjs
+PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-browser-check.mjs
 ```
 
-浏览器验收使用独立上下文和临时 PIN，验证记录见[凑十工程验收](docs/dino-verification.md)与[图鉴题库验收](docs/dino-cards-verification.md)。
+浏览器验收使用独立上下文和临时 PIN，验证记录见[凑十工程验收](docs/dino-verification.md)、[图鉴题库验收](docs/dino-cards-verification.md)与[星座集卡验收](docs/star-cards-verification.md)。

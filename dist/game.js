@@ -8,6 +8,8 @@ import { setupRewards } from './reward-view.js';
 import { createFamilyClock, FAMILY_SAVE_KEY, localId, readFamily } from './family.js';
 import { settleExpired } from './dino.js';
 import { setupDino } from './dino-view.js';
+import { settleStarDraw } from './star-album.js';
+import { describeStarDraw, setupStars } from './star-view.js';
 
 const familyClock = createFamilyClock();
 void preloadLibraries();
@@ -202,7 +204,12 @@ function refreshFromStorage() {
       if (validatedSameRound) {
         if (activeRound().award) pencil = false;
         render();
-        say(activeRound().award ? victoryMessage(activeRound()) : '已同步另一个页面的进度。');
+        if (activeRound().award) {
+          const syncedDraw = game.constellations?.draws?.[activeRound().id] || null;
+          say(victoryMessage(activeRound(), syncedDraw));
+        } else {
+          say('已同步另一个页面的进度。');
+        }
       } else {
         showActiveRound({ synced: true });
       }
@@ -411,9 +418,10 @@ function select(index, focus = false) {
   else say(pencil ? '笔记打开了，可以记下几个可能的数字。' : '选一个数字填进去。');
 }
 
-function victoryMessage(round) {
+function victoryMessage(round, draw) {
   const stickers = round.unlocked.length ? ` 获得贴纸「${round.unlocked.join('」「')}」！` : '';
-  return `过关啦！获得 ${round.award} 分。${stickers}`;
+  const star = describeStarDraw(draw);
+  return `过关啦！获得 ${round.award} 分。${stickers}${star ? ` ${star}` : ''}`;
 }
 
 function applyMove(changed, message) {
@@ -422,15 +430,20 @@ function applyMove(changed, message) {
   showCheck = false;
   const places = round.values.map((_, i) => place(i, LEVELS[game.level]));
   const won = awardCompletion(game, game.level, activePuzzle().solution);
+  let draw = null;
   if (won) {
     pencil = false;
     document.body.classList.add('victory');
+    // First valid sudoku settlement only; idempotent on round id (refresh / multi-tab).
+    draw = settleStarDraw(game, round.id);
   }
   save();
   render();
   if (won) renderLibrary();
-  if (won) say(victoryMessage(round));
-  else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
+  if (won) {
+    say(victoryMessage(round, draw));
+    if (draw) starView.showDraw(draw, get('star-album-open'));
+  } else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
   else say(message);
 }
 
@@ -694,6 +707,13 @@ const dinoView = setupDino({
   update: updateFamily,
   lockSettings: rewardView.dismiss,
 });
+const starView = setupStars({
+  getAlbum: () => game.constellations,
+  onOpenChange: open => {
+    if (open) rewardView.dismiss();
+  },
+});
 await updateFamily(() => null, { checkpoint: false });
 dinoView.refresh();
+starView.refresh();
 await showActiveRound();
