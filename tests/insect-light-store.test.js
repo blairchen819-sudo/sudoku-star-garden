@@ -376,4 +376,28 @@ test('insect-light rounds reserved by the previous server keep their 10-point co
     .run(new Date(now + 600_000).toISOString(), 'ui-insect-new');
   db.close();
   assert.equal(settle('insect-new', 'op-old')().duplicate, false);
+
+  // An old round started at 23:59 and finished inside its 120-second deadline after midnight keeps the old time rule.
+  now = Date.parse('2026-12-02T15:59:00.000Z');
+  store.start(dev, { round_id: 'ui-insect-old2', game: 'insect-light', mode: 'play', duration_ms: 1 });
+  const db2 = new DatabaseSync(file);
+  db2.prepare('UPDATE play_rounds SET deadline_utc = ? WHERE round_id = ?')
+    .run(new Date(now + 120_000).toISOString(), 'ui-insect-old2');
+  db2.close();
+  assert.equal(settle('insect-old2', 'op-old2')().duplicate, false);
+
+  // A new challenge started seconds before midnight settles at the starting day's last millisecond.
+  now = Date.parse('2026-12-03T15:59:55.000Z');
+  store.start(dev, { round_id: 'ui-insect-late', game: 'insect-light', mode: 'play', duration_ms: 1 });
+  const base = store.accountRead(dev);
+  const snap = structuredClone(base.snapshot);
+  const levels = [levelRecord(1), levelRecord(2, { misses: 9 })];
+  const dayEnd = shanghaiDayEnd(now);
+  snap.protection.rounds.push({ round_id: 'insect-late', game: 'insect-light', mode: 'practice',
+    started_shanghai_date: '2026-12-03', plan: { ...planInsect({ mode: 'practice', level: 2 }), passed: 1, levels },
+    item_ids: levels.map(entry => entry.item_id), end_reason: 'completed', summary: { points: 1 } });
+  recordCompletion(snap.rewards, 'insect-late', 1, dayEnd - 1, 'insect-light');
+  now += levelsDuration(2);
+  assert.ok(now > dayEnd + 5000);
+  assert.equal(store.accountWrite(dev, { operation_id: 'op-late', revision: base.revision, snapshot: snap }).duplicate, false);
 });

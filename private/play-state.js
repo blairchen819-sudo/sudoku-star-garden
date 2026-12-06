@@ -165,7 +165,13 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       } else {
         requireThat(!quota.games[game].paused, 'game_paused', 409);
       }
-      if (game === 'insect-light') {
+      // The previous server set the deadline from the client duration; this
+      // one always uses the Shanghai day end. Only rounds it reserved, or
+      // rounds a parent imported, keep the previous completion rules.
+      const legacyInsect = game === 'insect-light' && round.plan?.bank_version === LEGACY_INSECT_BANK &&
+        (Boolean(round.imported_play) || (Number.isFinite(round.started_at) && Number.isFinite(round.deadline) &&
+          round.deadline !== shanghaiDayEnd(round.started_at)));
+      if (game === 'insect-light' && !legacyInsect) {
         const settledDay = shanghaiDate(new Date(entry.at).toISOString());
         requireThat(settledDay === round.started_shanghai_date && entry.at <= acceptance + 5000 &&
           (!round.started_at || entry.at >= round.started_at) &&
@@ -200,20 +206,18 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
           !prior.protection.rounds.some(row => row.game === 'insect-light' && row.round_id !== entry.roundId &&
             row.mode !== 'observation' && row.started_shanghai_date === round.started_shanghai_date &&
             (row.summary?.points ?? 0) > 0);
-        // The previous server set the deadline from the client duration; this
-        // one always uses the Shanghai day end. Only rounds it reserved, or
-        // rounds a parent imported, keep the previous completion award.
-        const legacy = round.plan?.bank_version === LEGACY_INSECT_BANK && (Boolean(round.imported_play) ||
-          (Number.isFinite(startedAt) && Number.isFinite(round.deadline) && round.deadline !== shanghaiDayEnd(startedAt)));
-        if (legacy) {
+        if (legacyInsect) {
           requireThat(firstToday && round.end_reason === 'completed' && entry.points === LEGACY_INSECT_POINTS &&
             round.summary?.points === LEGACY_INSECT_POINTS, 'invalid_settlement', 409);
         } else {
           const check = recomputeInsectLevels(round.plan?.levels, round.item_ids ?? []);
           const earliest = Number.isFinite(startedAt) ? startedAt + check.minDurationMs : -Infinity;
+          // Settlement times are held inside the starting day, so a challenge
+          // crossing midnight is dated at that day's last millisecond.
+          const earliestEntry = Number.isFinite(startedAt) ? Math.min(earliest, shanghaiDayEnd(startedAt) - 1) : earliest;
           requireThat(firstToday && check.valid && check.passed >= 1 && round.plan?.passed === check.passed &&
             round.summary?.points === check.passed && entry.points === check.passed &&
-            acceptance >= earliest && entry.at + 5000 >= earliest,
+            acceptance >= earliest && entry.at + 5000 >= earliestEntry,
           'invalid_settlement', 409);
         }
       } else {

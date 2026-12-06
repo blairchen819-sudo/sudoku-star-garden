@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { createInsectLight, insectLevelRules, planInsect } from '../dist/insect-light.js';
-import { insectObservationBank } from '../dist/games-common.js';
+import { INSECT_BANK_VERSION, insectObservationBank } from '../dist/games-common.js';
 import { insectBank, nextUnseenInsectSequence } from '../dist/library/insect-sequences.js';
 import { FAMILY_SAVE_KEY, readFamily, serializeFamily } from '../dist/family.js';
 import { applyDraw } from '../dist/dino-album.js';
@@ -467,6 +467,25 @@ async function runPublicMatrix(engine) {
     const resumedFresh = await legacyPage.evaluate(k =>
       JSON.parse(localStorage.getItem(k)).protection.rounds.findLast(r => r.game === 'insect-light'), FAMILY_SAVE_KEY);
     assert.ok(!resumedFresh.end_reason);
+
+    // An old-bank round that the current server reserved (day-end deadline) restarts as a new level 1.
+    await legacyPage.evaluate(k => {
+      const save = JSON.parse(localStorage.getItem(k));
+      const round = save.protection.rounds.findLast(r => r.game === 'insect-light');
+      round.plan = { mode: 'practice', bank_version: 'insect-1', difficulty: 'low', item_id: 'insect-0101010101',
+        window_ms: 1800, gap_ms: 450, sequence: { id: 'insect-0101010101', goals: Array(10).fill('go') } };
+      round.item_ids = ['insect-0101010101'];
+      round.deadline = Date.parse(`${round.started_shanghai_date}T00:00:00.000+08:00`) + 86_400_000;
+      delete round.snapshot;
+      localStorage.setItem(k, JSON.stringify(save));
+    }, FAMILY_SAVE_KEY);
+    await legacyPage.reload();
+    await legacyPage.locator('.insect-target[data-live]').waitFor();
+    const upgraded = await legacyPage.evaluate(k =>
+      JSON.parse(localStorage.getItem(k)).protection.rounds.findLast(r => r.game === 'insect-light'), FAMILY_SAVE_KEY);
+    assert.equal(upgraded.plan.bank_version, INSECT_BANK_VERSION);
+    assert.equal(upgraded.plan.level, 1);
+    assert.deepEqual(upgraded.item_ids, [upgraded.plan.sequence.id]);
     await ctxLegacy.close();
     console.log(`PASS ${engine} · legacy save + 4 other games + mid-trial pause replacement + fresh-round refresh`);
     assert.deepEqual(errors, []);

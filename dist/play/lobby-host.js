@@ -1,8 +1,9 @@
-import { createSession, DAILY_LIMIT, prepareOfflineGames, shanghaiDate, shanghaiDayEnd } from './games-common.js';
+import { createSession, DAILY_LIMIT, prepareOfflineGames, shanghaiDate, shanghaiDayEnd, shanghaiDayEndForDate } from './games-common.js';
 import { GAME_NAMES, beginPinAttempt, exportPlaySave, gameSetting, localId, pinDigest, remainingStarts,
   reserveStart, validPin, verifyPinAttempt } from './family.js';
 import { planEgg } from './egg-delivery.js';
 import { insectSettledAt, insectSignature, planInsect, recomputeInsectLevels, settleExpiredInsect } from './insect-light.js';
+import { INSECT_BANK_VERSION } from './library/insect-sequences.js';
 import { planDetective } from './number-detective.js';
 import { mountEggDelivery } from './egg-delivery-view.js';
 import { mountInsectLight } from './insect-light-view.js';
@@ -45,6 +46,20 @@ function insectSeenList(family, level, mode) {
       return ids.map(item_id => ({ item_id }));
     });
   return [...direct, ...fromRounds];
+}
+
+// An old-bank challenge whose deadline is the day end was reserved by the
+// current server, which only settles level records: restart it as level 1.
+function upgradeLegacyInsect(family, round) {
+  if (round.game !== 'insect-light' || round.mode === 'observation' || round.end_reason ||
+    !round.plan || round.plan.bank_version === INSECT_BANK_VERSION || !round.started_shanghai_date ||
+    round.deadline !== shanghaiDayEndForDate(round.started_shanghai_date)) return;
+  const plan = planInsect({ mode: 'practice', level: 1, seen: insectSeenList(family, 1, 'practice') });
+  if (!plan) return;
+  round.plan = plan;
+  round.item_ids = [plan.sequence.id];
+  delete round.snapshot;
+  recordInsectSeen(family, 1, plan.sequence);
 }
 
 function recordInsectSeen(family, level, sequence) {
@@ -392,6 +407,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   }
 
   function attach(active, round, family, at, rollback) {
+    upgradeLegacyInsect(family, round);
     const valid = validSnapshot(round);
     const reason = endReason(family, round, at, rollback)
       ?? (valid ? null : 'unsafe_resume');
