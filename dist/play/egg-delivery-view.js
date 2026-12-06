@@ -7,6 +7,7 @@ import {
   createEggObservation,
   eggDailyTimeoutAt,
   eggTrustedNow,
+  setEggDevice,
   expireEggDaily,
   planEggObservation,
   rollEggDaily,
@@ -45,6 +46,21 @@ function positionLabel(cell) {
   return `第 ${Math.floor(cell / EGG_GRID_SIZE) + 1} 排第 ${cell % EGG_GRID_SIZE + 1} 格`;
 }
 
+const EGG_DEVICE_KEY = 'egg-delivery-device';
+
+function eggDeviceId() {
+  try {
+    let id = localStorage.getItem(EGG_DEVICE_KEY);
+    if (!/^[a-z0-9-]{8,64}$/.test(id ?? '')) {
+      id = crypto.randomUUID();
+      localStorage.setItem(EGG_DEVICE_KEY, id);
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+
 export function setupEggMemory({
   getFamily,
   update,
@@ -56,6 +72,7 @@ export function setupEggMemory({
 }) {
   const root = get('egg-memory');
   if (!root) return null;
+  setEggDevice(eggDeviceId());
   const ui = {
     board: get('egg-board'),
     kicker: get('egg-kicker'),
@@ -418,22 +435,18 @@ export function setupEggMemory({
           return;
         }
       }
-      let reservedLocally = false;
       const msg = await update((fam, t, rollback) => {
         if (rollback) return '设备时间往回调了，请家长核对时间。';
         const reservedDay = privateGame?.roundDay?.(roundId);
         const trustedStartAt = privateGame?.roundStartedAt?.(roundId);
         rollEggDaily(fam, Number.isFinite(trustedStartAt) ? trustedStartAt : t);
-        if (currentDailyView(fam, t)) return '今天的挑战已经开始或结束了。';
+        if (currentDailyView(fam, t)) return null;
         const message = !privateGame && startMessage(fam, EGG_GAME, t, 'practice');
         if (message) return message;
-        // Release any unstarted server reservation if midnight differs, and let
-        // a retry on a slightly slow device adopt the server's new Shanghai day.
-        const expectedDay = effectiveToday(t, fam);
-        if (reservedDay && reservedDay !== expectedDay) {
-          if (reservedDay > shanghaiDate(t)) acknowledgedServerDay = reservedDay;
-          return '已到新的一天，请重新点开始。';
-        }
+        // The server's booking day wins. A booking on the day that has just
+        // ended here is refused; one on the server's next day is played on it.
+        if (reservedDay && reservedDay < effectiveToday(t, fam)) return '已到新的一天，请重新点开始。';
+        if (reservedDay && reservedDay > shanghaiDate(t)) acknowledgedServerDay = reservedDay;
         const startAt = Number.isFinite(trustedStartAt) ? trustedStartAt : t;
         const reserved = reserveStart(fam, EGG_GAME, 'practice', startAt, roundId, {
           plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
@@ -446,13 +459,9 @@ export function setupEggMemory({
           length: 3,
         });
         if (outcome.error) return '今天的挑战已经开始或结束了。';
-        reservedLocally = true;
         lastBeat = -1;
         return null;
       });
-      if (!reservedLocally && privateGame) {
-        await privateGame.cancelReserve?.(roundId);
-      }
       if (msg) setNotice(msg);
       else {
         localReady = false;

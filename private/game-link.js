@@ -87,7 +87,7 @@ const networkFailed = error => interruptedRequest(error) || (error.status == nul
 const syncStatus = '正在同步家庭档案…';
 const retryDelays = [350, 1000];
 const retryableSyncRequest = path => ['/game/limits', '/game/play-state', '/game/check', '/game/events', '/game/rounds'].includes(path) ||
-  /^\/game\/rounds\/[^/]+\/(?:attach|cancel)$/.test(path);
+  /^\/game\/rounds\/[^/]+\/attach$/.test(path);
 
 async function prepareOfflineShell() {
   const workers = navigator.serviceWorker;
@@ -645,29 +645,6 @@ async function launch(status) {
     roundDay: id => getRound(id)?.day ?? null,
     roundStartedAt: id => getRound(id)?.startedAt ?? null,
     serverDay: () => (!offline && limits?.shanghai_date) || null,
-    async cancelReserve(localId) {
-      pendingStarts.delete(localId);
-      const state = getRound(localId);
-      if (!state) return;
-      const { round_id, game } = state.round;
-      queue.dropRound(round_id);
-      rounds.delete(localId);
-      const saved = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
-      saved.delete(localId);
-      grantStorage.setItem(stateKey, JSON.stringify([...saved]));
-      const ticket = readTicket(round_id);
-      if (ticket) {
-        localStorage.removeItem(ticketKey(round_id));
-        localStorage.removeItem(prefix + 'spent:' + ticket.slot_id);
-        return;
-      }
-      if (!closed() && !offline) {
-        try {
-          const result = await request('/game/rounds/' + round_id + '/cancel', 'POST', {});
-          if (result?.remaining) updateQuota(game, result);
-        } catch { /* Refresh reconciles quota if the cancel response is lost. */ }
-      }
-    },
     setupSudokuObservation: (await import('/sudoku-observation.js')).setupSudokuObservation,
     emit,
     renderer(localId, event) {

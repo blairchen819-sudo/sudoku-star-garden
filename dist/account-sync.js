@@ -14,6 +14,44 @@ function comparable(snapshot) {
   return { ...snapshot, clockFloor: 0, wallFloor: 0, protection: { ...snapshot.protection, settings: null } };
 }
 
+const isEgg = item => item?.game === 'egg-delivery' || item?.source === 'egg-delivery';
+
+function months(rewards, keep) {
+  return Object.fromEntries(Object.entries(rewards?.months ?? {})
+    .map(([month, record]) => [month, { ...record, completions: (record.completions ?? []).filter(keep) }])
+    .filter(([, record]) => record.completions.length || record.redemptions?.length));
+}
+
+function withoutEgg(snapshot) {
+  const base = comparable(snapshot);
+  return { ...base, egg: null, rewards: { ...base.rewards, months: months(base.rewards, entry => !isEgg(entry)) },
+    protection: { ...base.protection, rounds: base.protection.rounds.filter(row => !isEgg(row)) } };
+}
+
+// Egg progress from this device placed over another device's newer save. Only
+// used when this device has no other changes since the save it last confirmed.
+function eggOver(local, remote) {
+  const next = structuredClone(remote);
+  next.clockFloor = local.clockFloor;
+  next.wallFloor = local.wallFloor;
+  next.egg = structuredClone(local.egg);
+  next.protection = { ...next.protection, settings: local.protection.settings,
+    rounds: [...remote.protection.rounds.filter(row => !isEgg(row)), ...structuredClone(local.protection.rounds.filter(isEgg))] };
+  const known = new Set(ledgerEntries(remote.rewards).map(entry => entry.roundId));
+  for (const [month, record] of Object.entries(local.rewards?.months ?? {})) {
+    for (const entry of record.completions ?? []) {
+      if (!isEgg(entry) || known.has(entry.roundId)) continue;
+      next.rewards.months[month] ??= { completions: [], redemptions: [] };
+      next.rewards.months[month].completions.push(structuredClone(entry));
+    }
+  }
+  return next;
+}
+
+function ledgerEntries(rewards) {
+  return Object.values(rewards?.months ?? {}).flatMap(record => record.completions ?? []);
+}
+
 function projectSave(raw) {
   const snapshot = JSON.parse(exportPlaySave(readFamily(raw, false), { includeOnline: true })).save;
   // Clock checks and observation-only changes stay local.
@@ -92,13 +130,13 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     const current = read();
     if (equivalent && (current.draft || current.openings?.length)) {
       // Edits made during the request still need to be sent.
-      put({ ...current, revision: remote.revision, pending: null });
+      put({ ...current, revision: remote.revision, pending: null, base: remote.snapshot });
       return;
     }
     if (!failure && !equivalent && (hasUpdates(current) || remote.revision < current.revision)) return;
     const local = mergeDeviceLocal(remote.snapshot, current.local, Boolean(grant.collect));
     // Use the same projection for the baseline and for subsequent writes.
-    put({ ...empty, revision: remote.revision, local, projection: JSON.stringify(projectSave(local)) });
+    put({ ...empty, revision: remote.revision, local, projection: JSON.stringify(projectSave(local)), base: remote.snapshot });
     if (equivalent) notice = undefined;
     if (failure) notice = ({
       save_conflict: '其他设备或家长先更新了档案，待送的本机改动未生效。',
@@ -140,14 +178,22 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
             if (!stopped && !hasUpdates(read())) await adopt(remote, undefined, true);
           }
         } else {
-          put({ ...latest, revision, pending: null });
+          put({ ...latest, revision, pending: null, base: record.pending.snapshot });
         }
       } catch (error) {
         if (![400, 409, 413].includes(error.status)) throw error;
         const remote = await request('/game/play-state');
+        if (stopped) return;
         if (error.message === 'save_conflict' &&
             equalJson(comparable(record.pending.snapshot), comparable(remote.snapshot))) {
           await adopt(remote, undefined, true);
+        } else if (error.message === 'save_conflict' && record.base &&
+            equalJson(withoutEgg(record.pending.snapshot), withoutEgg(record.base)) &&
+            !equalJson(withoutEgg(record.pending.snapshot), withoutEgg(remote.snapshot))) {
+          // Send the egg progress again on top of the other device's changes;
+          // the base stays, so a second conflict is not rebased again.
+          put({ ...read(), pending: { operation_id: localId(), revision: record.pending.revision,
+            snapshot: eggOver(record.pending.snapshot, remote.snapshot) } });
         } else {
           await adopt(remote, error.message);
           return false;

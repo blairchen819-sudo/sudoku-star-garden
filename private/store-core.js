@@ -424,38 +424,6 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     }));
   });
 
-  const cancelRound = flow(function* cancelRound(session, roundId) {
-    requireThat(id(roundId));
-    return yield transaction(flow(function* () {
-      const profile = session.profile_id;
-      const round = yield get(`SELECT r.* FROM rounds r JOIN session_rounds s USING (profile_id, round_id)
-        WHERE s.token_hash = ? AND r.round_id = ? AND r.epoch = ?`, session.token_hash, roundId, session.epoch);
-      if (!round) return yield limits(profile);
-      requireThat(canonicalMode(round.mode) === 'play' &&
-        !(yield get('SELECT 1 FROM observation_assignments WHERE profile_id = ? AND round_id = ?', profile, roundId)) &&
-        !(yield get("SELECT 1 FROM events WHERE profile_id = ? AND round_id = ? AND event_type <> 'start'", profile, roundId)),
-        'round_already_started', 409);
-      if (session.account) {
-        const state = yield get('SELECT snapshot FROM play_state WHERE profile_id = ?', profile);
-        if (state) {
-          const snap = JSON.parse(state.snapshot);
-          const localRoundId = roundId.replace(/^ui-/, '');
-          const used = snap.protection?.rounds?.some(r => r.round_id === roundId || r.round_id === localRoundId) ||
-            snap.egg?.daily?.roundId === localRoundId || snap.egg?.last?.roundId === localRoundId ||
-            snap.dino?.run?.id === localRoundId || snap.dino?.last?.id === localRoundId ||
-            Object.values(snap.rounds ?? {}).some(r => r?.id === localRoundId);
-          requireThat(!used, 'round_already_started', 409);
-        }
-      }
-      yield run('DELETE FROM events WHERE profile_id = ? AND round_id = ?', profile, roundId);
-      yield run('DELETE FROM session_rounds WHERE profile_id = ? AND round_id = ?', profile, roundId);
-      yield run('DELETE FROM play_rounds WHERE profile_id = ? AND round_id = ?', profile, roundId);
-      yield run('DELETE FROM rounds WHERE profile_id = ? AND round_id = ?', profile, roundId);
-      const day = shanghaiDate(now());
-      return { cancelled: true, round_id: roundId, game: round.game, shanghai_date: day, ...(yield quota(profile, round.game, day)) };
-    }));
-  });
-
   const start = flow(function* start(session, body, acceptedAt, { preview = false } = {}) {
     shape(body, { round_id: id, game: v => games.includes(v), mode: v => modes.includes(v),
       duration_ms: v => int(v) && v > 0, difficulty: id, signature: dinoSignature });
@@ -771,7 +739,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       consent: scope(consent), gameSession: scope(gameSession),
       start: scope((session, body) => start(session, body, undefined, {
         preview: atomicSudoku && body?.game === 'sudoku' && canonicalMode(body?.mode) === 'play',
-      })), attach: scope(attach), cancelRound: scope(cancelRound),
+      })), attach: scope(attach),
       claimDino: scope(claimDino), dinoSeen: scope(dinoSeen), submit: scope(submit), query: scope(query),
       profiles: scope(session => all('SELECT id, consent FROM profiles WHERE family_id = ? ORDER BY id', session.family_id)),
       deleteProfile: scope(deleteProfile),

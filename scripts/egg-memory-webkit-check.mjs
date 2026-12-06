@@ -681,18 +681,13 @@ try {
     assert.equal(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.day), '2026-12-07');
 
     // Reverse midnight skew: when the server is already on Dec 9 (00:00:05) while the
-    // device clock is 30s slow (23:59:35 Dec 8), the first click releases its unstarted
-    // reservation and the immediate retry starts Dec 9 and settles 3 points cleanly!
+    // device clock is 30s slow (23:59:35 Dec 8), the first click plays the server's
+    // Dec 9 booking and settles 3 points cleanly.
     simNow = Date.parse('2026-12-08T16:00:05.000Z'); // 00:00:05 Dec 9 on server
     await pageA.clock.setSystemTime(Date.parse('2026-12-08T15:59:35.000Z')); // 23:59:35 Dec 8 on device (30s slow)
     await openPrivateAccount(pageA, false);
     await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
     await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
-    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
-    await pageA.getByText('已到新的一天，请重新点开始。').waitFor();
-    // Retry immediately while device clock is still 30s slow before midnight!
-    simNow += 1000;
-    await pageA.clock.runFor(1000);
     await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
     await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
     const routeDec9 = await pageA.evaluate(() => {

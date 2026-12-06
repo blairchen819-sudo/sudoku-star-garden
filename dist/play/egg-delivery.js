@@ -199,6 +199,8 @@ export function normalizeEggState(raw) {
     const pausedWalkRemainingMs = d.pausedWalkRemainingMs ?? null;
     const localStartedAt = d.localStartedAt ?? null;
     const trustedStartedAt = d.trustedStartedAt ?? null;
+    const anchorDevice = d.anchorDevice ?? null;
+    if (anchorDevice !== null && (typeof anchorDevice !== 'string' || !/^[a-z0-9-]{8,64}$/.test(anchorDevice))) return null;
     if (walkDeadline !== null && !Number.isFinite(walkDeadline)) return null;
     if (pausedWalkRemainingMs !== null && (!Number.isFinite(pausedWalkRemainingMs) || pausedWalkRemainingMs < 0)) return null;
     if (localStartedAt !== null && !Number.isFinite(localStartedAt)) return null;
@@ -222,6 +224,7 @@ export function normalizeEggState(raw) {
       path: [...d.path],
       localStartedAt,
       trustedStartedAt,
+      anchorDevice,
       previewStartAt: d.previewStartAt,
       previewDeadline: d.previewDeadline,
       walkDeadline,
@@ -313,8 +316,17 @@ export function planEggObservation({ seen = [], date, random } = {}) {
   };
 }
 
+let eggDevice = null;
+
+// The trusted start anchors only the clock of the device that started the
+// challenge; other devices continuing the same save use their own clock.
+export function setEggDevice(id) {
+  eggDevice = id ?? null;
+}
+
 export function eggTrustedNow(daily, at) {
-  if (daily && Number.isFinite(daily.trustedStartedAt) && Number.isFinite(daily.localStartedAt)) {
+  if (daily && (daily.anchorDevice ?? null) === eggDevice &&
+      Number.isFinite(daily.trustedStartedAt) && Number.isFinite(daily.localStartedAt)) {
     return daily.trustedStartedAt + Math.max(0, at - daily.localStartedAt);
   }
   return at;
@@ -432,6 +444,7 @@ export function startEggLevel(family, at, {
       path: [],
       localStartedAt: at,
       trustedStartedAt: Number.isFinite(trustedStartAt) ? trustedStartAt : null,
+      anchorDevice: eggDevice,
       previewStartAt: null,
       previewDeadline: null,
       walkDeadline: null,
