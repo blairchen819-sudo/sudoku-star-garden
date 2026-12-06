@@ -67,7 +67,8 @@ export function clearGameGrant(grant, { discardQueue = true } = {}) {
   }
   for (const key of Object.keys(sessionStorage)) {
     if (key === 'synthetic-rounds:' + scope || key === 'synthetic-limits:' + scope ||
-        key === 'synthetic-paused:' + scope || key.startsWith('synthetic-game:' + scope + ':')) {
+        key === 'synthetic-offset:' + scope || key === 'synthetic-paused:' + scope ||
+        key.startsWith('synthetic-game:' + scope + ':')) {
       sessionStorage.removeItem(key);
     }
   }
@@ -119,14 +120,35 @@ async function launch(status) {
     return;
   }
   const shell = document.getElementById('private-shell');
+  const savePrefix = grant.profile
+    ? profilePrefix(grant.profile) + (grant.account ? 'account:' : '')
+    : 'synthetic-game:' + grant.queue_scope + ':';
+  const offsetStorage = (grant.account || grant.paired) ? localStorage : sessionStorage;
+  const offsetKey = grant.account
+    ? savePrefix + 'clock-offset'
+    : (grant.paired ? pairedPrefix(grant) : '') + 'synthetic-offset:' + grant.queue_scope;
   const api = privateApi({ token: grant.token, timeout: 5000 });
-  // Offset of the server clock from this device, from the last round start or attach.
-  let serverOffset = null;
+  // Verified server-to-device clock offset persisted across reloads.
+  let serverOffset = (() => {
+    try {
+      const saved = JSON.parse(offsetStorage.getItem(offsetKey) ?? 'null');
+      if (saved && (!grant.account || saved.epoch === grant.epoch) && Number.isFinite(saved.offset)) return saved.offset;
+    } catch { /* Re-measured on the next server response. */ }
+    return null;
+  })();
   async function send(path, method, body) {
     const sentAt = Date.now();
     const result = await api(path, method, body);
     const serverAt = Date.parse(result?.server_now_utc ?? '');
-    if (Number.isFinite(serverAt)) serverOffset = serverAt - (sentAt + Date.now()) / 2;
+    if (Number.isFinite(serverAt)) {
+      serverOffset = Math.round(serverAt - (sentAt + Date.now()) / 2);
+      try {
+        offsetStorage.setItem(offsetKey, JSON.stringify({
+          ...(grant.account ? { epoch: grant.epoch } : {}),
+          offset: serverOffset,
+        }));
+      } catch { /* In-memory offset still serves this page. */ }
+    }
     return result;
   }
   let revoked = false;
@@ -159,9 +181,6 @@ async function launch(status) {
       if (retry && --retrying === 0 && status.textContent === syncStatus) status.textContent = statusBeforeRetry;
     }
   }
-  const savePrefix = grant.profile
-    ? profilePrefix(grant.profile) + (grant.account ? 'account:' : '')
-    : 'synthetic-game:' + grant.queue_scope + ':';
   const stableSaveKey = savePrefix + 'sudoku-star-garden-v6';
   let accountSync;
   const grantStorage = grant.paired ? localStorage : sessionStorage;
@@ -437,9 +456,16 @@ async function launch(status) {
     localStorage.setItem(stableSaveKey, priorSave);
   }
 
-  function remember(localId, result, { plan, item, bankVersion, keepUntil } = {}) {
+  function remember(localId, result, { plan, item, bankVersion, keepUntil, unconsumed = false } = {}) {
     const { round_id, game, mode } = result;
-    if (rounds.has(localId)) return;
+    if (rounds.has(localId)) {
+      const existing = rounds.get(localId);
+      if (unconsumed && !existing.ended && !result.ended && !result.provisional && !existing.unconsumed) {
+        existing.unconsumed = true;
+        saveState(localId);
+      }
+      return;
+    }
     plan = result.plan ?? plan;
     item = plan?.item_id ?? plan?.route?.id ?? item;
     const observation = mode === 'observation' && plan ? {
@@ -452,6 +478,7 @@ async function launch(status) {
       startedAt: result.started_at_utc ? Date.parse(result.started_at_utc) : null,
       deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
       ...(result.first_event_id && { firstEventId: result.first_event_id }),
+      ...(unconsumed && !result.ended && !result.provisional ? { unconsumed: true } : {}),
       bankVersion: plan?.bank_version ?? bankVersion, observation, keepUntil,
       ...(plan ? { plan, item } : {}) });
     if (!result.provisional) saveState(localId);
@@ -509,6 +536,7 @@ async function launch(status) {
 
   globalThis.syntheticGame = {
     savePrefix,
+    epoch: grant.epoch,
     storage: accountSync?.storage,
     account: grant.account,
     collecting: grant.collect,
@@ -558,11 +586,26 @@ async function launch(status) {
       } catch { /* Keep the last confirmed quota; the server still checks the start. */ }
     },
     atomicSudoku: directFamily() && grant.account,
-    hasReservation: id => pendingStarts.has(id) || sudokuPreviews.has(id),
+    hasReservation: id => {
+      const state = getRound(id);
+      return Boolean(state?.unconsumed && !state.ended) || pendingStarts.has(id) || sudokuPreviews.has(id);
+    },
     consumeReservation(id) {
       const preview = sudokuPreviews.get(id);
       if (preview) remember(id, preview, { bankVersion: 'sudoku-catalog' });
       pendingStarts.delete(id);
+      const state = getRound(id);
+      if (state?.unconsumed) {
+        delete state.unconsumed;
+        saveState(id);
+      }
+    },
+    restoreReservation(id) {
+      const state = getRound(id);
+      if (!state || state.ended || state.provisional) return;
+      state.unconsumed = true;
+      saveState(id);
+      pendingStarts.add(id);
     },
     async updateLobby(update, change, options) {
       if (closed()) return '会话已失效，请返回家长私库。';
@@ -595,6 +638,13 @@ async function launch(status) {
         if (!grant.paired || ticket.mode !== 'play' || !navigator.locks) return false;
         return navigator.locks.request(prefix + 'reserve', () => {
           if (closed() || paused[game] || queue.pending() >= 500) return false;
+          const prior = getRound(localId);
+          if (prior && !prior.ended && readTicket(ticket.round_id)) {
+            prior.unconsumed = true;
+            saveState(localId);
+            pendingStarts.add(localId);
+            return true;
+          }
           const slot = availableSlot(game);
           if (!slot) return false;
           const started_at = new Date().toISOString();
@@ -605,7 +655,7 @@ async function launch(status) {
           }));
           remember(localId, { ...ticket, start_shanghai_date: slot.day, started_at_utc: started_at,
             deadline_utc: duration ? new Date(Date.parse(started_at) + duration).toISOString() : null },
-            { plan, item, bankVersion, keepUntil: Date.parse(started_at) + 7 * dayMs });
+            { plan, item, bankVersion, keepUntil: Date.parse(started_at) + 7 * dayMs, unconsumed: true });
           const start = plan ? mapRendererEvent({ game }, rounds.get(localId)) : {};
           emit(localId, { ...start, event_type: 'start', occurred_at_utc: started_at });
           if (!rounds.get(localId).seq) throw new Error('away_start_not_saved');
@@ -624,9 +674,9 @@ async function launch(status) {
           return null;
         }
         updateQuota(game, result);
-        if (grant.account || !result.resumed) pendingStarts.add(localId);
+        if (!result.ended) pendingStarts.add(localId);
         if (result.plan && plan) Object.assign(plan, result.plan);
-        remember(localId, result, { plan, item, bankVersion });
+        remember(localId, result, { plan, item, bankVersion, unconsumed: !result.ended });
         if (!result.resumed) {
           if (plan && ['egg-delivery', 'insect-light', 'number-detective'].includes(game)) {
             const start = mapRendererEvent({ game }, rounds.get(localId));
@@ -655,6 +705,12 @@ async function launch(status) {
     roundStartedAt: id => getRound(id)?.startedAt ?? null,
     serverDay: () => (!offline && limits?.shanghai_date) || null,
     clockOffset: () => serverOffset,
+    async ensureClockOffset() {
+      if (!Number.isFinite(serverOffset) && !offline && !closed()) {
+        try { await refreshLimits(); } catch { /* Stay unanchored until reachable. */ }
+      }
+      return serverOffset;
+    },
     setupSudokuObservation: (await import('/sudoku-observation.js')).setupSudokuObservation,
     emit,
     renderer(localId, event) {

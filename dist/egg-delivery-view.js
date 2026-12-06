@@ -76,8 +76,10 @@ export function setupEggMemory({
   if (!root) return null;
   setEggDevice(eggDeviceId());
   let anchorTried = null;
+  let offsetTried = null;
+  const currentOffset = () => privateGame ? (privateGame.clockOffset?.() ?? null) : 0;
   const update = (change, options) => writeFamily((family, at, rollback) => {
-    anchorEggDaily(family, privateGame?.clockOffset?.() ?? null);
+    anchorEggDaily(family, currentOffset());
     return change(family, at, rollback);
   }, options);
   const ui = {
@@ -419,18 +421,32 @@ export function setupEggMemory({
   // A start the server has booked but this device could not save is reused by
   // the next tap instead of spending the day's only start again.
   const heldKey = privateGame ? (privateGame.savePrefix ?? '') + 'egg-held-start' : null;
+  let heldMemory = null;
   function holdStart(id, day) {
-    try {
-      if (id && day) localStorage.setItem(heldKey, JSON.stringify({ id, day }));
-      else localStorage.removeItem(heldKey);
-    } catch { /* The server still refuses a second start for the day. */ }
+    const record = id && day ? { ...(privateGame?.epoch != null ? { epoch: privateGame.epoch } : {}), id, day } : null;
+    heldMemory = record;
+    for (const store of [localStorage, sessionStorage]) {
+      try {
+        if (record) store.setItem(heldKey, JSON.stringify(record));
+        else store.removeItem(heldKey);
+      } catch { /* Another storage tier or in-memory state keeps the booking reusable. */ }
+    }
+  }
+  function readHeldRecord() {
+    for (const store of [localStorage, sessionStorage]) {
+      try {
+        const parsed = JSON.parse(store.getItem(heldKey) ?? 'null');
+        if (parsed) return parsed;
+      } catch { /* Fall back to remaining tiers. */ }
+    }
+    return heldMemory;
   }
   function heldStart(family) {
     if (!heldKey) return null;
-    let held = null;
-    try { held = JSON.parse(localStorage.getItem(heldKey) ?? 'null'); } catch { /* Dropped below. */ }
+    const held = readHeldRecord();
     if (!held) return null;
-    const usable = typeof held.id === 'string' && typeof held.day === 'string' &&
+    const epochMatch = privateGame?.epoch == null || held.epoch == null || held.epoch === privateGame.epoch;
+    const usable = epochMatch && typeof held.id === 'string' && typeof held.day === 'string' &&
       held.day >= effectiveToday(now(), family) && !family.egg?.daily && family.egg?.last?.day !== held.day &&
       !family.protection?.rounds?.some(row => row.round_id === held.id);
     if (usable) return held.id;
@@ -441,10 +457,14 @@ export function setupEggMemory({
   async function beginDailyChallenge() {
     await runSerialized(async () => {
       const at = now();
-      await update((family, t) => {
+      const rollMsg = await update((family, t) => {
         rollEggDaily(family, t);
         return null;
-      });
+      }, { checkpoint: false });
+      if (rollMsg) {
+        setNotice(rollMsg);
+        return;
+      }
       if (privateGame) await privateGame.refreshQuota?.();
       const family = getFamily();
       const held = heldStart(family);
@@ -454,8 +474,9 @@ export function setupEggMemory({
         return;
       }
       const roundId = held ?? localId();
-      // The server answers a repeated booking of the same round without a new start.
-      if (privateGame && !(held && privateGame.canResume?.(held))) {
+      // Only skip reserve when an unconsumed start reservation is still held;
+      // otherwise re-acquire the reservation idempotently from the server or slot.
+      if (privateGame && !(held && privateGame.hasReservation?.(held))) {
         const error = await privateGame.reserve(roundId, EGG_GAME, {
           mode: 'play',
           bankVersion: EGG_MEMORY_BANK_VERSION,
@@ -479,6 +500,8 @@ export function setupEggMemory({
         if (reservedDay && reservedDay < effectiveToday(t, fam)) return '已到新的一天，请重新点开始。';
         if (reservedDay && reservedDay > shanghaiDate(t)) acknowledgedServerDay = reservedDay;
         const startAt = Number.isFinite(trustedStartAt) ? trustedStartAt : t;
+        const targetDay = reservedDay ?? shanghaiDate(startAt);
+        if (fam.egg?.last?.day === targetDay) return '今天的挑战已经开始或结束了。';
         const reserved = reserveStart(fam, EGG_GAME, 'practice', startAt, roundId, {
           plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
         });
@@ -489,7 +512,11 @@ export function setupEggMemory({
           trustedStartAt: trustedStartAt ?? undefined,
           length: 3,
         });
-        if (outcome.error) return '今天的挑战已经开始或结束了。';
+        if (outcome.error) {
+          fam.protection.rounds = fam.protection.rounds.filter(row => row.round_id !== roundId);
+          privateGame?.restoreReservation?.(roundId);
+          return '今天的挑战已经开始或结束了。';
+        }
         lastBeat = -1;
         return null;
       });
@@ -541,7 +568,7 @@ export function setupEggMemory({
   async function endDailyChallenge() {
     await runSerialized(async () => {
       let pendingEnd = null;
-      await update((family, t) => {
+      const msg = await update((family, t) => {
         if (rollEggDaily(family, t)) return null;
         const daily = family.egg?.daily;
         if (!daily || daily.settled) return null;
@@ -558,6 +585,8 @@ export function setupEggMemory({
       if (pendingEnd && privateGame && !pendingEnd.imported) {
         privateGame.emit(pendingEnd.roundId, { event_type: 'end', end_reason: pendingEnd.endReason });
       }
+      if (msg) setNotice(msg);
+      render();
       focusTitle();
       onQuotaChange?.();
     });
@@ -869,10 +898,20 @@ export function setupEggMemory({
     const today = effectiveToday(at, family);
 
     const picked = family.egg?.daily;
-    if (needsEggAnchor(picked) && anchorTried !== picked.roundId) {
-      anchorTried = picked.roundId;
-      void update(() => null).then(() => render());
-      return;
+    if (needsEggAnchor(picked)) {
+      const offset = currentOffset();
+      if (Number.isFinite(offset) && anchorTried !== picked.roundId) {
+        anchorTried = picked.roundId;
+        void update(() => null).then(() => render());
+        return;
+      }
+      if (!Number.isFinite(offset) && privateGame && !privateGame.offline?.() && offsetTried !== picked.roundId) {
+        offsetTried = picked.roundId;
+        void privateGame.ensureClockOffset?.()
+          .then(measured => Number.isFinite(measured) ? update(() => null) : null)
+          .then(() => render());
+        return;
+      }
     }
     if (family.egg?.daily && family.egg.daily.day !== shanghaiDate(eggTrustedNow(family.egg.daily, at))) {
       void update((f, t) => {

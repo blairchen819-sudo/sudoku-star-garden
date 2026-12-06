@@ -733,3 +733,72 @@ test('a slow device taking over moves the preview and settlement onto the server
   assert.equal(settled.duplicate, false);
   assert.equal(monthlyProgress(store.accountRead(deviceB).snapshot.rewards, now()).earned, 3);
 });
+
+test('cached-round reload without attach still calibrates slow preview expiry and fast-device settlement via limits/accountRead server_now_utc, and unknown offset is not persisted', async t => {
+  const clock = createFixture(t, '2026-12-06T02:00:00.000Z');
+  const { store, now, advance } = clock;
+  await seedSynthetic(store, now(), { accountSync: true });
+  const parent = store.auth(store.login(roles[0]).token, 'parent');
+  const { id: profile } = store.profiles(parent)[0];
+  store.consent(parent, profile, { enabled: true });
+  const deviceA = store.auth(store.accountSession(parent, profile).token, 'game');
+  const deviceB = store.auth(store.accountSession(parent, profile).token, 'game');
+  t.after(() => setEggDevice(null));
+
+  setEggDevice('device-a-origin');
+  const readA = store.accountRead(deviceA);
+  const familyA = readFamily(JSON.stringify(readA.snapshot), false);
+  const roundId = localId();
+  const started = store.start(deviceA, { round_id: 'ui-' + roundId.replaceAll(':', '-'), game: 'egg-delivery', mode: 'play' });
+  const trustedStartAt = Date.parse(started.started_at_utc);
+  familyA.protection.rounds.push({
+    game: 'egg-delivery', mode: 'play', round_id: roundId,
+    started_shanghai_date: started.start_shanghai_date, started_at: trustedStartAt, end_reason: null,
+    plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
+  });
+  const first = startEggLevel(familyA, now(), { roundId, day: started.start_shanghai_date, trustedStartAt, length: 3 });
+  const syncedA = store.accountWrite(deviceA, {
+    operation_id: 'op-a-preview3', revision: readA.revision, snapshot: JSON.parse(serializeFamily(familyA)),
+  });
+
+  // Real time advances past the 3-step preview, and Device B reloads with cached round (no attach call).
+  advance(previewDurationMs(3) + 200);
+  setEggDevice('device-b-reload');
+  const readB = store.accountRead(deviceB);
+  const limitsB = store.gameLimits(deviceB);
+  assert.equal(Date.parse(readB.server_now_utc), now());
+  assert.equal(Date.parse(limitsB.server_now_utc), now());
+
+  // Unknown offset must NEVER overwrite anchorDevice with zero offset.
+  const unmeasured = readFamily(JSON.stringify(readB.snapshot), false);
+  assert.equal(anchorEggDaily(unmeasured, null), false);
+  assert.equal(unmeasured.egg.daily.anchorDevice, 'device-a-origin');
+
+  // 30s-slow reload using limits.server_now_utc immediately expires the preview.
+  const slowNow = now() - 30_000;
+  const slowOffset = Date.parse(limitsB.server_now_utc) - slowNow;
+  const slowFamily = readFamily(JSON.stringify(readB.snapshot), false);
+  assert.equal(anchorEggDaily(slowFamily, slowOffset), true);
+  assert.equal(syncEggPreview(slowFamily, slowNow), true);
+  assert.equal(slowFamily.egg.daily.phase, 'walk');
+
+  // 30s-fast reload using limits.server_now_utc walks 3 steps and settles without 409 settlement_expired.
+  let fastNow = now() + 30_000;
+  const fastOffset = Date.parse(limitsB.server_now_utc) - fastNow;
+  assert.equal(fastOffset, -30_000);
+  const fastFamily = readFamily(JSON.stringify(readB.snapshot), false);
+  assert.equal(anchorEggDaily(fastFamily, fastOffset), true);
+  assert.equal(syncEggPreview(fastFamily, fastNow), true);
+  for (let i = 1; i < first.route.cells.length; i++) {
+    walkEggStep(fastFamily, first.route.cells[i], fastNow + i * 200);
+  }
+  fastNow += 1000;
+  advance(1000);
+  assert.equal(settleEggDaily(fastFamily, fastNow, 'manual_end').points, 3);
+  assert.equal(fastFamily.egg.last.at, now());
+  const settled = store.accountWrite(deviceB, {
+    operation_id: 'op-b-fast-reload-settle', revision: syncedA.revision, snapshot: JSON.parse(serializeFamily(fastFamily)),
+  });
+  assert.equal(settled.duplicate, false);
+  assert.equal(monthlyProgress(store.accountRead(deviceB).snapshot.rewards, now()).earned, 3);
+});

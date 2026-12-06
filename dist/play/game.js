@@ -1364,6 +1364,7 @@ async function updateFamily(change, { checkpoint = true, dinoSubmission } = {}) 
         next.wallFloor = wall;
       }
       const priorDino = next.dino.run;
+      const priorRoundIds = new Set(previous.protection.rounds.map(row => row.round_id));
       settleExpired(next, now, rollback);
       const result = change(next, now, rollback);
       if (next.dino.run && gameSetting(next, "dino-ten").paused) finishDino(next, now, "ended");
@@ -1382,6 +1383,9 @@ async function updateFamily(change, { checkpoint = true, dinoSubmission } = {}) 
         saveStorage.getItem(saveKey) === serializeFamily(previous)) return result;
       game = next;
       if (!save()) {
+        for (const row of next.protection.rounds) {
+          if (!priorRoundIds.has(row.round_id)) privateGame?.restoreReservation?.(row.round_id);
+        }
         game = previous;
         return '这台浏览器暂时无法保存，请稍后再试。';
       }

@@ -325,23 +325,24 @@ export function setEggDevice(id) {
 }
 
 // A device picking up another device's unsettled challenge moves its preview,
-// walk and progress times onto its own clock, then becomes the anchor. With no
-// measured server offset this device's clock is taken as correct.
+// walk and progress times onto its own clock using a measured server offset,
+// then becomes the anchor. Without a finite offset, keep waiting rather than
+// freezing an unverified zero offset.
 export function needsEggAnchor(daily) {
   return Boolean(daily && !daily.settled && (daily.anchorDevice ?? null) !== eggDevice);
 }
 
 export function anchorEggDaily(family, offset = null) {
   const daily = family?.egg?.daily;
-  if (!needsEggAnchor(daily)) return false;
+  if (!needsEggAnchor(daily) || !Number.isFinite(offset)) return false;
+  const rounded = Math.round(offset);
   const anchored = Number.isFinite(daily.trustedStartedAt) && Number.isFinite(daily.localStartedAt);
-  const target = Number.isFinite(offset) ? offset : 0;
-  const delta = (anchored ? daily.trustedStartedAt - daily.localStartedAt : 0) - target;
+  const delta = Math.round((anchored ? daily.trustedStartedAt - daily.localStartedAt : 0) - rounded);
   for (const key of ['localStartedAt', 'previewStartAt', 'previewDeadline', 'walkDeadline', 'lastProgressAt']) {
-    if (Number.isFinite(daily[key])) daily[key] += delta;
+    if (Number.isFinite(daily[key])) daily[key] = Math.round(daily[key] + delta);
   }
-  if (!anchored && Number.isFinite(offset) && Number.isFinite(daily.localStartedAt)) {
-    daily.trustedStartedAt = daily.localStartedAt + offset;
+  if (!anchored && Number.isFinite(daily.localStartedAt)) {
+    daily.trustedStartedAt = Math.round(daily.localStartedAt + rounded);
   }
   daily.anchorDevice = eggDevice;
   return true;
@@ -350,9 +351,9 @@ export function anchorEggDaily(family, offset = null) {
 export function eggTrustedNow(daily, at) {
   if (daily && (daily.anchorDevice ?? null) === eggDevice &&
       Number.isFinite(daily.trustedStartedAt) && Number.isFinite(daily.localStartedAt)) {
-    return daily.trustedStartedAt + Math.max(0, at - daily.localStartedAt);
+    return Math.round(daily.trustedStartedAt + Math.max(0, at - daily.localStartedAt));
   }
-  return at;
+  return Math.round(at);
 }
 
 export function settleEggDaily(family, at, reason = 'manual_end') {

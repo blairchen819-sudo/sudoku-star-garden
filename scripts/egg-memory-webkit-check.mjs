@@ -716,6 +716,7 @@ try {
     // A start the server booked but the device could not save (the clock ran
     // back meanwhile) is reused by the next tap instead of spending a new start.
     await pageA.goto('about:blank');
+    await pageB.goto('about:blank');
     simNow = Date.parse('2026-12-10T02:00:00.000Z');
     await setPageTime(pageA, simNow);
     await openPrivateAccount(pageA, false);
@@ -745,6 +746,110 @@ try {
     }));
     assert.equal(held.calls.length, 1, 'the second tap reuses the booked start');
     assert.equal(held.roundId, held.calls[0]);
+    const dec10Route = await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.route);
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.goto('about:blank');
+
+    // Real time advances past the 6s preview (to +7s). Page B opens on lobby so
+    // sessionStorage caches the round, then reloads (skipping attach!) with a 30s-slow
+    // clock: the already-expired preview must enter walk immediately rather than linger.
+    simNow = Date.parse('2026-12-10T02:00:12.000Z');
+    await pageB.goto('about:blank');
+    await pageB.clock.setSystemTime(simNow - 30_000);
+    await openPrivateAccount(pageB, false);
+    let attachCalls = 0;
+    const countAttach = req => { if (req.url().endsWith('/attach')) attachCalls++; };
+    pageB.on('request', countAttach);
+    await pageB.reload({ waitUntil: 'domcontentloaded' });
+    await pageB.locator('#private-shell:not([hidden])').waitFor();
+    await pageB.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    pageB.off('request', countAttach);
+    assert.equal(attachCalls, 0, 'reload with cached round skips attach');
+    await pageB.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageB.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    await pageB.evaluate(() => syntheticGame.sync());
+    await pageB.goto('about:blank');
+
+    // Now a 30s-fast device opens on lobby (caching the round), reloads without attach,
+    // walks the 3 steps, and settles 3 points without 409 settlement_expired.
+    const fastCtx = await browser.newContext({ viewport: { width: 768, height: 1024 }, ignoreHTTPSErrors: true });
+    const fastPage = await fastCtx.newPage();
+    attachErrorGuard(fastPage, problems);
+    await fastPage.clock.install({ time: simNow + 30_000 });
+    await openPrivateAccount(fastPage, false);
+    let fastAttachCalls = 0;
+    const countFastAttach = req => { if (req.url().endsWith('/attach')) fastAttachCalls++; };
+    fastPage.on('request', countFastAttach);
+    await fastPage.reload({ waitUntil: 'domcontentloaded' });
+    await fastPage.locator('#private-shell:not([hidden])').waitFor();
+    await fastPage.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    fastPage.off('request', countFastAttach);
+    assert.equal(fastAttachCalls, 0, 'fast-device reload with cached round skips attach');
+    await fastPage.evaluate(() => { location.hash = '#egg-delivery'; });
+    await fastPage.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    for (let i = 1; i < dec10Route.length; i++) {
+      simNow += 200;
+      await fastPage.clock.runFor(200);
+      await fastPage.locator(`#egg-board .tile[data-cell="${dec10Route[i]}"]`).click();
+    }
+    await fastPage.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '送到啦！');
+    await fastPage.locator('#egg-secondary', { hasText: '结束今天' }).click();
+    await fastPage.locator('#egg-sheet-confirm', { hasText: '结束并结算' }).click();
+    await fastPage.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天结束啦');
+    await fastPage.evaluate(() => syntheticGame.sync());
+    await fastPage.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    const dec10Completions = await fastPage.evaluate(() =>
+      JSON.parse(syntheticGame.storage.getItem()).rewards.months['2026-12'].completions.filter(c => c.roundId === JSON.parse(syntheticGame.storage.getItem()).egg.last.roundId));
+    assert.equal(dec10Completions.length, 1);
+    assert.equal(dec10Completions[0].points, 3, '30s-fast cached-round reload settled 3 points without settlement_expired');
+    await fastPage.waitForTimeout(150);
+    await fastPage.goto('about:blank');
+    await fastCtx.close();
+
+    // Real save() failure (saveStorage.setItem throws after reserveStart consumed pendingStarts)
+    // followed by page reload: retrying must reuse the booked start and enter preview cleanly.
+    simNow = Date.parse('2026-12-11T02:00:00.000Z');
+    await setPageTime(pageA, simNow);
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.evaluate(() => {
+      const origReserve = syntheticGame.reserve;
+      const origSetItem = syntheticGame.storage.setItem;
+      globalThis.diskFailReservations = [];
+      syntheticGame.reserve = async (...args) => {
+        diskFailReservations.push(args[0]);
+        const res = await origReserve.apply(syntheticGame, args);
+        if (diskFailReservations.length === 1) {
+          let failedOnce = false;
+          syntheticGame.storage.setItem = function (...setArgs) {
+            if (!failedOnce) {
+              failedOnce = true;
+              throw new Error('QuotaExceededError');
+            }
+            return origSetItem.apply(this, setArgs);
+          };
+        }
+        return res;
+      };
+    });
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.getByText('这台浏览器暂时无法保存，请稍后再试。').waitFor();
+    const bookedBeforeReload = await pageA.evaluate(() => ({
+      calls: diskFailReservations,
+      daily: JSON.parse(syntheticGame.storage.getItem()).egg.daily,
+    }));
+    assert.equal(bookedBeforeReload.calls.length, 1);
+    assert.equal(bookedBeforeReload.daily, null);
+    await pageA.reload({ waitUntil: 'domcontentloaded' });
+    await pageA.locator('#private-shell:not([hidden])').waitFor();
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    const resumedRoundId = await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.roundId);
+    assert.equal(resumedRoundId, bookedBeforeReload.calls[0], 'reload after save failure reuses the booked start');
     await pageA.evaluate(() => syntheticGame.sync());
     await pageA.goto('about:blank');
 

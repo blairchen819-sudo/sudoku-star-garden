@@ -198,7 +198,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
   const limits = flow(function* limits(profile, day = shanghaiDate(now())) {
     const entries = [];
     for (const game of games) entries.push([game, (yield quota(profile, game, day))]);
-    return { shanghai_date: day, games: Object.fromEntries(entries) };
+    return { shanghai_date: day, server_now_utc: now(), games: Object.fromEntries(entries) };
   });
 
   const setLimit = flow(function* setLimit(session, profile, game, body) {
@@ -702,7 +702,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
   const accountOnly = session => requireThat(accountSync && session.account, 'account_session_required', 403);
   const accountRead = flow(function* (session) {
     accountOnly(session);
-    return { ...(yield play.read(session.profile_id)), collect: session.collect };
+    return { ...(yield play.read(session.profile_id)), server_now_utc: now(), collect: session.collect };
   });
   const accountWrite = (session, body) => transaction(() => {
     accountOnly(session);
