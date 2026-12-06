@@ -119,6 +119,7 @@ try {
   await guest.route(publishedOrigin + '/**', route => serveStatic(route, published));
   await publicPage.goto(origin, { waitUntil: 'domcontentloaded' });
   await open(publicPage, 'sudoku');
+  // The public page serves the baseline release, which still has its start button.
   await publicPage.locator('#sudoku-start').click();
   await publicPage.locator('#board .cell:not(.fixed)').first().waitFor();
   const packet = await publicPage.evaluate(async () => {
@@ -245,14 +246,11 @@ try {
 
   async function playDay(page, { finishSudoku = false } = {}) {
     await open(page, 'sudoku');
-    const begin = page.locator('#sudoku-start');
-    await begin.or(page.locator('#board')).filter({ visible: true }).waitFor();
-    if (await begin.isVisible()) await begin.click();
     const blank = page.locator('#board .cell:not(.fixed)');
     try { await blank.first().waitFor(); }
     catch (error) {
-      console.error('Sudoku start', await page.locator('#status').innerText(), await page.locator('#private-status').innerText(),
-        'start button', await begin.isVisible(), await begin.isDisabled());
+      console.error('Sudoku board', await page.locator('#status').innerText(), await page.locator('#private-status').innerText(),
+        'blocked', await page.locator('#sudoku-blocked').innerText());
       throw error;
     }
     const board = await page.evaluate(async () => {
@@ -311,7 +309,7 @@ try {
   // Use a fresh Sudoku puzzle to ensure this round was opened after consent.
   await open(a, 'sudoku');
   await a.locator('#modes button', { hasText: '6×6' }).click();
-  await a.locator('#sudoku-start').waitFor();
+  await a.locator('#board .cell:not(.fixed)').first().waitFor();
   await back(a);
   const detective = await playDay(a, { finishSudoku: true });
   assert.ok(sudokuSettlement);
@@ -348,7 +346,7 @@ try {
   assert.equal((await api(one, '/game/limits', 'GET', undefined, newDayGame)).body.shanghai_date, '2026-12-06');
   await open(a, 'sudoku');
   await a.locator('#modes button', { hasText: '9×9' }).click();
-  await a.locator('#sudoku-start').waitFor();
+  await a.locator('#board .cell:not(.fixed)').first().waitFor();
   await back(a);
   await playDay(a);
   const query = path + '/events?from=2026-12-05&to=2026-12-06&limit=200';

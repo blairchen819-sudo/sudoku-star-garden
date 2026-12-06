@@ -10,8 +10,12 @@ const require = createRequire(import.meta.url);
 const playwright = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.env.PUBLIC_OFFLINE_BROWSER || 'chromium';
 const sitesRedirect = process.argv.includes('--sites-307');
-const legacyWorkerPath = process.env.PUBLIC_OFFLINE_V3_WORKER;
+// A legacy dist serves every public asset from that release; a legacy worker swaps only the worker script.
+const legacyDist = process.env.PUBLIC_OFFLINE_LEGACY_DIST;
+const legacyWorkerPath = process.env.PUBLIC_OFFLINE_V3_WORKER ?? (legacyDist && legacyDist + '/games-common.js');
 const legacyWorker = legacyWorkerPath && await readFile(legacyWorkerPath);
+const legacyVersion = legacyWorker && /cachePrefix \+ '(v\d+):'/.exec(legacyWorker.toString())[1];
+const currentVersion = 'v5';
 let servingV3 = false;
 let allowLegacyIndex = false;
 let invalidAsset;
@@ -50,8 +54,8 @@ const server = createServer(async (req, res) => {
   }
   try {
     if (!/^[\w./-]+$/.test(path) || path.includes('..')) throw new Error('Invalid path');
-    const body = servingV3 && path === 'games-common.js'
-      ? legacyWorker : await readFile(new URL('../dist/' + path, import.meta.url));
+    const body = servingV3 && legacyDist ? await readFile(legacyDist + '/' + path)
+      : servingV3 && path === 'games-common.js' ? legacyWorker : await readFile(new URL('../dist/' + path, import.meta.url));
     res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': validTypes[path.split('.').at(-1)] ?? 'application/octet-stream' });
     res.end(body);
   } catch {
@@ -85,7 +89,7 @@ async function cacheEntries(page, version) {
 }
 
 async function assertCanonicalCache(page) {
-  const entries = await cacheEntries(page, 'v4');
+  const entries = await cacheEntries(page, currentVersion);
   assert.equal(entries.length, 103);
   assert.ok(entries.includes('/'));
   assert.ok(entries.every(path => /^(?:\/|\/(?:style\.css|[a-z-]+\.js|library\/[a-z0-9-]+\.js|media\/dino\/(?:[a-z]+\.webp|voice\/[a-z]+\.mp3)))$/.test(path)));
@@ -120,10 +124,10 @@ async function disconnect(context) {
   if (engine === 'chromium') await context.setOffline(true);
 }
 
-async function waitForWorkerCondition(page, condition, label) {
+async function waitForWorkerCondition(page, condition, label, argument = base) {
   const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
-    if (await page.evaluate(condition, base)) return;
+    if (await page.evaluate(condition, argument)) return;
     await delay(50);
   }
   assert.fail(`${label}: ${JSON.stringify(await page.evaluate(async () => ({
@@ -162,13 +166,14 @@ async function assertV3Upgrade() {
     await page.goto(base + 'offline-test-probe.html');
     await page.evaluate(save => localStorage.setItem('sudoku-star-garden-v5', JSON.stringify(save)), legacySave);
     servingV3 = true;
-    allowLegacyIndex = true;
+    allowLegacyIndex = legacyVersion === 'v3';
     await page.goto(base);
     await waitForCache(page);
-    const entries = await cacheEntries(page, 'v3');
+    const entries = await cacheEntries(page, legacyVersion);
     assert.equal(entries.length, 103);
-    assert.ok(entries.includes('/index.html'));
-    assert.ok(!entries.includes('/'));
+    assert.equal(entries.includes('/index.html'), legacyVersion === 'v3');
+    assert.equal(entries.includes('/'), legacyVersion !== 'v3');
+    if (legacyDist) assert.equal(await page.locator('#sudoku-start').count(), 1, 'legacy build is installed');
     // Keep a reference to the incumbent controller so activation in this open tab is observable.
     await page.evaluate(() => {
       window.originalController = navigator.serviceWorker.controller;
@@ -177,9 +182,9 @@ async function assertV3Upgrade() {
     servingV3 = false;
     allowLegacyIndex = false;
     await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration()).update(); });
-    await waitForWorkerCondition(page, async base => navigator.serviceWorker.controller?.state === 'activated' &&
+    await waitForWorkerCondition(page, async name => navigator.serviceWorker.controller?.state === 'activated' &&
       navigator.serviceWorker.controller !== window.originalController &&
-      (await caches.keys()).join() === `star-garden-offline-v4:${base}`, 'v4 activation');
+      (await caches.keys()).join() === name, `${currentVersion} activation`, `star-garden-offline-${currentVersion}:${base}`);
     await assertCanonicalCache(page);
     await waitForCache(page);
 
@@ -196,11 +201,13 @@ async function assertV3Upgrade() {
 
     await disconnect(context);
     await page.goto(base + 'index.html#sudoku');
-    await page.locator('#sudoku-start').click();
     await page.locator(`#board[data-puzzle-id="${round.id}"]:visible`).waitFor();
     assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).rounds.warmup, key), round);
+    assert.equal(await page.locator('#sudoku-start').count(), 0);
+    assert.equal(await page.locator(`#board [data-index="${blank}"].filled`).count(), 1);
+    await page.locator('#clear:enabled').waitFor();
     await listen(port);
-    console.log(`PASS ${engine} · v3→v4 takes control in an open tab at the same script URL, removes v3, and resumes a synthetic v5 save offline; private routes and Authorization bypass the cache`);
+    console.log(`PASS ${engine} · ${legacyVersion}→${currentVersion} takes control in an open tab at the same script URL, removes ${legacyVersion}, and resumes a synthetic v5 save offline with the current board controls; private routes and Authorization bypass the cache`);
   } finally {
     servingV3 = false;
     allowLegacyIndex = false;
@@ -372,7 +379,6 @@ try {
     let finish;
     let id;
     if (game === 'sudoku') {
-      await page.locator('#sudoku-start').click();
       const puzzle = await page.evaluate(async key => {
         const { loadLibrary } = await import('/library.js');
         const { puzzleForRound } = await import('/progress.js');
@@ -487,12 +493,15 @@ try {
     invalidAsset = undefined;
     assert.ok(!network.has('/redirected-style.css'));
     if (legacyWorker) {
-      servingV3 = true;
-      await assertInstallRejected('baseline v3 on Sites 307');
-      servingV3 = false;
-      assert.equal(indexRedirects, redirectsBeforeGameplay + 1);
+      const rejected = legacyVersion === 'v3' ? 1 : 0;
+      if (rejected) {
+        servingV3 = true;
+        await assertInstallRejected('baseline v3 on Sites 307');
+        servingV3 = false;
+      }
+      assert.equal(indexRedirects, redirectsBeforeGameplay + rejected);
       await assertV3Upgrade();
-      assert.equal(indexRedirects, redirectsBeforeGameplay + 1);
+      assert.equal(indexRedirects, redirectsBeforeGameplay + rejected);
     }
   }
   const cold = await newContext();

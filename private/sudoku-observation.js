@@ -18,7 +18,7 @@ export function setupSudokuObservation(getLevel) {
   const end = document.createElement('button');
   end.textContent = '结束观察';
   dialog.append(board, keypad, status, end);
-  document.getElementById('sudoku-start').after(start, notice, dialog);
+  document.getElementById('sudoku-blocked').after(start, notice, dialog);
   let round;
   let starting = false;
   const saveKey = game.observationSaveKey;

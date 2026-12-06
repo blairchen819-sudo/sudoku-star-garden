@@ -363,14 +363,11 @@ async function run() {
 
   async function playDay(page, { finishSudoku = false } = {}) {
     await open(page, 'sudoku');
-    const begin = page.locator('#sudoku-start');
-    await begin.or(page.locator('#board')).filter({ visible: true }).waitFor();
-    if (await begin.isVisible()) await begin.click();
     const blank = page.locator('#board .cell:not(.fixed)');
     try { await blank.first().waitFor(); }
     catch (error) {
-      console.error('Sudoku start', await page.locator('#status').innerText(), await page.locator('#private-status').innerText(),
-        'start button', await begin.isVisible(), await begin.isDisabled());
+      console.error('Sudoku board', await page.locator('#status').innerText(), await page.locator('#private-status').innerText(),
+        'blocked', await page.locator('#sudoku-blocked').innerText());
       throw error;
     }
     const board = await page.evaluate(async () => {
@@ -452,7 +449,7 @@ async function run() {
 
   await open(a, 'sudoku');
   await a.locator('#modes button', { hasText: '6×6' }).click();
-  await a.locator('#sudoku-start').waitFor();
+  await a.locator('#board .cell:not(.fixed)').first().waitFor();
   await back(a);
   const detective = await playDay(a, { finishSudoku: true });
   const earned = await state(a);
@@ -510,7 +507,6 @@ async function run() {
   assert.ok(await sync(b));
   await open(a, 'sudoku');
   await a.locator('#modes button', { hasText: '9×9' }).click();
-  await a.locator('#sudoku-start').click();
   await a.locator('#board .cell:not(.fixed)').first().waitFor();
   assert.ok(await sync(a));
   assert.ok(await sync(b));
@@ -562,7 +558,7 @@ async function run() {
   await open(a, 'sudoku');
   await a.locator('#modes button', { hasText: '9×9' }).click();
   await a.locator('#levels [data-level=medium]').click();
-  await a.locator('#sudoku-start').waitFor();
+  await a.locator('#board .cell:not(.fixed)').first().waitFor();
   await back(a);
   await playDay(a);
   await a.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('private-synthetic-v1:')));

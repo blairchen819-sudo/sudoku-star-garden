@@ -99,13 +99,19 @@
     -webkit-tap-highlight-color: transparent;
   }
   .board[data-size="4"] .cell { font-size: clamp(2rem, 6vw, 3.5rem); }
-  .cell.fixed { background: #eeebf8; color: var(--ink); }
-  .cell.peer { background: #f4edff; }
-  .cell.match { background: #e7dbff; }
-  .cell.conflict { background: #ffe1db; color: #862c35; }
+  /* Base colors tell given, hand-filled and empty cells apart; highlights only tint them. */
+  .cell { --cell-bg: var(--white); --cell-tint: transparent; background: linear-gradient(var(--cell-tint), var(--cell-tint)), var(--cell-bg); }
+  .cell.fixed { --cell-bg: #e3dff0; color: var(--ink); font-weight: 900; }
+  .cell.filled { --cell-bg: #d9efff; color: #17508c; }
+  .cell.noted { color: var(--soft-text); }
+  .cell.peer { --cell-tint: rgb(255 205 70 / 20%); }
+  .cell.match { --cell-tint: rgb(98 69 187 / 26%); }
+  .cell.conflict { --cell-bg: #ffe1db; color: #862c35; }
   .cell.conflict::after { content: ""; width: .52em; position: absolute; bottom: 12%; border-bottom: 2px solid currentColor; }
-  .cell[aria-pressed="true"] { background: var(--lemon); box-shadow: inset 0 0 0 2px var(--grape); }
-  .cell[aria-pressed="true"].conflict { background: #ffd5c9; }
+  .cell[aria-pressed="true"] { --cell-tint: rgb(255 214 92 / 62%); box-shadow: inset 0 0 0 3px var(--grape); }
+  .victory .cell.filled { --cell-bg: #dcf3df; color: #1d6451; }
+  .board.locked, .keypad[inert], .toolbox button[inert] { opacity: .55; }
+  .sudoku-blocked { margin-bottom: 10px; padding: 10px 12px; border: 1px solid #e3b980; border-radius: 12px; background: #fff0cf; font-weight: 700; }
   .cell:focus-visible { z-index: 1; outline-offset: -4px; }
   .cell.box-right { border-right: 2px solid var(--ink); }
   .cell.box-bottom { border-bottom: 2px solid var(--ink); }
@@ -131,7 +137,7 @@
   .controls { padding-top: 54px; min-width: 0; }
   .toolbox { border: 1px solid #ddd0ef; padding: 12px; border-radius: 21px; background: var(--lavender); }
   .tools, .actions { display: grid; gap: 6px; }
-  .tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tools { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .tools button { padding: 0 3px; white-space: nowrap; }
   .actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .keypad { display: grid; grid-template-columns: repeat(5, minmax(44px, 1fr)); gap: 7px; margin: 11px 0; }
@@ -250,6 +256,7 @@
   }
   @media (max-width: 356px) {
     .keypad[data-size="6"] { grid-template-columns: repeat(3, minmax(44px, 1fr)); }
+    .tools button { font-size: .86rem; }
   }
   @media (prefers-reduced-motion: reduce) { .victory .mascot { animation: none; } }
 }

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
-import { newGame, newRound, readSave, editCell, undoEdit, awardCompletion } from '../dist/progress.js';
+import {
+  newGame, newRound, readSave, editCell, undoEdit, awardCompletion, clearEntries, handEntries,
+} from '../dist/progress.js';
 import {
   monthlyProgress, monthKey, newRewards, recordCompletion, redeemGift, redemptionOffer, setGift, setGiftActive,
 } from '../dist/rewards.js';
@@ -210,6 +212,64 @@ test('undo restores pencil marks after a reload without refunding a hint', () =>
   assert.equal(restored.values[index], 0);
   assert.equal(restored.marks[index], 0b110);
   assert.equal(restored.hints, 1);
+});
+
+test('clearing hand entries is one undoable batch that keeps clues and survives reload', () => {
+  for (const level of ['warmup', 'easy6', 'easy']) {
+    const game = legacyRounds();
+    const round = game.rounds[level];
+    const { clues, solution } = puzzleFor(level);
+    const blanks = clues.flatMap((clue, index) => clue ? [] : [index]);
+    assert.deepEqual(clearEntries(round, clues), []);
+    editCell(round, blanks[0], solution[blanks[0]]);
+    editCell(round, blanks[1], 0, 0b11);
+    editCell(round, blanks[2], solution[blanks[2]]);
+    const filled = structuredClone(round.values);
+    const marks = structuredClone(round.marks);
+    assert.deepEqual(handEntries(round, clues), blanks.slice(0, 3));
+    assert.deepEqual(clearEntries(round, clues), blanks.slice(0, 3));
+    assert.deepEqual(round.values, clues);
+    assert.ok(round.marks.every(mark => mark === 0));
+    assert.deepEqual(handEntries(round, clues), []);
+
+    const restored = readSave(JSON.stringify(game)).rounds[level];
+    assert.equal(undoEdit(restored), blanks[0]);
+    assert.deepEqual(restored.values, filled);
+    assert.deepEqual(restored.marks, marks);
+    assert.equal(undoEdit(restored), blanks[2]);
+    assert.equal(restored.values[blanks[2]], 0);
+    assert.equal(restored.values[blanks[0]], solution[blanks[0]]);
+  }
+});
+
+test('a completed board cannot be cleared and the undo cap drops whole batches', () => {
+  const game = legacyRounds();
+  const round = game.rounds.easy;
+  const { clues, solution } = puzzleFor('easy');
+  const blanks = clues.flatMap((clue, index) => clue ? [] : [index]);
+  const entry = { index: blanks[0], value: 0, marks: 0 };
+  round.undo = [...Array(3).fill({ ...entry, batch: 1 }), ...Array(147).fill(entry)];
+  editCell(round, blanks[1], solution[blanks[1]]);
+  assert.equal(round.undo.length, 148);
+  assert.ok(round.undo.every(item => item.batch === undefined));
+  assert.deepEqual(clearEntries(round, clues), [blanks[1]]);
+  assert.deepEqual(round.undo.at(-1), { index: blanks[1], value: solution[blanks[1]], marks: 0, batch: 1 });
+  readSave(JSON.stringify(game));
+
+  round.values = [...solution];
+  assert.equal(awardCompletion(game, 'easy', solution), true);
+  const score = game.score;
+  assert.deepEqual(clearEntries(round, clues), []);
+  assert.deepEqual(round.values, solution);
+  assert.equal(awardCompletion(game, 'easy', solution), false);
+  assert.equal(game.score, score);
+});
+
+test('a save with an invalid undo batch is rejected', () => {
+  const game = legacyRounds();
+  const { clues } = puzzleFor('warmup');
+  game.rounds.warmup.undo.push({ index: clues.indexOf(0), value: 0, marks: 0, batch: -1 });
+  assert.throws(() => readSave(JSON.stringify(game)), /Invalid saved game/);
 });
 
 test('a save with altered fixed clues or an invalid completion is rejected', () => {
