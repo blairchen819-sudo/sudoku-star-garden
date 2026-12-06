@@ -159,3 +159,22 @@ test('an old verified witness restores exactly one card and yields to a v2 rulin
   saved.constellationsV2.draws.old = card;
   assert.deepEqual(combinedStarAlbum(saved, witnesses).counts, { [aries]: 1 });
 });
+
+test('confirmed scoring times sort ahead of untimed history and break ties by round ID', () => {
+  const before = { draws: {}, counts: {}, last: null, pending: [], intents: {
+    'a-intent': { at: 200 },
+  }, receipts: {
+    'z-receipt': { at: 200 },
+  } };
+  const pending = reconcileStarIntents(before, () => true, () => false);
+  const { ledger } = updateStarLedger(pending, ['zz-untimed'], id =>
+    id === 'z-receipt' ? card : { ...card, id: gemini });
+  const projection = starLedgerProjection(ledger);
+  assert.equal(projection.draws['z-receipt'].at, 200);
+  assert.equal(projection.draws['a-intent'].at, 200);
+  assert.equal(projection.draws['zz-untimed'].at, undefined);
+  assert.deepEqual(ledger.pendingTimes, {});
+  const draw = combinedStarAlbum({ constellationsV2: projection }, { older: { ...card, at: 100 } }).last;
+  assert.equal(draw.roundId, 'z-receipt');
+  assert.equal(draw.at, 200);
+});

@@ -63,19 +63,26 @@ export function recordStarScore(previous, receipt) {
 export function reconcileStarIntents(previous, hasAward, canDiscard) {
   const pending = new Set(previous.pending);
   const intents = { ...previous.intents };
+  const pendingTimes = { ...previous.pendingTimes };
   const receipts = Object.keys(previous.receipts ?? {});
   for (const id of receipts) {
-    if (!Object.hasOwn(previous.draws, id)) pending.add(id);
+    if (!Object.hasOwn(previous.draws, id)) {
+      pending.add(id);
+      const at = previous.receipts[id].at;
+      if (Number.isFinite(at)) pendingTimes[id] ??= at;
+    }
     delete intents[id];
   }
   let changed = receipts.length > 0;
   for (const [id, intent] of Object.entries(intents)) {
-    if (hasAward(id)) pending.add(id);
-    else if (!canDiscard(intent)) continue;
+    if (hasAward(id)) {
+      pending.add(id);
+      if (Number.isFinite(intent.at)) pendingTimes[id] ??= intent.at;
+    } else if (!canDiscard(intent)) continue;
     delete intents[id];
     changed = true;
   }
-  return changed ? { ...previous, pending: [...pending], intents, receipts: {} } : previous;
+  return changed ? { ...previous, pending: [...pending], pendingTimes, intents, receipts: {} } : previous;
 }
 
 export function updateStarLedger(previous, roundIds, makeDraw) {
@@ -89,7 +96,7 @@ export function updateStarLedger(previous, roundIds, makeDraw) {
     return { ledger: unchanged ? previous : { ...previous, pending }, applied };
   }
 
-  const ledger = { ...previous, counts: { ...previous.counts }, draws: { ...previous.draws }, legacyWitnesses: { ...previous.legacyWitnesses }, pending: [] };
+  const ledger = { ...previous, counts: { ...previous.counts }, draws: { ...previous.draws }, legacyWitnesses: { ...previous.legacyWitnesses }, pending: [], pendingTimes: { ...previous.pendingTimes } };
   for (const roundId of pending) {
     const selected = makeDraw(roundId, ledger);
     if (!selected) {
@@ -97,6 +104,9 @@ export function updateStarLedger(previous, roundIds, makeDraw) {
       continue;
     }
     const draw = { rule: 'v2', ...selected };
+    const at = ledger.pendingTimes[roundId];
+    if (draw.rule === 'v2' && Number.isFinite(at)) draw.at = at;
+    delete ledger.pendingTimes[roundId];
     ledger.draws[roundId] = draw;
     delete ledger.legacyWitnesses[roundId];
     applied.set(roundId, draw);
@@ -116,8 +126,8 @@ export function starLedgerProjection(ledger, pending = []) {
 
   // Keep the local save's display shape compatible with existing readers.
   const draws = Object.fromEntries(Object.entries(ledger.draws).map(([id, { rule, ...draw }]) =>
-    [id, rule === 'legacy' ? { ...draw, rule } : draw.id ? draw : { id: null }]));
+    [id, rule === 'legacy' ? { ...draw, rule } : draw.id ? draw : { id: null, ...(Number.isFinite(draw.at) ? { at: draw.at } : {}) }]));
   const last = ledger.last && { id: ledger.last.id, first: ledger.last.first, count: ledger.last.count,
-    roundId: ledger.last.roundId };
+    roundId: ledger.last.roundId, ...(Number.isFinite(ledger.last.at) ? { at: ledger.last.at } : {}) };
   return { counts: ledger.counts, draws, last, ...(owed.length ? { pending: owed } : {}) };
 }

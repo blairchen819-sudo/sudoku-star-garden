@@ -191,7 +191,10 @@ export function combinedStarAlbum(game, witnesses = {}) {
   const legacyLast = legacy.last?.roundId;
   const weightedLast = current?.last?.roundId;
   const preferred = id => id === weightedLast ? 2 : id === legacyLast ? 1 : 0;
-  visible.sort((a, b) => (awardTimes.get(a) ?? draws[a].at ?? 0) - (awardTimes.get(b) ?? draws[b].at ?? 0) || preferred(a) - preferred(b));
+  const time = id => awardTimes.get(id) ?? draws[id].at ?? 0;
+  // Untimed history keeps its existing last hints. Equal times otherwise use roundId order.
+  visible.sort((a, b) => time(a) - time(b) || (!time(a) ? preferred(a) - preferred(b) : 0)
+    || (a < b ? -1 : a > b ? 1 : 0));
   const lastId = visible.at(-1);
   return { ...legacy, counts, draws, last: lastId ? { ...draws[lastId], roundId: lastId } : null };
 }

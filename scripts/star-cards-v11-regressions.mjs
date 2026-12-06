@@ -203,7 +203,10 @@ async function staleRace(seedless) {
     peerFirstText: peerFirstText.slice(-24), seed: [winner.constellations.seed, after.constellations.seed],
     score: [before.score, after.score, award], draws: after.constellationsV2.draws, counts: after.constellationsV2.counts }));
   assert.equal(after.constellations.seed, winner.constellations.seed, 'the seed is never replaced');
-  assert.deepEqual(after.constellationsV2.draws, { [board.id]: { id: card, first: true, count: 1 } });
+  const { at, ...confirmedDraw } = after.constellationsV2.draws[board.id];
+  assert.ok(Number.isFinite(at));
+  assert.deepEqual(Object.keys(after.constellationsV2.draws), [board.id]);
+  assert.deepEqual(confirmedDraw, { id: card, first: true, count: 1 });
   assert.equal(Object.values(after.constellationsV2.counts).reduce((sum, count) => sum + count, 0), 1);
   assert.equal(after.score, before.score + award, 'the award is added once');
   assert.ok(opened.some(Boolean));
@@ -436,7 +439,10 @@ async function firstOpenSeedless({ deferred = false, aborts = 0, pageAborts = 0 
   if (aborts && !pageAborts) assert.equal(seed, bytes[0].toString(16).padStart(2, '0').repeat(16), 'the seed is A\'s, the only committed one');
   assert.ok(traces.some(({ written }) => written.length), 'the seed is stored');
   assert.ok(traces.some(({ seen }) => seen.dialogs.length), 'the new card is shown');
-  assert.deepEqual(after.constellationsV2.draws, { [board.id]: { id: card, first: true, count: 1 } });
+  const { at, ...confirmedDraw } = after.constellationsV2.draws[board.id];
+  assert.ok(Number.isFinite(at));
+  assert.deepEqual(Object.keys(after.constellationsV2.draws), [board.id]);
+  assert.deepEqual(confirmedDraw, { id: card, first: true, count: 1 });
   assert.equal(after.constellationsV2.pending, undefined);
   assert.equal(Object.values(after.constellationsV2.counts).reduce((sum, count) => sum + count, 0), 1);
   assert.equal(after.score, before.score + award, 'the award is added once');

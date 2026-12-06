@@ -585,6 +585,8 @@ function syncWeightedStars(committedPending = []) {
       const localPending = stored.constellationsV2?.pending ?? [];
       const fallback = [...unarchivedStars, ...localPending].filter(id => savedSudokuAward(stored, id));
       const legacy = stars?.normalizeStarAlbum(stored.constellations);
+      const awardTimes = new Map(Object.values(stored.rewards.months).flatMap(month =>
+        month.completions.map(award => [award.roundId, award.at])));
       return ledgerModule.transactStarLedger(connection, prior => {
         const clean = confirmed && performance.now() - checked < 250;
         const observed = ledgerModule.recordLegacyWitnesses(prior, witnessed);
@@ -595,7 +597,9 @@ function syncWeightedStars(committedPending = []) {
         const decide = clean ? (id, ledger) => {
           const old = legacy.draws[id] ?? ledger.legacyWitnesses[id];
           if (old && stars.STAR_CARD_BY_ID[old.id]) return { ...old, rule: 'legacy' };
-          if (starSeedIsAuthoritative) return stars.weightedDrawForLedger(starSeed, id, ledger, legacy);
+          if (starSeedIsAuthoritative) {
+            return { ...stars.weightedDrawForLedger(starSeed, id, ledger, legacy), at: awardTimes.get(id) ?? Date.now() };
+          }
           return null;
         } : null;
         return ledgerModule.updateStarLedger(verified, fallback, decide);

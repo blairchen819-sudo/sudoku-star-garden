@@ -201,7 +201,7 @@ async function run() {
     await recovering.evaluate(() => { window.rejectDrawCommit = false; });
     await hasResult(recovering, 'constellationsV2', roundId);
     await assertDialog(recovering, 'constellation-ari');
-    assert.deepEqual((await ledger(recovering)).draws[roundId], entry('constellation-ari'));
+    assertEntry((await ledger(recovering)).draws[roundId], 'constellation-ari');
     await retry.close();
     note('PASS draw transaction abort preserves the scored pending and retries exactly once');
 
@@ -224,7 +224,7 @@ async function run() {
     await blocked.evaluate(() => { window.allowDatabase = true; });
     await hasResult(blocked, 'constellationsV2', roundId);
     await assertDialog(blocked, 'constellation-ari');
-    assert.deepEqual((await ledger(blocked)).draws[roundId], entry('constellation-ari'));
+    assertEntry((await ledger(blocked)).draws[roundId], 'constellation-ari');
     await unavailable.close();
     note('PASS 6 unavailable IndexedDB retains points with Web Locks, then settles after reopening');
 
@@ -290,7 +290,7 @@ async function run() {
       window.blockProbes = true;
       window.delayedProbes = 0;
       navigator.serviceWorker.addEventListener('message', event => {
-        if (event.data !== 'public-star-v12-client' || !window.blockProbes) return;
+        if (event.data !== 'public-star-v13-client' || !window.blockProbes) return;
         window.delayedProbes++;
         const deadline = performance.now() + 875;
         while (performance.now() < deadline) { /* exceed the client handshake timeout */ }
@@ -335,7 +335,7 @@ async function run() {
     await (await prepareLastDigit(idbOnly))();
     await hasResult(idbOnly, 'constellationsV2', roundId);
     assert.equal((await saved(idbOnly)).score, 10);
-    assert.deepEqual((await ledger(idbOnly)).draws[roundId], entry('constellation-ari'));
+    assertEntry((await ledger(idbOnly)).draws[roundId], 'constellation-ari');
     await assertDialog(idbOnly, 'constellation-ari');
     await fallback.close();
     note('PASS IndexedDB-only write lock: intent then one score and one award');
@@ -506,7 +506,8 @@ async function run() {
         assert.equal(authority.legacyWitnesses[roundId].id, expected);
         assert.deepEqual(authority.draws, {});
       } else {
-        assert.deepEqual(authority.draws, { [roundId]: entry(expected) });
+        assert.deepEqual(Object.keys(authority.draws), [roundId]);
+        assertEntry(authority.draws[roundId], expected);
         assert.deepEqual(authority.receipts, {});
       }
       await context.close();
@@ -563,8 +564,9 @@ async function run() {
   }
 }
 
-function entry(id) {
-  return { id, first: Boolean(id), count: id ? 1 : 0, rule: 'v2' };
+function assertEntry({ at, ...entry }, id) {
+  assert.ok(Number.isFinite(at));
+  assert.deepEqual(entry, { id, first: Boolean(id), count: id ? 1 : 0, rule: 'v2' });
 }
 
 async function freezeSave(page) {

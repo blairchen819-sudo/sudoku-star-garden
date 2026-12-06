@@ -113,8 +113,8 @@ export function gameFrame(root, title, onExit) {
 }
 
 
-const PUBLIC_CLIENT_PROBE = 'public-star-v12-client';
-const PUBLIC_CLIENT_CHECK = 'public-star-v12-check';
+const PUBLIC_CLIENT_PROBE = 'public-star-v13-client';
+const PUBLIC_CLIENT_CHECK = 'public-star-v13-check';
 
 function requestReply(target, message, timeout) {
   return new Promise(resolve => {
@@ -174,7 +174,7 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheGeneration = 12;
+  const cacheGeneration = 13;
   const cacheName = `${cachePrefix}v${cacheGeneration}-star-deferred:${scope}`;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
