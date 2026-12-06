@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  STAR_LEDGER_KEY, starLedgerProjection, transactStarLedger, updateStarLedger,
+} from '../dist/star-ledger.js';
+import { combinedStarAlbum, starDrawForRound, STAR_CARD_IDS } from '../dist/star-album.js';
+
+const aries = 'constellation-ari';
+const gemini = 'constellation-gem';
+const card = { id: aries, first: true, count: 1 };
+const noCard = { id: null, first: false, count: 0 };
+
+// A serial store adapter exercises the transaction request and abort callbacks
+// under node --test. The browser integrations exercise the real IndexedDB store.
+function storage() {
+  let state;
+  let serial = Promise.resolve();
+  const connection = {
+    fail: false,
+    transaction(storeName, mode) {
+      assert.equal(storeName, 'writes');
+      assert.equal(mode, 'readwrite');
+      let request;
+      let next;
+      let aborted = false;
+      const store = {
+        get(key) {
+          assert.equal(key, STAR_LEDGER_KEY);
+          request = {};
+          return request;
+        },
+        put(value, key) {
+          assert.equal(key, STAR_LEDGER_KEY);
+          next = structuredClone(value);
+        },
+      };
+      const transaction = {
+        objectStore(name) {
+          assert.equal(name, storeName);
+          return store;
+        },
+        abort() { aborted = true; },
+      };
+      serial = serial.then(() => {
+        request.result = structuredClone(state);
+        request.onsuccess();
+        if (aborted || connection.fail) transaction.onabort();
+        else {
+          if (next) state = next;
+          transaction.oncomplete();
+        }
+      });
+      return transaction;
+    },
+  };
+  return connection;
+}
+
+function settle(database, ids, makeDraw) {
+  return transactStarLedger(database, previous => updateStarLedger(previous, ids, makeDraw));
+}
+
+test('simultaneous transactions reuse the first committed result and increment once', async () => {
+  const database = storage();
+  const [winner, retry, other] = await Promise.all([
+    settle(database, ['round-a'], () => card),
+    settle(database, ['round-a'], () => assert.fail('duplicate already has a result')),
+    settle(database, ['round-b'], () => noCard),
+  ]);
+  assert.deepEqual(retry.ledger, winner.ledger);
+  assert.deepEqual(retry.ledger.draws['round-a'], { ...card, rule: 'v2' });
+  assert.equal(retry.applied.size, 0);
+  assert.deepEqual(other.ledger.draws['round-b'], { ...noCard, rule: 'v2' });
+  assert.deepEqual(other.ledger.counts, { [aries]: 1 });
+  assert.deepEqual(starLedgerProjection(other.ledger).last, { ...card, roundId: 'round-a' });
+});
+
+test('failed or unavailable transactions do not turn pending into a card', async () => {
+  assert.equal(await settle(null, ['round-a'], () => assert.fail('database unavailable')), null);
+  const database = storage();
+  assert.deepEqual(starLedgerProjection((await settle(database, ['round-a'], null)).ledger), { pending: ['round-a'] });
+  database.fail = true;
+  assert.equal(await settle(database, [], () => card), null);
+  database.fail = false;
+  const staged = await settle(database, [], null);
+  assert.deepEqual(staged.ledger.pending, ['round-a']);
+  assert.deepEqual(staged.ledger.draws, {});
+  const retry = await settle(database, [], () => card);
+  assert.deepEqual(retry.ledger.draws['round-a'], { ...card, rule: 'v2' });
+  assert.deepEqual(retry.ledger.pending, []);
+});
+
+test('merge retains the original twelve counts and hides only overlapping v18 draws', async () => {
+  const database = storage();
+  const { ledger } = await settle(database, ['stale-gemini', 'stale-aries'], id =>
+    id === 'stale-gemini' ? noCard : card);
+  const before = Object.fromEntries(STAR_CARD_IDS.slice(0, 12).map((id, index) => [id, index + 1]));
+  const oldDraw = { id: gemini, first: false, count: before[gemini] + 1 };
+  const oldAriesDuplicate = 'constellation-aql';
+  const game = {
+    constellations: {
+      counts: { ...before, [gemini]: before[gemini] + 1, [oldAriesDuplicate]: before[oldAriesDuplicate] + 1 },
+      draws: { 'history-gemini': { ...oldDraw, count: before[gemini] }, 'stale-gemini': oldDraw,
+        'stale-aries': { id: oldAriesDuplicate, first: false, count: before[oldAriesDuplicate] + 1 } },
+    },
+    constellationsV2: starLedgerProjection(ledger),
+  };
+  const snapshot = structuredClone(game);
+  assert.deepEqual(combinedStarAlbum(game).counts, { ...before, [aries]: 1 });
+  assert.equal(starDrawForRound(game, 'history-gemini').id, gemini);
+  assert.deepEqual(starDrawForRound(game, 'stale-gemini'), { id: null });
+  assert.equal(starDrawForRound(game, 'stale-aries').id, aries);
+  assert.deepEqual(game, snapshot);
+});

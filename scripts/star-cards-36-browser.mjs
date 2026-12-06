@@ -26,6 +26,11 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (!listenOnly) requests.push({ path: url.pathname, query: url.search, method: req.method,
     headers: req.headers });
+  // A separate scope with its own controlled window, without loading real family data.
+  if (url.pathname === '/play/scope-fixture.html') return res.writeHead(200, { 'Content-Type': 'text/html' })
+    .end('<title>Family scope fixture</title>');
+  if (url.pathname === '/play/scope-fixture-sw.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' })
+    .end("self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));");
   if (url.pathname === '/index.html') return res.writeHead(307, { Location: '/' }).end();
   const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   try {
@@ -122,6 +127,7 @@ async function run() {
       await page.locator('#star-album-close').tap();
       const before = await saved(page);
       const played = await solve(page);
+      await hasResult(page, 'constellationsV2', played.id);
       const after = await saved(page);
       const draw = after.constellationsV2.draws[played.id];
       assert.equal(draw.id, starResultFor(ordinarySeed, played.id));
@@ -281,7 +287,7 @@ async function run() {
     if (newDraw) assert.deepEqual(newDraw, { id: null });
     else assert.equal(oldDraw.id, legacy.starCardFor(noCardSeed, ids[0]));
     await race.close();
-    note('PASS concurrent final digit in v18 and v9 yields one award and one round result');
+    note('PASS concurrent final digit in v18 and v10 yields one award and one round result');
 
     version = 'current';
     const upgrade = await open(fixture(ordinarySeed, { historical: true, legacyPending: true }));
@@ -295,23 +301,69 @@ async function run() {
     await upgrade.close();
     note('PASS C7 candidate directly upgrades a v18 save and applies the legacy rule to the old pending card');
 
+    const alreadyCurrent = await open(fixture(ordinarySeed), { serviceWorkers: 'allow' });
+    await alreadyCurrent.addInitScript(() => {
+      sessionStorage.setItem('document-loads', Number(sessionStorage.getItem('document-loads')) + 1);
+    });
+    const firstInstall = await tab(alreadyCurrent);
+    await ready(firstInstall);
+    const newName = `star-garden-offline-v10-star-ledger:${origin}/`;
+    await cacheReady(firstInstall, newName);
+    assert.equal(await firstInstall.evaluate(() => sessionStorage.getItem('document-loads')), '1');
+    await alreadyCurrent.close();
+
     version = 'v18';
     const offline = await open(fixture(ordinarySeed), { serviceWorkers: 'allow' });
+    await offline.addInitScript(() => {
+      sessionStorage.setItem('document-loads', Number(sessionStorage.getItem('document-loads')) + 1);
+    });
     const cachedOld = await tab(offline);
     await ready(cachedOld);
     const oldName = `star-garden-offline-v8-family-parent:${origin}/`;
-    const newName = `star-garden-offline-v9-star-cards:${origin}/`;
     const sibling = `star-garden-offline-v8-family-parent:${origin}/play/`;
     await cacheReady(cachedOld, oldName);
-    await cachedOld.evaluate(name => caches.open(name).then(() => true), sibling);
+    const play = await offline.newPage();
+    await play.goto(origin + '/play/scope-fixture.html');
+    await play.evaluate(async name => {
+      await navigator.serviceWorker.register('./scope-fixture-sw.js');
+      await caches.open(name);
+    }, sibling);
+    await play.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith('/play/scope-fixture-sw.js'));
+
+    const { entries } = await puzzle(cachedOld);
+    await enter(cachedOld, ...entries[0]);
+    const [markIndex, markDigit] = entries[1];
+    await cachedOld.locator('#notes').tap();
+    await cachedOld.locator(`#board [data-index="${markIndex}"]`).tap();
+    await cachedOld.locator('#keypad button').getByText(String(markDigit), { exact: true }).tap();
+    await cachedOld.waitForFunction(({ key, index }) => JSON.parse(localStorage.getItem(key)).rounds.warmup.marks[index],
+      { key: FAMILY_SAVE_KEY, index: markIndex });
+    const beforeReload = await saved(cachedOld);
+    assert.equal(beforeReload.rounds.warmup.award, 0);
     version = 'current';
+    const reloaded = cachedOld.waitForEvent('framenavigated', frame => frame === cachedOld.mainFrame());
     await cachedOld.evaluate(async () => {
       const registration = await navigator.serviceWorker.getRegistration();
-      window.upgradedController = false;
-      navigator.serviceWorker.addEventListener('controllerchange', () => { window.upgradedController = true; });
       await registration.update();
     });
+    await reloaded;
+    await cachedOld.waitForFunction(() => Number(sessionStorage.getItem('document-loads')) >= 2);
+    await ready(cachedOld);
     await cacheReady(cachedOld, newName, oldName);
+    assert.equal(await cachedOld.evaluate(() => sessionStorage.getItem('document-loads')), '2');
+    assert.equal(new URL(cachedOld.url()).search, '');
+    assert.equal(new URL(cachedOld.url()).hash, '#sudoku');
+    assert.equal(await play.evaluate(() => sessionStorage.getItem('document-loads')), '1');
+    assert.match(await play.evaluate(() => navigator.serviceWorker.controller.scriptURL), /\/play\/scope-fixture-sw\.js$/);
+    const afterReload = await saved(cachedOld);
+    assert.deepEqual(afterReload.rounds.warmup, beforeReload.rounds.warmup);
+    assert.deepEqual(afterReload.completed, beforeReload.completed);
+    assert.equal(afterReload.score, beforeReload.score);
+    assert.equal(afterReload.constellationsV2, undefined);
+    await cachedOld.locator('#star-album-open').tap();
+    assert.match(await cachedOld.locator('#star-album-progress').innerText(), /\/ 36/);
+    await cachedOld.locator('#star-album-close').tap();
+
     const cache = await cachedOld.evaluate(async name => ({
       names: await caches.keys(), paths: (await (await caches.open(name)).keys()).map(req => new URL(req.url).pathname),
     }), newName);
@@ -319,21 +371,17 @@ async function run() {
     assert.ok(!cache.names.includes(oldName));
     assert.deepEqual(cache.paths.filter(path => path.includes('constellations/') || /\/star-/.test(path)).sort(),
       PUBLIC_STAR_ASSETS.map(asset => '/' + asset).sort());
-    const cachedNew = await tab(offline);
-    await ready(cachedNew);
     await offline.setOffline(true);
-    await cachedNew.reload();
-    await ready(cachedNew);
-    await solve(cachedNew);
-    const storedNew = await saved(cachedNew);
-    assert.equal(storedNew.constellationsV2.draws[ids[0]].id, starResultFor(ordinarySeed, ids[0]));
-    await next(cachedOld, ids[1]);
-    await solve(cachedOld);
-    const storedOld = await saved(cachedOld);
-    assert.deepEqual(storedOld.constellationsV2, storedNew.constellationsV2);
-    assert.equal(storedOld.constellations.draws[ids[1]].id, legacy.starCardFor(ordinarySeed, ids[1]));
+    await cachedOld.reload();
+    await ready(cachedOld);
+    const round = await solve(cachedOld);
+    await hasResult(cachedOld, 'constellationsV2', round.id);
+    const stored = await saved(cachedOld);
+    assert.equal(stored.constellationsV2.draws[round.id].id, starResultFor(ordinarySeed, round.id));
+    assert.equal(stored.score, beforeReload.score + stored.rounds.warmup.award);
+    assert.equal(stored.constellations.draws?.[round.id], undefined);
     await offline.close();
-    note('PASS C7 v18 → v9 Service Worker, exact star assets, sibling cache preserved, both versions playable offline');
+    note('PASS C7 v18 → v10 worker reloads public v18 once, keeps marks and progress, skips current and family pages, supports offline settlement');
 
     assert.deepEqual(issues, []);
     // Static catalog URLs are expected. Private fields, seeds, round data and request bodies are absent.
@@ -500,7 +548,7 @@ async function cacheReady(page, name, replaced = null) {
     do {
       const names = await caches.keys();
       if (navigator.serviceWorker.controller && names.includes(name) &&
-          (!replaced || (window.upgradedController && !names.includes(replaced))) &&
+          (!replaced || !names.includes(replaced)) &&
           document.getElementById('public-offline-status').textContent.includes('已就绪')) return;
       await new Promise(resolve => setTimeout(resolve, 50));
     } while (Date.now() < end);

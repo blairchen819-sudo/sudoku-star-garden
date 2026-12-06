@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   STAR_CARD_IDS, STAR_ROLL_LIMIT, STAR_WEIGHTS, STAR_WEIGHT_TOTAL, combinedStarAlbum, isStarAwardRoll,
-  settleStarDraw, settleWeightedStarDraw, starResultFor, weightedStarCard,
+  settleStarDraw, starResultFor, weightedDrawForLedger, weightedStarCard,
+  normalizeStarAlbum,
 } from '../dist/star-album.js';
+import { starLedgerProjection, updateStarLedger } from '../dist/star-ledger.js';
 import { STAR_CARDS, STAR_DATA } from '../dist/media/constellations/catalog.js';
 
 const seed = 'abc123'.repeat(5) + 'de';
@@ -74,15 +76,20 @@ test('weighted wins add one card, no-card results are durable, and replays chang
   const [first, repeat] = pickRounds(result => result === card, 2);
   const [none] = pickRounds(result => result === null, 1);
   const game = { constellations: { counts: { [card]: 4 }, draws: {}, last: null } };
-  assert.deepEqual(settleWeightedStarDraw(game, first, seed), { id: card, first: false, count: 5 });
-  assert.deepEqual(settleWeightedStarDraw(game, repeat, seed), { id: card, first: false, count: 6 });
-  assert.equal(settleWeightedStarDraw(game, none, seed), null);
+  const base = { counts: {}, draws: {}, last: null, pending: [] };
+  const legacy = normalizeStarAlbum(game.constellations);
+  const draw = (id, ledger) => weightedDrawForLedger(seed, id, ledger, legacy);
+  const { ledger, applied } = updateStarLedger(base, [first, repeat, none], draw);
+  assert.deepEqual(applied.get(first), { id: card, first: false, count: 5, rule: 'v2' });
+  assert.deepEqual(applied.get(repeat), { id: card, first: false, count: 6, rule: 'v2' });
+  game.constellationsV2 = starLedgerProjection(ledger);
   assert.deepEqual(game.constellationsV2.draws[none], { id: null });
   assert.equal(combinedStarAlbum(game).counts[card], 6);
   assert.equal(game.constellationsV2.last.roundId, repeat);
   const before = structuredClone(game);
   assert.equal(settleStarDraw(game, none), null);
-  assert.equal(settleWeightedStarDraw(game, none, 'f'.repeat(32)), null);
-  assert.equal(settleWeightedStarDraw(game, first, 'f'.repeat(32)).replayed, true);
+  const replay = updateStarLedger(ledger, [first, none], () => assert.fail('settled draws must be reused'));
+  assert.equal(replay.ledger, ledger);
+  assert.equal(replay.applied.size, 0);
   assert.deepEqual(game, before);
 });

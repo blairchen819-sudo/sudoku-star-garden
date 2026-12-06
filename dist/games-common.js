@@ -3,7 +3,7 @@ import { DINO_CARD_POOL } from './dino-album.js';
 // Public-only constellation album files. Listed here rather than imported from
 // star-album.js because the private shell and Edge bundle ship games-common.js without it.
 export const PUBLIC_STAR_ASSETS = Object.freeze([
-  'star-album.js', 'star-view.js', 'star-cards.css',
+  'star-album.js', 'star-ledger.js', 'star-view.js', 'star-cards.css',
   'media/constellations/catalog.js', 'media/constellations/credits.html',
   'media/constellations/D3-CELESTIAL-LICENSE.txt',
   ...['ori', 'cas', 'cru', 'uma', 'umi', 'cyg', 'lyr', 'aql', 'sco', 'tau', 'gem', 'leo', 'and', 'peg', 'per', 'aur', 'cma', 'cmi', 'boo', 'vir', 'lib', 'sgr', 'cap', 'aqr', 'psc', 'ari', 'cnc', 'oph', 'dra', 'cep', 'her', 'del', 'col', 'gru', 'pav', 'tra']
@@ -113,6 +113,40 @@ export function gameFrame(root, title, onExit) {
 }
 
 
+const PUBLIC_CLIENT_PROBE = 'public-star-ledger-client';
+const PUBLIC_RELOAD_PARAM = 'star-game-update';
+const PUBLIC_RELOAD_VERSION = 'v10';
+
+// Called by the public game entry, so a v18 game importing a new dependency still gets reloaded.
+export function identifyPublicGameClient() {
+  const url = new URL(location.href);
+  if (url.searchParams.get(PUBLIC_RELOAD_PARAM) === PUBLIC_RELOAD_VERSION) {
+    url.searchParams.delete(PUBLIC_RELOAD_PARAM);
+    history.replaceState(history.state, '', url);
+  }
+  navigator.serviceWorker?.addEventListener('message', event => {
+    if (event.data === PUBLIC_CLIENT_PROBE) event.ports[0]?.postMessage(PUBLIC_CLIENT_PROBE);
+  });
+}
+
+function isCurrentGameClient(client) {
+  return new Promise(resolve => {
+    const channel = new MessageChannel();
+    function finish(current) {
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve(current);
+    }
+    const timer = setTimeout(() => finish(false), 650);
+    channel.port1.onmessage = event => finish(event.data === PUBLIC_CLIENT_PROBE);
+    try {
+      client.postMessage(PUBLIC_CLIENT_PROBE, [channel.port2]);
+    } catch {
+      finish(false);
+    }
+  });
+}
+
 // Keep the existing worker script URL so installed public tabs can update in place.
 export function prepareOfflineGames() {
   const status = document.getElementById('public-offline-status');
@@ -138,7 +172,7 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheName = cachePrefix + 'v9-star-cards:' + scope;
+  const cacheName = cachePrefix + 'v10-star-ledger:' + scope;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
@@ -193,6 +227,20 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
       }
     }
     await self.clients.claim();
+    const clients = await self.clients.matchAll({ type: 'window' });
+    await Promise.all(clients.map(async client => {
+      const url = new URL(client.url);
+      url.hash = '';
+      url.search = '';
+      if ((url.href !== scope && url.href !== index) || typeof client.navigate !== 'function') return;
+      if (await isCurrentGameClient(client)) return;
+      // WebKit treats the same URL with a fragment as a same-document navigation.
+      // Change a query parameter to force a new document while retaining the game hash.
+      const target = new URL(client.url);
+      target.searchParams.set(PUBLIC_RELOAD_PARAM, PUBLIC_RELOAD_VERSION);
+      // Awaiting the navigation here can deadlock with the worker's activation.
+      try { void client.navigate(target.href).catch(() => {}); } catch { /* The old client can still reload manually. */ }
+    }));
   })()));
 
   self.addEventListener('message', event => {
@@ -208,6 +256,9 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
     if (request.method !== 'GET' || request.headers.has('Authorization')) return;
     const url = new URL(request.url);
     url.hash = '';
+    if (request.mode === 'navigate' && url.searchParams.get(PUBLIC_RELOAD_PARAM) === PUBLIC_RELOAD_VERSION) {
+      url.searchParams.delete(PUBLIC_RELOAD_PARAM);
+    }
     const shell = request.mode === 'navigate' && (url.href === scope || url.href === index);
     if (!shell && !assets.has(url.href)) return;
     event.respondWith((async () => {

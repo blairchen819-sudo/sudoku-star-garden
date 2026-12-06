@@ -164,9 +164,18 @@ async function staleRace(seedless) {
   }
   await peer.evaluate(({ key, stale, byte }) => {
     const native = Storage.prototype.getItem;
-    window.restoreGetItem = () => { Storage.prototype.getItem = native; };
+    const originalSet = Storage.prototype.setItem;
+    window.restoreGetItem = () => {
+      Storage.prototype.getItem = native;
+      Storage.prototype.setItem = originalSet;
+    };
     Storage.prototype.getItem = function (name) {
-      return name === key ? stale : native.call(this, name);
+      return this === localStorage && name === key ? stale : native.call(this, name);
+    };
+    // The peer cannot see the other tab, but reads back its own writes.
+    Storage.prototype.setItem = function (name, value) {
+      if (this === localStorage && name === key) stale = value;
+      return originalSet.call(this, name, value);
     };
     if (byte === null) return;
     const random = crypto.getRandomValues;
@@ -353,10 +362,12 @@ async function firstOpenSeedless({ deferred = false, aborts = 0, pageAborts = 0 
   const behind = structuredClone(before);
   if (behind.constellations) delete behind.constellations.seed;
   await peer.evaluate(stale => window.freezeSave(stale), JSON.stringify(behind));
-  await Promise.all([page, peer].map(async target => {
-    await target.locator(`#board [data-index="${last}"]`).tap();
-    await target.locator('#keypad button').getByText(String(board.solution[last]), { exact: true }).tap();
-  }));
+  await Promise.all([page, peer].map(target => target.locator(`#board [data-index="${last}"]`).tap()));
+  const finalKeys = [page, peer].map(target =>
+    target.locator('#keypad button:enabled').getByText(String(board.solution[last]), { exact: true }));
+  await Promise.all(finalKeys.map(key => key.waitFor()));
+  await Promise.all([page, peer].map(target => target.locator('#keypad button')
+    .getByText(String(board.solution[last]), { exact: true }).evaluate(button => button.click())));
   if (deferred) {
     await Promise.all([page, peer].map(target => target.locator('#status').getByText(/过关啦！获得/).waitFor()));
     assert.deepEqual((await save(page)).constellationsV2, { pending: [board.id] });
@@ -726,7 +737,7 @@ try {
     } catch (error) {
       releaseAlbum();
       results.push(`${name} FAIL ${error.message.split('\n')[0]}`);
-      note(`FAIL ${name}: ${error.message.split('\n')[0]}`);
+      note(`FAIL ${name}: ${error.stack}`);
     }
   }
   assert.deepEqual(errors, []);

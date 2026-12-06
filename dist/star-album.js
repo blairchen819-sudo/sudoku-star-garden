@@ -157,10 +157,19 @@ export function starResultFor(seed, roundId) {
   return weightedStarCard(cyrb53(`stars:v2:card:${seed}:${roundId}`));
 }
 
+function undisputedLegacyCounts(legacy, weighted) {
+  const counts = { ...legacy.counts };
+  for (const id of Object.keys(weighted?.draws ?? {})) {
+    const duplicate = legacy.draws[id]?.id;
+    if (duplicate && counts[duplicate] && --counts[duplicate] === 0) delete counts[duplicate];
+  }
+  return counts;
+}
+
 export function combinedStarAlbum(game) {
   const legacy = normalizeStarAlbum(game.constellations);
   const current = game.constellationsV2;
-  const counts = { ...legacy.counts };
+  const counts = undisputedLegacyCounts(legacy, current);
   for (const id of STAR_CARD_IDS) {
     const count = current?.counts?.[id];
     if (Number.isSafeInteger(count) && count > 0) counts[id] = (counts[id] ?? 0) + count;
@@ -168,34 +177,16 @@ export function combinedStarAlbum(game) {
   return { ...legacy, counts };
 }
 
-export function starDrawForRound(game, roundId) {
-  return game.constellationsV2?.draws?.[roundId] ?? game.constellations?.draws?.[roundId];
+export function weightedDrawForLedger(seed, roundId, ledger, legacy) {
+  const id = starResultFor(seed, roundId);
+  if (!id) return { id: null, first: false, count: 0 };
+  const counts = undisputedLegacyCounts(legacy, ledger);
+  const duplicate = legacy.draws[roundId]?.id === id && counts[id] > 0;
+  const previous = (counts[id] ?? 0) + (ledger.counts[id] ?? 0) - Number(duplicate);
+  return { id, first: previous === 0, count: previous + 1 };
 }
 
-// The caller owns the save transaction and has verified a first eligible award or a saved v2 pending round.
-export function settleWeightedStarDraw(game, roundId, seed) {
-  const previous = game.constellationsV2;
-  if (Object.hasOwn(previous?.draws ?? {}, roundId) || Object.hasOwn(game.constellations?.draws ?? {}, roundId)) {
-    const draw = starDrawForRound(game, roundId);
-    return draw.id ? { ...draw, replayed: true } : null;
-  }
-  if (!validStarSeed(seed)) return null;
-  const id = starResultFor(seed, roundId);
-  const counts = { ...previous?.counts };
-  let draw = { id: null };
-  let last = previous?.last ?? null;
-  if (id) {
-    const before = (counts[id] ?? 0) + (game.constellations?.counts?.[id] ?? 0);
-    draw = { id, first: before === 0, count: before + 1 };
-    counts[id] = (counts[id] ?? 0) + 1;
-    last = { ...draw, roundId };
-  }
-  const pending = previous?.pending?.filter(id => id !== roundId);
-  game.constellationsV2 = {
-    counts,
-    draws: { ...previous?.draws, [roundId]: draw },
-    last,
-    ...(pending?.length ? { pending } : {}),
-  };
-  return id ? draw : null;
+export function starDrawForRound(game, roundId) {
+  const weighted = game.constellationsV2;
+  return weighted?.draws?.[roundId] ?? (weighted?.pending?.includes(roundId) ? undefined : game.constellations?.draws?.[roundId]);
 }
