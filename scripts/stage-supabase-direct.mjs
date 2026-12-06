@@ -42,11 +42,20 @@ if (args[0] === '--site') {
   if (!anonKey && !/^sb_publishable_[\w-]+$/.test(key ?? '')) throw new Error('Supply only a publishable or anon API key');
   const dist = args[2] ? pathToFileURL(args[2].replace(/\/$/, '') + '/') : new URL('dist/', root);
   const readDist = async file => readFile(new URL(file, dist), 'utf8');
-  const accountAssets = await Promise.all(playAssets.map(async file => [
-    '/play/' + file, file === 'reward-view.js'
-      ? (await readDist(file)).replace("location.assign('/');", "location.assign('/parent/');")
-      : stageAccountPlay(file, await readDist(file)),
-  ]));
+  const accountAssets = [];
+  for (const file of playAssets) {
+    try {
+      const raw = await readDist(file);
+      accountAssets.push([
+        '/play/' + file,
+        file === 'reward-view.js'
+          ? raw.replace("location.assign('/');", "location.assign('/parent/');")
+          : stageAccountPlay(file, raw),
+      ]);
+    } catch (error) {
+      if (!(args[2] && error.code === 'ENOENT' && file.startsWith('media/'))) throw error;
+    }
+  }
   await mkdir(site, { recursive: true });
   await cp(dist, site, { recursive: true });
   const play = new URL('play/', site);

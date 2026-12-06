@@ -83,9 +83,9 @@ test('public offline cache lists every album module and card image at cache v15,
     'media/constellations/D3-CELESTIAL-LICENSE.txt', ...STAR_CARDS.map(card => card.image.src)]);
   for (const path of PUBLIC_STAR_ASSETS) assert.ok(statSync(new URL(path, dist)).size > 0, path);
   const worker = read('../dist/games-common.js');
-  // Advance past the v19 cache and the credits-redirect hotfix so installed tabs pick up the fixed Dino score.
-  assert.match(worker, /const cacheGeneration = 16;/);
-  assert.match(worker, /-dino-fixed-score:\$\{scope\}/);
+  // Advance past the v19 cache and the credits-redirect hotfix so installed tabs pick up the insect-light update.
+  assert.match(worker, /const cacheGeneration = 17;/);
+  assert.match(worker, /-insect-light:\$\{scope\}/);
   assert.match(worker, /const paths = \[\n {4}'', 'style\.css'/);
   assert.doesNotMatch(worker, /'index\.html', 'style\.css'/);
   assert.match(worker, /\.\.\.PUBLIC_STAR_ASSETS,\n {2}\];/);

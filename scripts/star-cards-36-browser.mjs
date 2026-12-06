@@ -17,7 +17,7 @@ const v18 = new URL('../node_modules/.star-v18/dist/', import.meta.url);
 const listenOnly = process.argv.includes('--serve');
 const sitesOnly = process.argv.includes('--sites-only');
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
-  mp3: 'audio/mpeg', txt: 'text/plain' };
+  mp3: 'audio/mpeg', svg: 'image/svg+xml', txt: 'text/plain' };
 const requests = [];
 const issues = [];
 let version = 'current';
@@ -77,7 +77,7 @@ async function run() {
   await mkdir(evidence, { recursive: true });
   const browser = await { chromium, webkit }[engine].launch({ headless: true });
   const log = [];
-  const cacheName = `star-garden-offline-v16-dino-fixed-score:${origin}/`;
+  const cacheName = `star-garden-offline-v17-insect-light:${origin}/`;
   const note = text => { log.push(text); console.log(text); };
   const rarities = new Set(STAR_WEIGHTS.filter(card => card.weight === 5).map(card => card.id));
   const catalog = await loadLibrary('warmup');
@@ -443,7 +443,7 @@ async function run() {
         const cache = await caches.open(name);
         return (await cache.keys()).map(request => new URL(request.url).pathname);
       }, cacheName);
-      assert.equal(cacheEntries.length, 146);
+      assert.equal(cacheEntries.length, 149);
       assert.ok(cacheEntries.includes(creditsPath));
       assert.ok(!cacheEntries.includes(canonicalCreditsPath));
       const path = { cacheName, creditsPath };
@@ -499,7 +499,7 @@ async function run() {
         note('PASS Sites credits online cache-miss follows the canonical route; offline album and card-back links return HTML');
       }
       await context.close();
-      note(`PASS Sites fresh install reports ready with 146 cache entries and settles ${card ?? 'no card'} once across reload and re-entry`);
+      note(`PASS Sites fresh install reports ready with 149 cache entries and settles ${card ?? 'no card'} once across reload and re-entry`);
     }
 
     const uncontrolled = await browser.newContext({ serviceWorkers: 'block' });

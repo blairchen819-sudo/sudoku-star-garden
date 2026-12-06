@@ -524,7 +524,9 @@ async function launch(status) {
       const row = limits?.games[game];
       const held = mode !== 'observation' && Boolean(availableSlot(game)) ? 1 : 0;
       const online = limits?.shanghai_date === shanghaiDate(new Date().toISOString())
-        ? (mode === 'observation' ? row?.remaining.observation : row?.remaining.total) : 0;
+        ? (mode === 'observation' ? row?.remaining.observation
+          : game === 'insect-light' ? (row?.remaining.play ?? row?.remaining.total) : row?.remaining.total)
+        : 0;
       const available = Math.max(0, (offline ? held : held + (online ?? 0)) - importedStarts(game));
       return { ...row, paused: closed() || Boolean(paused[game]), available };
     },
@@ -555,14 +557,15 @@ async function launch(status) {
         try { await refreshLimits(); } catch { /* Check the previously authorized device slots. */ }
       }
       return update((family, at, rollback) => {
-        // Egg observation selection is authoritative on the server. Let the
+        // Egg and insect observation selection is authoritative on the server. Let the
         // local planner supply a draft without reusing the browser's seen set.
-        const eggRows = family.protection.rounds.filter(row => row.game === 'egg-delivery' &&
+        const obsRows = family.protection.rounds.filter(row =>
+          (row.game === 'egg-delivery' || row.game === 'insect-light') &&
           row.mode === 'observation' && row.item_ids);
-        const items = eggRows.map(row => row.item_ids);
-        eggRows.forEach(row => { row.item_ids = []; });
+        const items = obsRows.map(row => row.item_ids);
+        obsRows.forEach(row => { row.item_ids = []; });
         try { return change(family, at, rollback); }
-        finally { eggRows.forEach((row, index) => { row.item_ids = items[index]; }); }
+        finally { obsRows.forEach((row, index) => { row.item_ids = items[index]; }); }
       }, options);
     },
     async reserve(localId, game, { plan, item, bankVersion, duration, mode, difficulty, signature } = {}) {

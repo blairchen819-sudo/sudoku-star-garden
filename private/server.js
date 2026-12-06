@@ -10,6 +10,7 @@ import { routes } from './routes.js';
 
 const contentTypes = {
   js: 'text/javascript', css: 'text/css', json: 'application/json', webp: 'image/webp', mp3: 'audio/mpeg',
+  svg: 'image/svg+xml',
 };
 const files = { '/portal.js': './portal.js', '/game-link.js': './game-link.js',
   '/sudoku-observation.js': './sudoku-observation.js', '/account-sync.js': './account-sync.js' };
@@ -111,7 +112,7 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
       }
       if (req.method === 'GET' && shell?.assets.has(url.pathname)) {
         const { type, data } = shell.assets.get(url.pathname);
-        res.setHeader('Content-Type', type + '; charset=utf-8');
+        res.setHeader('Content-Type', type.startsWith('image/') || type.startsWith('audio/') ? type : type + '; charset=utf-8');
         res.setHeader('X-Private-Shell-Version', shell.version);
         if (url.pathname === '/play/') res.setHeader('Content-Security-Policy', playPolicy);
         res.end(data);
@@ -131,7 +132,7 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
         res.end(readFileSync(new URL(files[url.pathname], import.meta.url)));
         return;
       }
-      const asset = /^\/play\/((?:[\w-]+\/)*[\w.-]+\.(js|css|json|webp|mp3))$/.exec(url.pathname);
+      const asset = /^\/play\/((?:[\w-]+\/)*[\w.-]+\.(js|css|json|webp|mp3|svg))$/.exec(url.pathname);
       if (req.method === 'GET' && asset) {
         const data = await new Promise((resolve, reject) => {
           readFile(new URL('../dist/' + asset[1], import.meta.url), (error, bytes) => {

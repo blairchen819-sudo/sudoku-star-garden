@@ -1,105 +1,350 @@
-import { createSession, validateSelection } from './games-common.js';
-import { insectBank, INSECT_BANK_VERSION, INSECT_SETTINGS } from './library/insect-sequences.js';
+import { createSession, insectLevelRules, recomputeInsectLevels, shanghaiDayEndForDate } from './games-common.js';
+import {
+  INSECT_BANK_VERSION,
+  insectSignature,
+  nextUnseenInsectSequence,
+} from './library/insect-sequences.js';
+import { recordCompletion } from './rewards.js';
 
 export const INSECT_GAME = 'insect-light';
+export { INSECT_BANK_VERSION, insectLevelRules, insectSignature, recomputeInsectLevels };
 
-export function planInsect({ mode = 'practice', difficulty = 'low', seen = [] } = {}) {
-  validateSelection(mode, difficulty);
-  const exposure = new Set(seen.map(entry => entry.item_id));
-  const sequence = insectBank(difficulty)[mode].find(item => !exposure.has(item.id));
-  return sequence ? {
-    mode, difficulty, sequence, condition: `${mode}-${difficulty}-fixed`,
-    bank_version: INSECT_BANK_VERSION, ...INSECT_SETTINGS[difficulty],
-  } : null;
+export function insectPassThreshold(greenCount) {
+  return Math.ceil((greenCount * 8) / 9);
+}
+
+export function planInsect({
+  mode = 'practice',
+  level = 1,
+  difficulty,
+  seen = [],
+  random,
+  fallbackSeed = null,
+} = {}) {
+  const normalizedMode = mode === 'observation' ? 'observation' : 'practice';
+  const tier = normalizedMode === 'observation'
+    ? 1
+    : (Number.isInteger(level) && level >= 1 ? level : difficulty === 'high' ? 4 : 1);
+  const rules = insectLevelRules(tier, normalizedMode);
+  const sequence = nextUnseenInsectSequence({
+    mode: normalizedMode,
+    level: tier,
+    seen,
+    random,
+    fallbackSeed,
+  });
+  if (!sequence) return null;
+  return {
+    mode: normalizedMode,
+    difficulty: normalizedMode === 'observation' ? 'fixed' : 'daily',
+    level: tier,
+    passed: 0,
+    sequence,
+    condition: normalizedMode === 'observation' ? 'observation-fixed-1800' : `daily-level-${tier}`,
+    bank_version: INSECT_BANK_VERSION,
+    trials: rules.trials,
+    go: rules.go,
+    stop: rules.stop,
+    window_ms: rules.window_ms,
+    gap_ms: rules.gap_ms,
+  };
+}
+
+export function insectSettledAt(row, at) {
+  const dayEnd = row?.started_shanghai_date ? shanghaiDayEndForDate(row.started_shanghai_date) : Infinity;
+  const ceiling = Math.min(at, (row?.deadline ?? Infinity) - 1, dayEnd - 1);
+  return Number.isFinite(row?.started_at) ? Math.max(row.started_at, ceiling) : ceiling;
+}
+
+export function settleExpiredInsect(family, at, { excludeRoundId = null, onEvent = null } = {}) {
+  let changed = false;
+  for (const row of family.protection?.rounds ?? []) {
+    if (row.game !== INSECT_GAME || row.end_reason || !row.deadline || at < row.deadline) continue;
+    if (row.mode === 'observation') continue;
+    if (excludeRoundId && row.round_id === excludeRoundId) continue;
+    changed = true;
+    const recordedLevels = row.snapshot?.levels?.length ? row.snapshot.levels : row.plan?.levels;
+    const recomputed = Array.isArray(recordedLevels) && recordedLevels.length
+      ? recomputeInsectLevels(recordedLevels)
+      : null;
+    const passed = recomputed?.valid
+      ? recomputed.passed
+      : Math.max(
+        Number.isInteger(row.plan?.passed) ? row.plan.passed : 0,
+        Number.isInteger(row.snapshot?.passed) ? row.snapshot.passed : 0,
+      );
+    if (onEvent && row.plan?.sequence) {
+      const session = createInsectLight(row.plan, {
+        roundId: row.round_id,
+        now: () => at,
+        snapshot: row.snapshot,
+        onEvent,
+      });
+      session.interrupt('timeout');
+    }
+    delete row.snapshot;
+    if (row.plan) {
+      row.plan.passed = passed;
+      if (Array.isArray(recordedLevels) && recordedLevels.length) {
+        row.plan.levels = structuredClone(recordedLevels);
+      }
+    }
+    const settledAt = insectSettledAt(row, at);
+    row.end_reason = 'timeout';
+    row.summary = { points: passed };
+    if (passed > 0) recordCompletion(family.rewards, row.round_id, passed, settledAt, INSECT_GAME);
+  }
+  return changed;
+}
+
+function rebuildLegacyResponses(goals, count, hits, falseAlarms) {
+  let gLeft = hits;
+  let rLeft = falseAlarms;
+  let out = '';
+  for (let i = 0; i < count && i < goals.length; i++) {
+    if (goals[i] === 'go') {
+      if (gLeft > 0) { out += 'T'; gLeft--; }
+      else out += 'N';
+    } else if (rLeft > 0) {
+      out += 'T';
+      rLeft--;
+    } else {
+      out += 'N';
+    }
+  }
+  return out;
 }
 
 export function createInsectLight(plan, options = {}) {
-  const session = createSession(INSECT_GAME, plan, options);
+  const currentPlan = structuredClone(plan);
+  const session = createSession(INSECT_GAME, currentPlan, options);
   const now = options.monotonicNow ?? options.now ?? (() => performance.now());
-  let { index, active, nextAt, totals } = structuredClone(options.snapshot ?? {
-    index: 0, active: null, nextAt: 0,
+  const defaults = {
+    phase: 'run',
+    level: currentPlan.level ?? 1,
+    passed: currentPlan.passed ?? 0,
+    index: 0,
+    presented: 0,
+    attempt: 0,
+    interruptions: 0,
+    hits: 0,
+    falseAlarms: 0,
+    responses: '',
+    levels: structuredClone(currentPlan.levels ?? []),
+    active: null,
+    nextAt: 0,
     totals: { go_opportunities: 0, omissions: 0, stop_opportunities: 0, commissions: 0 },
-  });
-  const { sequence, window_ms, gap_ms } = plan;
-  const timing = { presentation_ms: window_ms, response_window_ms: window_ms, gap_ms };
+  };
+  const snapIn = options.snapshot ? structuredClone(options.snapshot) : null;
+  let state = { ...defaults, ...(snapIn ?? {}) };
+  if (snapIn && snapIn.hits == null && state.totals) {
+    state.hits = Math.max(0, state.totals.go_opportunities - state.totals.omissions);
+  }
+  if (snapIn && snapIn.falseAlarms == null && state.totals) {
+    state.falseAlarms = state.totals.commissions;
+  }
+  if (typeof state.responses !== 'string' || state.responses.length !== state.index) {
+    state.responses = rebuildLegacyResponses(
+      currentPlan.sequence?.goals ?? [],
+      state.index,
+      state.hits,
+      state.falseAlarms,
+    );
+  }
+  if (!Array.isArray(state.levels)) state.levels = structuredClone(currentPlan.levels ?? []);
+  if (state.presented == null || state.presented < state.index) state.presented = state.index;
   let ended = false;
-  const emit = (event, fields) => session.emit(event, { item_id: sequence.id, ...fields });
+
+  const currentTiming = () => ({
+    presentation_ms: currentPlan.window_ms,
+    response_window_ms: currentPlan.window_ms,
+    gap_ms: currentPlan.gap_ms,
+  });
+
+  const emit = (event, fields) => session.emit(event, { item_id: currentPlan.sequence.id, ...fields });
+
   function finish(reason, interruptedTrial = null) {
+    if (ended) return;
     ended = true;
+    state.phase = 'done';
+    const points = currentPlan.mode === 'observation' ? 0 : state.passed;
     session.finish(reason, {
-      item_id: sequence.id, ...totals,
+      item_id: currentPlan.sequence.id,
+      level: state.level,
+      passed: state.passed,
+      levels: structuredClone(state.levels),
+      hits: state.hits,
+      false_alarms: state.falseAlarms,
+      points,
+      award_eligible: points > 0,
+      include_in_game_stats: currentPlan.mode !== 'observation',
+      ...state.totals,
       ...(reason === 'completed' ? {} : {
         interrupted_trial: interruptedTrial,
-        unpresented_trials: sequence.goals.length - index,
+        unpresented_trials: currentPlan.sequence.goals.length - state.index,
       }),
     });
   }
+
   function abandonTrial(reason) {
-    if (!active) return false;
+    if (!state.active) return false;
     emit('trial_result', {
-      trial: active.trial, target: active.target, ...timing, effective_opportunity: false,
-      response: active.tapped ? 'tap' : null, outcome: 'interrupted', reaction_ms: null,
+      trial: state.active.trial,
+      target: state.active.target,
+      ...currentTiming(),
+      effective_opportunity: false,
+      response: state.active.tapped ? 'tap' : null,
+      outcome: 'interrupted',
+      reaction_ms: null,
       interruption_reason: reason,
     });
-    active = null;
-    index++;
-    nextAt = now() + gap_ms;
+    state.active = null;
+    state.attempt++;
+    state.interruptions++;
+    state.nextAt = now() + currentPlan.gap_ms;
     return true;
   }
+
   return {
-    snapshot: () => structuredClone({ index, active, nextAt, totals }),
-    get waitRemaining() { return Math.max(0, nextAt - now()); },
+    snapshot: () => structuredClone(state),
+    get plan() { return structuredClone(currentPlan); },
+    get phase() { return state.phase; },
+    get level() { return state.level; },
+    get passed() { return state.passed; },
+    get attempt() { return state.attempt; },
+    get waitRemaining() { return Math.max(0, state.nextAt - now()); },
     get ended() { return ended; },
-    present() {
-      if (ended || index >= sequence.goals.length || active || now() < nextAt) return null;
-      active = { trial: index + 1, target: sequence.goals[index], start: now(), tapped: false, latency: null };
-      emit('trial_presented', { trial: active.trial, target: active.target, ...timing });
-      return active.target;
+    present(openedAt = null) {
+      if (ended || state.phase !== 'run' || state.index >= currentPlan.sequence.goals.length || state.active) return null;
+      const t = openedAt ?? now();
+      if (openedAt == null && t < state.nextAt) return null;
+      state.presented += 1;
+      state.active = {
+        trial: state.presented,
+        target: currentPlan.sequence.goals[state.index],
+        start: t,
+        tapped: false,
+        latency: null,
+      };
+      emit('trial_presented', { trial: state.active.trial, target: state.active.target, ...currentTiming() });
+      return state.active.target;
     },
-    tap(measurable = true) {
-      if (!active || active.tapped) return false;
-      const elapsed = now() - active.start;
-      if (elapsed < 0 || elapsed >= window_ms) return false;
-      active.tapped = true;
-      active.latency = measurable ? Math.round(elapsed) : null;
+    tap(measurable = true, eventTime = null) {
+      if (!state.active || state.active.tapped || state.phase !== 'run') return false;
+      const wall = now();
+      const t = eventTime ?? wall;
+      const elapsed = t - state.active.start;
+      if (elapsed < 0 || elapsed >= currentPlan.window_ms || (eventTime == null && wall >= state.active.start + currentPlan.window_ms)) return false;
+      state.active.tapped = true;
+      state.active.latency = measurable ? Math.round(elapsed) : null;
       return true;
     },
-    closeTrial() {
-      if (!active || now() < active.start + window_ms) return false;
-      const { trial, target, tapped, latency } = active;
+    closeTrial(closedAt = null) {
+      if (!state.active) return false;
+      const t = closedAt ?? now();
+      if (t < state.active.start + currentPlan.window_ms) return false;
+      const { trial, target, tapped, latency } = state.active;
       const go = target === 'go';
-      const late = now() - active.start - window_ms > 100;
+      const late = t - state.active.start - currentPlan.window_ms > 100;
       const outcome = late ? 'invalid_timing' : go ? (tapped ? 'correct' : 'omission') : (tapped ? 'commission' : 'correct');
       if (!late) {
         if (go) {
-          totals.go_opportunities++;
-          if (!tapped) totals.omissions++;
+          state.totals.go_opportunities++;
+          if (tapped) state.hits++;
+          else state.totals.omissions++;
         } else {
-          totals.stop_opportunities++;
-          if (tapped) totals.commissions++;
+          state.totals.stop_opportunities++;
+          if (tapped) {
+            state.falseAlarms++;
+            state.totals.commissions++;
+          }
         }
       }
       emit('trial_result', {
-        trial, target, effective_opportunity: !late, ...timing, response: tapped ? 'tap' : late ? null : 'no_tap',
+        trial,
+        target,
+        effective_opportunity: !late,
+        ...currentTiming(),
+        response: tapped ? 'tap' : late ? null : 'no_tap',
         ...(late ? { interruption_reason: 'response_window_expired' } : {}),
-        outcome, reaction_ms: plan.mode === 'observation' && !late && go && tapped ? latency : null,
+        outcome,
+        reaction_ms: currentPlan.mode === 'observation' && !late && go && tapped ? latency : null,
       });
-      active = null;
-      index++;
-      nextAt = now() + gap_ms;
-      if (index === sequence.goals.length) finish('completed');
+      state.active = null;
+      state.nextAt = now() + currentPlan.gap_ms;
+      if (late) {
+        state.attempt++;
+        state.interruptions++;
+        return true;
+      }
+      state.responses += tapped ? 'T' : 'N';
+      state.index++;
+      state.attempt = 0;
+      if (state.index === currentPlan.sequence.goals.length) {
+        if (currentPlan.mode === 'observation') {
+          finish('completed');
+        } else {
+          const green = currentPlan.sequence.goals.filter(goal => goal === 'go').length;
+          const cleared = state.hits >= insectPassThreshold(green) && state.falseAlarms === 0;
+          if (!Number.isInteger(currentPlan.level) || currentPlan.bank_version !== INSECT_BANK_VERSION) {
+            finish('completed');
+            return true;
+          }
+          state.levels.push({
+            level: state.level,
+            item_id: currentPlan.sequence.id,
+            signature: insectSignature(currentPlan.sequence),
+            responses: state.responses,
+          });
+          currentPlan.levels = structuredClone(state.levels);
+          if (cleared) {
+            state.passed = state.levels.length;
+            currentPlan.passed = state.passed;
+            state.phase = 'passed';
+          } else {
+            finish('completed');
+          }
+        }
+      }
       return true;
     },
-    suspend(reason) {
-      const trial = active?.trial;
-      if (ended || !abandonTrial(reason)) return;
-      if (index === sequence.goals.length) finish('page_hidden', trial);
+    beginNextLevel(nextPlan) {
+      if (ended || state.phase !== 'passed' || !nextPlan?.sequence) return false;
+      const priorLevels = structuredClone(state.levels);
+      Object.assign(currentPlan, structuredClone(nextPlan), {
+        passed: state.passed,
+        levels: priorLevels,
+      });
+      state.level = currentPlan.level;
+      state.index = 0;
+      state.attempt = 0;
+      state.hits = 0;
+      state.falseAlarms = 0;
+      state.responses = '';
+      state.levels = priorLevels;
+      state.active = null;
+      state.nextAt = 0;
+      state.phase = 'run';
+      return true;
+    },
+    suspend(reason = 'page_hidden') {
+      if (ended || state.phase !== 'run') return false;
+      abandonTrial(reason);
+      state.phase = 'paused';
+      return true;
+    },
+    resume() {
+      if (ended || state.phase !== 'paused') return false;
+      state.phase = 'run';
+      state.nextAt = now();
+      return true;
     },
     interrupt(reason = 'manual_exit') {
-      if (ended) return;
-      const interruptedTrial = active?.trial ?? null;
+      if (ended) return false;
+      const interruptedTrial = state.active?.trial ?? null;
       abandonTrial(reason);
       finish(reason, interruptedTrial);
+      return true;
     },
   };
 }

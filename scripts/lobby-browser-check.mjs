@@ -43,7 +43,7 @@ try {
     if (path.startsWith('api/') || path === 'private-client.js') privateRequests.push(path);
     if (!/^[a-z0-9_./-]+$/i.test(path) || path.includes('..')) return route.abort();
     const type = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
-      mp3: 'audio/mpeg' }[path.split('.').at(-1)] ?? 'application/octet-stream';
+      mp3: 'audio/mpeg', svg: 'image/svg+xml' }[path.split('.').at(-1)] ?? 'application/octet-stream';
     try {
       const body = await readFile(new URL('../dist/' + path, import.meta.url));
       return route.fulfill({ contentType: type, body });
@@ -61,7 +61,7 @@ try {
   }, { key, expression });
   const load = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
 
-  assert.equal(await page.locator('#lobby a:visible').count(), 5);
+  assert.equal(await page.locator('#lobby a[href^="#"]:visible').count(), 5);
   await open('sudoku');
   const cell = page.locator('#board .cell:not(.fixed)').first();
   await cell.click();
@@ -121,8 +121,9 @@ try {
   assert.equal((await load()).protection.rounds.filter(row => row.game === 'egg-delivery').length, 1);
   await back();
   await open('insect-light');
-  await start.click();
-  await page.getByRole('button', { name: '点昆虫' }).waitFor();
+  await page.getByRole('button', { name: '今日挑战' }).click();
+  await page.getByRole('button', { name: '开始练习' }).click();
+  await page.locator('.insect-target[data-signal="go"]').waitFor();
   await back();
   assert.equal((await load()).protection.rounds.filter(row => row.game === 'insect-light').length, 0);
   await open('number-detective');

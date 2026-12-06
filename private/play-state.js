@@ -6,6 +6,7 @@ import { LEVELS } from '../dist/puzzles.js';
 import { puzzleForRound } from '../dist/progress.js';
 import { DINO_DAILY_COMPLETE_ROUNDS, DINO_ROUND_POINTS } from '../dist/dino.js';
 import { setGift, setGiftActive, monthKey, weekKey, monthlyProgress, redemptionOffer, redeemGift } from '../dist/rewards.js';
+import { recomputeInsectLevels } from '../dist/games-common.js';
 import { games, id, isUtc, requireThat, shape, shanghaiDate } from './events.js';
 import { flow } from './sql-flow.js';
 
@@ -139,13 +140,33 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     let sudokuPoints = 0;
     for (const entry of earned) {
       const round = nextRounds.get(entry.roundId);
-      requireThat(round?.end_reason === 'completed', 'round_not_completed', 409);
-      const { game } = round;
+      const { game } = round ?? {};
+      if (game === 'insect-light') {
+        requireThat(['completed', 'manual_exit', 'timeout', 'parent_pause'].includes(round?.end_reason), 'round_not_completed', 409);
+      } else {
+        requireThat(round?.end_reason === 'completed', 'round_not_completed', 409);
+      }
       const acceptance = clock();
       const quota = yield limits(profile);
-      requireThat(!quota.games[game].paused, 'game_paused', 409);
-      requireThat(monthKey(entry.at) === monthKey(acceptance) && entry.at <= acceptance + 5000 &&
-        (!round.deadline || acceptance <= round.deadline), 'settlement_expired', 409);
+      if (game === 'insect-light' && (round.end_reason === 'timeout' || round.end_reason === 'parent_pause')) {
+        if (round.end_reason === 'parent_pause') {
+          const before = priorRounds.get(entry.roundId)?.plan;
+          const verified = recomputeInsectLevels(before?.levels);
+          requireThat(verified.valid && verified.passed >= entry.points, 'game_paused', 409);
+        }
+      } else {
+        requireThat(!quota.games[game].paused, 'game_paused', 409);
+      }
+      if (game === 'insect-light') {
+        const settledDay = shanghaiDate(new Date(entry.at).toISOString());
+        requireThat(settledDay === round.started_shanghai_date && entry.at <= acceptance + 5000 &&
+          (!round.started_at || entry.at >= round.started_at) &&
+          (round.end_reason !== 'timeout' || !round.deadline || acceptance >= round.deadline),
+        'settlement_expired', 409);
+      } else {
+        requireThat(monthKey(entry.at) === monthKey(acceptance) && entry.at <= acceptance + 5000 &&
+          (!round.deadline || acceptance <= round.deadline), 'settlement_expired', 409);
+      }
       if (game === 'sudoku') {
         const level = Object.keys(LEVELS).find(key => snapshot.rounds[key]?.id === entry.roundId);
         const board = snapshot.rounds[level];
@@ -164,6 +185,18 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
           !priorRounds.get(entry.roundId)?.end_reason && newDraws.some(([key]) => key === entry.roundId) &&
           last.score === entry.points && entry.points === DINO_ROUND_POINTS &&
           last.base + last.bonus === entry.points && last.credited === true, 'invalid_settlement', 409);
+      } else if (game === 'insect-light') {
+        const check = recomputeInsectLevels(round.plan?.levels, round.item_ids);
+        const startedAt = round.started_at;
+        requireThat(entry.source === 'insect-light' && round.mode !== 'observation' &&
+          !priorRounds.get(entry.roundId)?.end_reason &&
+          !prior.protection.rounds.some(row => row.game === 'insect-light' && row.round_id !== entry.roundId &&
+            row.mode !== 'observation' && row.started_shanghai_date === round.started_shanghai_date &&
+            (row.summary?.points ?? 0) > 0) &&
+          check.valid && check.passed >= 1 && round.plan?.passed === check.passed &&
+          round.summary?.points === check.passed && entry.points === check.passed &&
+          (!Number.isFinite(startedAt) || acceptance >= startedAt + check.minDurationMs),
+        'invalid_settlement', 409);
       } else {
         requireThat(entry.source === game && entry.points === 10 && round.summary?.points === 10, 'invalid_settlement', 409);
       }

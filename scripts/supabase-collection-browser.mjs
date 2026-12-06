@@ -339,8 +339,10 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
       await dino(day, observation);
       // Navigation triggers the normal Dino interruption path.
     } else {
-      await page.locator('#new-game-mode').selectOption(observation ? 'observation' : 'practice');
-      await page.locator('#new-game-options button').click();
+      if (game !== 'insect-light') {
+        await page.locator('#new-game-mode').selectOption(observation ? 'observation' : 'practice');
+        await page.locator('#new-game-options button').click();
+      }
       const body = page.locator('#new-game-play');
       if (game === 'egg-delivery') {
         const left = button(body, '← 向左');
@@ -348,13 +350,28 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
         const egg = (await state()).protection.rounds.findLast(row => row.game === game);
         for (const step of egg.plan.route.steps) await button(body, direction[step]).click();
       } else if (game === 'insect-light') {
-        await button(body, '点昆虫').click();
-        await button(body, '我会等一等').click();
-        await button(body, '开始正式一局').click();
-        await body.locator('[data-signal=go]').waitFor();
-        await button(body, '点昆虫').dispatchEvent('click');
+        if (observation) {
+          await button(body, '家长观察').click();
+          await button(body, '进入观察').click();
+        } else {
+          await button(body, '今日挑战').click();
+          if (await button(body, '开始练习').isVisible()) {
+            await button(body, '开始练习').click();
+            await body.locator('.insect-target[data-signal="go"][data-live]').waitFor();
+            await body.locator('.insect-target').click();
+            await button(body, '练习等一等').click();
+            await body.locator('.insect-target[data-signal="stop"][data-live]').waitFor();
+            await button(body, '回到今日挑战').click();
+            await button(body, '今日挑战').click();
+          }
+        }
+        await button(body, '开始').click();
+        await body.locator('.insect-target[data-signal="go"][data-live]').waitFor();
+        await body.locator('.insect-target').dispatchEvent('click');
         await waitForRow(day, game, mode, row => row.event_type === 'answer' && row.details.clicked && row.details.opportunity);
-        await button(body, '结束本局').click();
+        await button(body, '暂停').click();
+        await button(body, observation ? '结束这次' : '结束今天').click();
+        await body.locator('dialog.insect-sheet').getByRole('button', { name: observation ? '结束这次' : '结束并结算', exact: true }).click();
       } else {
         await body.locator('h3').waitFor();
         const detective = (await state()).protection.rounds.findLast(row => row.game === game);
