@@ -21,11 +21,11 @@ const assignmentInsert = `INSERT INTO observation_assignments
 const jsonColumns = ['response', 'hint', 'feedback', 'details'];
 
 export function createStore(sqlSession, clock, { production = false, retentionDays = production ? null : 14, initializeParent,
-  accountSync = false, manageRetentionPolicy = true } = {}) {
+  accountSync = false, manageRetentionPolicy = true, allowCollection = true } = {}) {
   if (retentionDays !== null && (!Number.isInteger(retentionDays) || retentionDays < 8 || retentionDays > 365)) {
     throw new Error("Retention must be an explicitly approved integer from 8 to 365 days");
   }
-  const collectionEnabled = retentionDays !== null;
+  const collectionEnabled = allowCollection && retentionDays !== null;
   const { get, all, run, transaction } = sqlSession;
   const now = () => iso(clock());
   const postgres = sqlSession.driver === 'postgres';
@@ -38,6 +38,8 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
   const approvedDays = flow(function* approvedDays() {
     return (yield get('SELECT approved_days FROM retention_policy WHERE singleton = 1'))?.approved_days ?? null;
   });
+  const roundExpired = (round, at) => retentionDays !== null &&
+    round.started_at_utc < iso(at - retentionDays * dayMs);
   const pruneRounds = flow(function* pruneRounds(days) {
     if (days !== null) yield run('DELETE FROM rounds WHERE started_at_utc < ?', iso(clock() - days * dayMs));
   });
@@ -375,7 +377,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       if (!session.account) yield checkGameConsent(session);
       const round = (yield get('SELECT * FROM rounds WHERE profile_id = ? AND round_id = ? AND epoch = ?',
         session.profile_id, roundId, session.epoch));
-      if (!round && session.account) {
+      if (session.account && (!round || roundExpired(round, clock()))) {
         const saved = yield get('SELECT * FROM play_rounds WHERE profile_id = ? AND round_id = ?', session.profile_id, roundId);
         requireThat(saved, 'round_not_found', 404);
         return { round_id: roundId, game: saved.game, mode: 'play', deadline_utc: saved.deadline_utc,
@@ -465,7 +467,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     requireThat(id(event?.round_id));
     const round = (yield get(`SELECT r.* FROM rounds r JOIN session_rounds s USING (profile_id, round_id)
       WHERE s.token_hash = ? AND r.round_id = ? AND r.epoch = ?`, session.token_hash, event.round_id, session.epoch));
-    requireThat(round, 'round_not_found', 404);
+    requireThat(round && !roundExpired(round, Date.parse(received)), 'round_not_found', 404);
     const accepted = session.account && (yield get('SELECT seq FROM events WHERE profile_id = ? AND event_id = ?',
       session.profile_id, event.event_id ?? ''));
     // Each device retains its own event IDs and ordering. The account stream

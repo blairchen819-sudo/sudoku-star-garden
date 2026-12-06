@@ -71,3 +71,38 @@ test('an isolated pre-deletion SQLite snapshot can revive both data and an unexp
     restored.db.close();
   }
 });
+
+test('account replay cannot append to an expired round before or after the sweep', t => {
+  const started = Date.parse('2026-12-05T14:00:00Z');
+  let now = started;
+  const store = openStore(':memory:', () => now, { accountSync: true, retentionDays: 8 });
+  t.after(() => store.close());
+  const { profile } = store.createFamily(credentials.username, credentials.password);
+  const parent = () => store.auth(store.login(credentials).token, 'parent');
+  store.consent(parent(), profile, { enabled: true });
+  const game = () => store.auth(store.accountSession(parent(), profile).token, 'game');
+  const first = game();
+  const observation = store.start(first, { game: 'dino-ten', mode: 'observation',
+    round_id: 'old-observation', signature: '1+2+3+4+5+6+7' });
+  const ordinary = store.start(first, { game: 'sudoku', mode: 'play', round_id: 'old-play' });
+  const event = { round_id: observation.round_id, event_id: 'boundary-event', seq: 1,
+    phase: 'formal', category: 'observation', bank_version: 'fixture-v1', schema_version: 1, event_type: 'start',
+    item_id: 'fixture-item', condition: 'fixture-condition', frozen_ref: 'fixture-ref', presentation_order: 1 };
+
+  now = started + 8 * dayMs;
+  const replay = game();
+  store.attach(replay, observation.round_id);
+  assert.equal(store.submit(replay, [event])[0].duplicate, false);
+  now += 1;
+  const offlineEvent = { ...event, event_id: 'offline-event', seq: 2 };
+  assert.throws(() => store.attach(replay, observation.round_id), { status: 404, message: 'round_not_found' });
+  assert.throws(() => store.submit(replay, [offlineEvent]), { status: 404, message: 'round_not_found' });
+  assert.equal(store.attach(replay, ordinary.round_id).collect, false);
+  assert.equal(count(store, 'events', profile), 1);
+
+  store.prune();
+  assert.throws(() => store.submit(replay, [offlineEvent]), { status: 404, message: 'round_not_found' });
+  assert.equal(count(store, 'events', profile), 0);
+  assert.equal(count(store, 'dino_observation_seen', profile), 1);
+  assert.equal(count(store, 'play_rounds', profile), 1);
+});

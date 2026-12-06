@@ -105,11 +105,11 @@ async function usingStore<T>(clock: () => number, work: (store: FamilyStore, sql
       all: async (statement: string, ...params: unknown[]) => (await query(statement, params)).rows,
       run: async (statement: string, ...params: unknown[]) => ({ changes: (await query(statement, params)).rowCount }),
     };
-    const retentionDays = clock !== Date.now || Deno.env.get("SUDOKU_COLLECTION_ENABLED") === "1"
-      ? (await sql.get<{ approved_days: number }>("SELECT approved_days FROM retention_policy WHERE singleton = 1"))?.approved_days ?? null
-      : null;
+    const retentionDays = (await sql.get<{ approved_days: number }>(
+      "SELECT approved_days FROM retention_policy WHERE singleton = 1"))?.approved_days ?? null;
+    const allowCollection = clock !== Date.now || Deno.env.get("SUDOKU_COLLECTION_ENABLED") === "1";
     const store = await createStore(sql, clock, { accountSync: true, production: !local,
-      manageRetentionPolicy: false, retentionDays });
+      manageRetentionPolicy: false, allowCollection, retentionDays });
     const result = await work(store, sql);
     await client.query("COMMIT");
     return result;
