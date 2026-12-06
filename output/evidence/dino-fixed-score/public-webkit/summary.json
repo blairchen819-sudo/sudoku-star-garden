@@ -1,0 +1,42 @@
+{
+  "engine": "webkit",
+  "passes": [
+    "lobby and rules state 10 questions for a fixed 5 points; no speed points anywhere",
+    "a correct answer, a reordered repeat and a wrong sum add no points; repeat and wrong keep the question",
+    "two-card fast round (0.4 s per answer): balance 0 through question 9 and the first answer of 10, then +5, one card, 2/3 left",
+    "three-card slow round (answers at 19.999 s), split over two tabs with a reload: exactly +5 and one more card, 1/3 left",
+    "reloading both tabs after settlement books nothing again",
+    "three consecutive 20 s timeouts (one reload between): 0 points, no card, quota stays 1/3 and restart is enabled at once",
+    "old profile: history (Sudoku 900, Dino 280, redemption, card) unchanged; a round resumed with 165 old points settles once at 5 (balance 1080 → 1085)",
+    "installed previous build under the Sites credits redirect: the first reload installs cache v16 (1.2 s, v14 removed), the next load shows the 5-point rules",
+    "a round started in a tab still running the previous build and finished in a current tab books 5 once; the old tab adds nothing and reloads into the new rule",
+    "an unrefreshed previous-build tab that completes a round itself books it once (300, old rule); the current tab adds no 5 and no card"
+  ],
+  "problems": [],
+  "notes": [
+    "Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy.",
+    "Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy.",
+    "Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy.",
+    "Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy.",
+    "Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy.",
+    "Refused to connect to http://127.0.0.1:59072/media/dino/triceratops.webp because it does not appear in the connect-src directive of the Content Security Policy.",
+    "Failed to load resource: Blocked by Content Security Policy.",
+    "Refused to connect to http://127.0.0.1:59072/media/dino/triceratops.webp because it does not appear in the connect-src directive of the Content Security Policy.",
+    "Failed to load resource: Blocked by Content Security Policy.",
+    "Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy.",
+    "installed v14 public cache under the credits 307 redirect: first reload still the previous build; v16 active 1.2 s later (caches star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:59072/); the next load shows the new rules",
+    "Refused to connect to http://127.0.0.1:59072/media/dino/allosaurus.webp because it does not appear in the connect-src directive of the Content Security Policy.",
+    "Failed to load resource: Blocked by Content Security Policy.",
+    "Refused to connect to http://127.0.0.1:59072/media/dino/allosaurus.webp because it does not appear in the connect-src directive of the Content Security Policy.",
+    "Failed to load resource: Blocked by Content Security Policy.",
+    "Refused to connect to http://127.0.0.1:59072/media/dino/allosaurus.webp because it does not appear in the connect-src directive of the Content Security Policy.",
+    "Failed to load resource: Blocked by Content Security Policy.",
+    "Refused to connect to http://127.0.0.1:59072/media/dino/apatosaurus.webp because it does not appear in the connect-src directive of the Content Security Policy.",
+    "Failed to load resource: Blocked by Content Security Policy.",
+    "Refused to connect to http://127.0.0.1:59072/media/dino/apatosaurus.webp because it does not appear in the connect-src directive of the Content Security Policy.",
+    "Failed to load resource: Blocked by Content Security Policy.",
+    "Refused to connect to http://127.0.0.1:59072/media/dino/apatosaurus.webp because it does not appear in the connect-src directive of the Content Security Policy.",
+    "Failed to load resource: Blocked by Content Security Policy.",
+    "unrefreshed previous-build tab completed its own round with 300 points (old rule); the current tab booked nothing extra"
+  ]
+}

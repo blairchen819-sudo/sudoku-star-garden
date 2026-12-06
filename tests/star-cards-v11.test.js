@@ -105,7 +105,8 @@ test('private shell, Edge bundle and family modules do not load the album', () =
   assert.match(game, /function retryOwedStars\(\) \{\n  if \(!stars \|\| !hasPendingStars\(\)\) return;\n  if \(!starSeedIsAuthoritative\) void ensureStarSeed\(\);/);
   assert.equal(game.match(/resolveStarSeed\(/g).length, 2);
   const privateCode = [...walk(new URL('../private/', import.meta.url)), ...walk(new URL('../supabase/', import.meta.url))]
-    .filter(url => /\.(js|ts|sql|html)$/.test(url.pathname));
+    // Staged Edge copies are checked by scripts/edge-artifact-check.mjs against what the function loads.
+    .filter(url => /\.(js|ts|sql|html)$/.test(url.pathname) && !url.pathname.includes('/supabase/functions/_generated/'));
   assert.ok(privateCode.length > 10);
   for (const url of privateCode) {
     assert.doesNotMatch(readFileSync(url, 'utf8'), /constellation|star-album|star-view|star-cards|star-seed/i, url.pathname);

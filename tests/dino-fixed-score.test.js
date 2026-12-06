@@ -51,11 +51,11 @@ function clearAt(game, offset) {
   assert.equal(submit(game, second, question.dealtAt + offset), null);
 }
 
-for (const count of [2, 3]) {
+for (const variant of ['classic', 'extended']) for (const count of [2, 3]) {
   for (const [pace, offset] of [['fast', 400], ['slow', Q - 1]]) {
-    test(`${count}-card ${pace} round: nothing before the 10th question, then exactly 5 points, one card and one slot`, () => {
+    test(`${variant} ${count}-card ${pace} round: nothing before the 10th question, then exactly 5 points, one card and one slot`, () => {
       const game = fresh();
-      assert.equal(startDino(game.dino, count, at, `dino:fixed-${count}-${pace}`, rolls()), null);
+      assert.equal(startDino(game.dino, count, at, `dino:fixed-${count}-${pace}`, rolls(), variant), null);
       for (let step = 0; step < 9; step += 1) clearAt(game, offset);
       const run = game.dino.run;
       assert.equal(run.questions.length, 10);
@@ -149,13 +149,30 @@ test('a round resumed from the speed-scoring build settles once at 5 points', ()
   assert.deepEqual(game.dino.album, settled.dino.album);
 });
 
-test('a completion already booked by an older tab is not booked again', () => {
+test('a completion already booked by an older tab is not booked, drawn or counted again', () => {
   const game = fresh();
   startDino(game.dino, 2, at, 'dino:fixed-old-tab', rolls());
   for (let step = 0; step < 9; step += 1) clearAt(game, 900);
   recordCompletion(game.rewards, 'dino:fixed-old-tab', 250, at + 9000, 'dino');
   clearAt(game, 900);
   assert.deepEqual(completions(game).map(entry => entry.points), [250]);
+  assert.deepEqual([game.dino.last.reason, game.dino.last.credited, game.dino.last.score, game.dino.last.draw],
+    ['completed', false, 250, null]);
+  assert.equal(draws(game), 0);
+  assert.equal(allowance(game.dino, game.dino.last.at).completes, 3);
+});
+
+test('a settlement call before every question is cleared ends the round without credit', () => {
+  const game = fresh();
+  startDino(game.dino, 3, at, 'dino:fixed-early-call', rolls());
+  for (let step = 0; step < 9; step += 1) clearAt(game, 900);
+  const before = game.dino.run.questions[8].dealtAt + 1000;
+  assert.equal(finishDino(game, before, 'completed', rolls()), true);
+  assert.deepEqual([game.dino.last.reason, game.dino.last.completed, game.dino.last.score, game.dino.last.credited,
+    game.dino.last.draw], ['ended', 9, 0, false, null]);
+  assert.equal(earned(game, before), 0);
+  assert.equal(draws(game), 0);
+  assert.equal(allowance(game.dino, before).completes, 3);
 });
 
 // Family account: the server is the source of record for the shared ledger.
@@ -226,15 +243,50 @@ test('family server books 5 once; a speed-scored settlement from an unrefreshed 
   assert.equal(collectedCount(saved.snapshot.dino.album), 1);
 });
 
+// What the family server keeps after a refused write: nothing booked, drawn or spent.
+function unchanged(store, session, shared, first, quota) {
+  const saved = store.accountRead(session);
+  assert.equal(saved.revision, shared.revision);
+  assert.equal(monthlyProgress(saved.snapshot.rewards, first).earned, 0);
+  assert.equal(collectedCount(saved.snapshot.dino.album), 0);
+  assert.equal(saved.snapshot.protection.rounds.filter(row => row.end_reason === 'completed').length, 0);
+  assert.equal(saved.snapshot.dino.last, shared.snapshot.dino.last);
+  assert.deepEqual(store.gameLimits(session).games['dino-ten'].remaining, quota);
+}
+
+test('family server refuses a settlement that is not one whole round with its own card', async t => {
+  const { store, b, first, shared, game } = await accountRound(t, 'synthetic-dino-forged');
+  const quota = store.gameLimits(b).games['dino-ten'].remaining;
+  // Never answered: a hand-made summary claiming ten questions and 5 points without a draw.
+  const forged = structuredClone(game);
+  recordCompletion(forged.rewards, 'synthetic-dino-forged', 5, first, 'dino');
+  forged.dino.last = { id: 'synthetic-dino-forged', score: 5, base: 5, bonus: 0, issued: 1, completed: 10, at: first,
+    reason: 'ended', feedback: null, count: 2, draw: null, credited: true, variant: 'classic' };
+  forged.dino.run = null;
+  forged.protection.rounds[0].end_reason = 'completed';
+  for (const [index, variant] of [{}, { reason: 'completed' }, { reason: 'completed', issued: 10 }].entries()) {
+    const attempt = structuredClone(forged);
+    Object.assign(attempt.dino.last, variant);
+    assert.throws(() => store.accountWrite(b, { operation_id: 'forged-' + index, revision: shared.revision,
+      snapshot: attempt }), { status: 409, message: 'invalid_settlement' });
+    unchanged(store, b, shared, first, quota);
+  }
+});
+
 test('family server refuses 5 points before the tenth question and accepts a resumed older round at 5', async t => {
   const { store, b, first, shared, game, play } = await accountRound(t, 'synthetic-dino-resumed');
+  const quota = store.gameLimits(b).games['dino-ten'].remaining;
   for (let step = 0; step < 9; step += 1) play(step);
+  // An older page that settles after nine questions books a completion the round never reached.
   const early = structuredClone(game);
   finishDino(early, first, 'completed');
+  assert.deepEqual([early.dino.last.reason, early.dino.last.completed, early.dino.last.credited], ['ended', 9, false]);
+  recordCompletion(early.rewards, early.dino.last.id, 5, first, 'dino');
+  Object.assign(early.dino.last, { reason: 'completed', score: 5, base: 5, credited: true });
   early.protection.rounds[0].end_reason = 'completed';
-  assert.equal(early.dino.last.completed, 9);
   assert.throws(() => store.accountWrite(b, { operation_id: 'early', revision: shared.revision, snapshot: early }),
-    { status: 409 });
+    { status: 409, message: 'invalid_settlement' });
+  unchanged(store, b, shared, first, quota);
 
   Object.assign(game.dino.run, { score: 230, base: 180, bonus: 50 });
   play(9);

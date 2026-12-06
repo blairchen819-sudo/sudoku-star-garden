@@ -1,0 +1,12 @@
+Testing chromium with origin unavailable + browser offline (static 200)
+{ controller: undefined, registrations: [], caches: [] }
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+page.waitForFunction: Timeout 8000ms exceeded.
+  log: [],
+  name: 'TimeoutError'
+}
+
+Node.js v22.23.1

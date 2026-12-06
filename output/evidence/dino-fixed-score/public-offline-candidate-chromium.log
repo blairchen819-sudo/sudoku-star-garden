@@ -1,0 +1,15 @@
+Testing chromium with origin unavailable + browser offline (static 200)
+{ controller: undefined, registrations: [], caches: [] }
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+page.waitForFunction: Timeout 8000ms exceeded.
+    at waitForCache (/Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Dino-Fixed-Score-1206/scripts/public-offline-browser.mjs:118:16)
+    at /Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Dino-Fixed-Score-1206/scripts/public-offline-browser.mjs:280:11 {
+  log: [],
+  name: 'TimeoutError'
+}
+
+Node.js v22.23.1
+exit=1

@@ -1,4 +1,4 @@
-const OFFLINE_MANIFEST = {"version":"c27a6469e109d2ea518a6cb2f794e76cab982325a3376c81c573b5020299aebf","paths":["/play/","/family-config.js","/family-play.js","/client.js","/events.js","/game-link.js","/account-sync.js","/sudoku-observation.js","/public-game-login.js","/play/account-evidence.js","/play/style.css","/play/game.js","/play/games-common.js","/play/lobby-host.js","/play/family.js","/play/progress.js","/play/puzzles.js","/play/library.js","/play/rewards.js","/play/reward-view.js","/play/dino.js","/play/dino-view.js","/play/dino-album.js","/play/egg-delivery.js","/play/egg-delivery-view.js","/play/insect-light.js","/play/insect-light-view.js","/play/number-detective.js","/play/number-detective-view.js","/play/library/manifest.js","/play/library/membership.js","/play/library/membership6-new.js","/play/library/warmup.js","/play/library/easy.js","/play/library/medium.js","/play/library/hard.js","/play/library/easy6.js","/play/library/medium6.js","/play/library/hard6.js","/play/library/easy6-new.js","/play/library/medium6-new.js","/play/library/hard6-new.js","/play/library/dino-two.js","/play/library/dino-three.js","/play/library/dino-wide.js","/play/library/dino-two-ext.js","/play/library/dino-three-ext.js","/play/library/dino-two-observe.js","/play/library/dino-three-observe.js","/play/library/egg-routes.js","/play/library/insect-sequences.js","/play/library/detective-questions.js"]};
+const OFFLINE_MANIFEST = {"version":"a014d32ba9e10ee1af94e957aac798eed6e88e2a16dc5283c584d4ebd8f05b07","paths":["/play/","/family-config.js","/family-play.js","/client.js","/events.js","/game-link.js","/account-sync.js","/sudoku-observation.js","/public-game-login.js","/play/account-evidence.js","/play/style.css","/play/game.js","/play/games-common.js","/play/lobby-host.js","/play/family.js","/play/progress.js","/play/puzzles.js","/play/library.js","/play/rewards.js","/play/reward-view.js","/play/dino.js","/play/dino-view.js","/play/dino-album.js","/play/egg-delivery.js","/play/egg-delivery-view.js","/play/insect-light.js","/play/insect-light-view.js","/play/number-detective.js","/play/number-detective-view.js","/play/library/manifest.js","/play/library/membership.js","/play/library/membership6-new.js","/play/library/warmup.js","/play/library/easy.js","/play/library/medium.js","/play/library/hard.js","/play/library/easy6.js","/play/library/medium6.js","/play/library/hard6.js","/play/library/easy6-new.js","/play/library/medium6-new.js","/play/library/hard6-new.js","/play/library/dino-two.js","/play/library/dino-three.js","/play/library/dino-wide.js","/play/library/dino-two-ext.js","/play/library/dino-three-ext.js","/play/library/dino-two-observe.js","/play/library/dino-three-observe.js","/play/library/egg-routes.js","/play/library/insect-sequences.js","/play/library/detective-questions.js"]};
 // The server injects the content version and exact static manifest.
 const { version, paths } = OFFLINE_MANIFEST;
 const prefix = 'star-garden-private-shell:';
@@ -11,14 +11,21 @@ self.addEventListener('install', event => {
     await cache.addAll(paths.map(path => new Request(path, {
       cache: 'reload', credentials: 'omit', redirect: 'error',
     })));
+    await self.skipWaiting();
   })());
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(key => key.startsWith(prefix) && key !== cacheName).map(key => caches.delete(key)));
+    const older = keys.filter(key => key.startsWith(prefix) && key !== cacheName);
+    await Promise.all(older.map(key => caches.delete(key)));
     await self.clients.claim();
+    // The Edge only accepts settlements made under the current rules, so pages
+    // loaded from an older shell reload once; first installs leave pages alone.
+    if (!older.length) return;
+    // Not awaited: the reload is a fetch that waits for this worker to activate.
+    for (const page of await self.clients.matchAll({ type: 'window' })) page.navigate(page.url).catch(() => null);
   })());
 });
 

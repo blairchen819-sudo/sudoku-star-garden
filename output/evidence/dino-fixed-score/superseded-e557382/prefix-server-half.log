@@ -1,0 +1,15 @@
+server-half=v9 play-state
+ok 1 - 2-card fast round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 2 - 2-card slow round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 3 - 3-card fast round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 4 - 3-card slow round: nothing before the 10th question, then exactly 5 points, one card and one slot
+ok 5 - wrong sums, reordered and same-number repeats never add points or advance
+ok 6 - a 20-second timeout scores 0, draws nothing, keeps the slot and allows an immediate restart
+ok 7 - observation and early end never credit
+ok 8 - a round resumed from the speed-scoring build settles once at 5 points
+ok 9 - a completion already booked by an older tab is not booked again
+not ok 10 - family server books 5 once; a speed-scored settlement from an unrefreshed page is refused
+  error: 'Missing expected exception.'
+ok 11 - family server refuses 5 points before the tenth question and accepts a resumed older round at 5
+# pass 10
+# fail 1

@@ -9,6 +9,10 @@ import { monthlyProgress } from '../dist/rewards.js';
 
 const at = Date.parse('2026-12-31T15:59:55Z');
 const fresh = () => readFamily(null, true);
+// Mark all ten questions cleared; only a full round settles as completed.
+const clearRound = run => {
+  run.questions = Array.from({ length: 10 }, (_, index) => ({ ...run.questions[0], answers: ['1+9', '2+8'], dealtAt: run.questions[0].dealtAt + index }));
+};
 
 test('shared and exclusive pools are fixed 15+15 with stable IDs', () => {
   assert.equal(DINO_CARD_POOL.shared.length, 15);
@@ -56,7 +60,7 @@ test('completed settlement draw is atomic and idempotent for the same run id', (
   assert.equal(game.dino.last.draw, null);
 
   startDino(game.dino, 2, at + 100, 'dino:draw-once', [0, 1, 2, 3, 4, 5, 6]);
-  currentQuestion(game.dino.run).answers = ['1+9'];
+  clearRound(game.dino.run);
   assert.equal(finishDino(game, at + 150, 'completed', [0]), true);
   const first = structuredClone(game.dino.last.draw);
   assert.equal(first.id, DINO_CARD_POOL.shared[0]);
@@ -74,7 +78,7 @@ test('completed settlement draw is atomic and idempotent for the same run id', (
   assert.equal(game.dino.album.counts[first.id], 1);
 
   startDino(game.dino, 2, at + 300, 'dino:draw-twice', [1, 2, 3, 4, 5, 6, 7]);
-  currentQuestion(game.dino.run).answers = ['2+8'];
+  clearRound(game.dino.run);
   assert.equal(finishDino(game, at + 400, 'completed', [0]), true);
   assert.equal(game.dino.last.draw.id, first.id);
   assert.equal(game.dino.last.draw.first, false);

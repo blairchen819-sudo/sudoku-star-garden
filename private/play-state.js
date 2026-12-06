@@ -123,8 +123,8 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       const round = nextRounds.get(key);
       const last = snapshot.dino.last;
       requireThat(round?.game === 'dino-ten' && round.end_reason === 'completed' && !priorRounds.get(key)?.end_reason &&
-        last?.id === key && last.completed === 10 && last.reason === 'completed' && equal(last.draw, draw),
-      'invalid_dino_draw', 409);
+        last?.id === key && last.completed === 10 && last.reason === 'completed' && equal(last.draw, draw) &&
+        earned.some(entry => entry.roundId === key), 'invalid_dino_draw', 409);
       const accepted = clock();
       const quota = yield limits(profile);
       requireThat(!quota.games['dino-ten'].paused && (!round.deadline || accepted <= round.deadline), 'settlement_expired', 409);
@@ -157,9 +157,11 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         sudokuPoints += entry.points;
       } else if (game === 'dino-ten') {
         const last = snapshot.dino.last;
-        // Every newly settled normal round credits the fixed amount, including rounds
-        // resumed from an older build; pages still running the speed rule must reload.
-        requireThat(entry.source === 'dino' && last?.id === entry.roundId && last.completed === 10 &&
+        // A settlement is one whole normal round ended in this write: ten cleared
+        // questions, its own new card draw and a single fixed-amount entry.
+        requireThat(entry.source === 'dino' && last?.id === entry.roundId && last.reason === 'completed' &&
+          last.issued === 10 && last.completed === 10 && last.variant !== 'observation' &&
+          !priorRounds.get(entry.roundId)?.end_reason && newDraws.some(([key]) => key === entry.roundId) &&
           last.score === entry.points && entry.points === DINO_ROUND_POINTS &&
           last.base + last.bonus === entry.points && last.credited === true, 'invalid_settlement', 409);
       } else {

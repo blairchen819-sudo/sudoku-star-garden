@@ -29,9 +29,13 @@ const passes = [];
 const BASELINE_CSP = /^Connecting to '[^']+\/media\/dino\/[a-z]+\.webp' violates the following Content Security Policy directive: "connect-src 'none'"|^Refused to connect to \S+\/media\/dino\/[a-z]+\.webp because it does not appear in the connect-src directive|^Failed to load resource: Blocked by Content Security Policy\.$/;
 
 let serveOld = false;
+let canonicalCredits = true;
 const server = createServer(async (req, res) => {
-  const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname).slice(1) || 'index.html';
+  let path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname).slice(1) || 'index.html';
   if (path.split('/').includes('..')) return res.writeHead(404).end();
+  // Sites serves .html pages at their canonical extensionless URL.
+  if (canonicalCredits && path === 'media/constellations/credits.html') return res.writeHead(307, { Location: '/media/constellations/credits' }).end();
+  if (path === 'media/constellations/credits') path += '.html';
   try {
     const body = await readFile(new URL(path, serveOld ? oldDist : dist));
     res.writeHead(200, { 'Content-Type': types[path.split('.').at(-1)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
@@ -304,6 +308,44 @@ await oldContext.close();
 
 // --- Previous build still open in one tab, current build in another ---
 if (oldDist) {
+  // Previous build (cache v14) installed while credits answered 200, then updated
+  // under Sites' canonical credits redirect, which the v14 worker cannot follow.
+  const upgrade = await open({ workers: 'allow' });
+  serveOld = true;
+  canonicalCredits = false;
+  const installed = await upgrade.newPage();
+  await installed.goto(url, { waitUntil: 'domcontentloaded' });
+  const cacheNames = page => page.evaluate(async () => (await caches.keys()).filter(name => name.startsWith('star-garden-offline-')));
+  const until = async (check, label) => {
+    for (const stop = Date.now() + 30_000; ; await installed.waitForTimeout(200)) {
+      if (await check().catch(() => false)) return;
+      if (Date.now() > stop) throw new Error(label + ' timed out: ' + (await cacheNames(installed).catch(() => [])).join());
+    }
+  };
+  await until(async () => (await installed.evaluate(() => Boolean(navigator.serviceWorker.controller))) &&
+    (await cacheNames(installed)).some(name => name.startsWith('star-garden-offline-v14-')), 'v14 install');
+  assert.doesNotMatch(await installed.content(), /结算时得 5 分/);
+  serveOld = false;
+  canonicalCredits = true;
+  // The first load after the release is still answered by the installed v14 worker;
+  // it fetches v16 in the background and the next load uses it.
+  await installed.reload({ waitUntil: 'domcontentloaded' });
+  const firstLoad = /结算时得 5 分/.test(await installed.content());
+  const started = Date.now();
+  await until(async () => {
+    const names = await cacheNames(installed);
+    return names.length === 1 && names[0].startsWith('star-garden-offline-v16-dino-fixed-score:');
+  }, 'v16 activation');
+  const activation = ((Date.now() - started) / 1000).toFixed(1);
+  const after = await cacheNames(installed);
+  await installed.reload({ waitUntil: 'domcontentloaded' });
+  assert.match(await installed.content(), /结算时得 5 分/);
+  await installed.reload({ waitUntil: 'domcontentloaded' });
+  assert.match(await installed.content(), /结算时得 5 分/);
+  notes.push(`installed v14 public cache under the credits 307 redirect: first reload ${firstLoad ? 'already new' : 'still the previous build'}; v16 active ${activation} s later (caches ${after.join(',')}); the next load shows the new rules`);
+  pass(`installed previous build under the Sites credits redirect: the first reload installs cache v16 (${activation} s, v14 removed), the next load shows the 5-point rules`);
+  await upgrade.close();
+
   const cross = await open();
   serveOld = true;
   const stale = await dinoPage(cross);

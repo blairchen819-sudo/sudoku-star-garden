@@ -359,25 +359,28 @@ export function finishDino(game, at, reason, rolls) {
   // never post redeemable points or spend a daily complete slot. A round resumed
   // from an older build settles at the fixed amount whatever it accrued before.
   const observation = run.variant === 'observation';
-  const eligible = reason === 'completed' && !observation;
-  const credited = eligible;
-  const score = eligible ? DINO_ROUND_POINTS : 0;
-  if (credited) recordCompletion(rewards, id, score, at, 'dino');
+  const outcome = reason === 'completed' && completedQuestionCount(run) < dinoRoundLength(run) ? 'ended' : reason;
+  const eligible = outcome === 'completed' && !observation;
+  // A round another tab already booked is not booked, drawn or counted again here.
+  const booked = Object.values(rewards.months).flatMap(month => month.completions).find(entry => entry.roundId === id);
+  const credited = eligible && !booked && recordCompletion(rewards, id, DINO_ROUND_POINTS, at, 'dino');
+  const score = credited ? DINO_ROUND_POINTS : eligible && booked ? booked.points : 0;
   dino.album = normalizeAlbum(dino.album);
-  const draw = eligible ? settleDraw(dino, id, count, reason, rolls) : null;
-  if (eligible) {
+  const draw = credited ? settleDraw(dino, id, count, outcome, rolls)
+    : eligible && dino.album.draws[id] ? { ...dino.album.draws[id] } : null;
+  if (credited) {
     const usage = normalizeUsage(dino.usage, dayKey(at));
     usage.completes += 1;
     dino.usage = usage;
   }
   observationEvent(run, currentQuestion(run), at, {
     event_type: 'end',
-    end_reason: reason === 'completed' ? 'completed' : reason === 'time' ? 'timeout' : 'manual',
-    ...(reason === 'completed' ? {} : { outcome: 'interrupted' }),
+    end_reason: outcome === 'completed' ? 'completed' : outcome === 'time' ? 'timeout' : 'manual',
+    ...(outcome === 'completed' ? {} : { outcome: 'interrupted' }),
   });
   dino.last = {
     id, score, base: score, bonus: 0, issued: questions.length, completed: completedQuestionCount(run),
-    at, reason, feedback, count, draw, credited, variant: run.variant ?? 'classic',
+    at, reason: outcome, feedback, count, draw, credited, variant: run.variant ?? 'classic',
     ...(dinoQuestionTimed(run) ? { questionMs: run.questionMs } : {}),
     ...(observation ? { observationEvents: run.observationEvents } : {}),
   };

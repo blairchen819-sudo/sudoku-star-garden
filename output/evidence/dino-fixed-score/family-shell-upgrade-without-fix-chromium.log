@@ -1,0 +1,8 @@
+PASS chromium · released 4649e65 shell installed and controlling two /play/ tabs (old rules text)
+file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Dino-Fixed-Score-1206/scripts/family-shell-upgrade-browser.mjs:73
+      if (Date.now() > until) throw new Error('timed out: ' + JSON.stringify(await shell(page).catch(() => null)));
+                                    ^
+
+Error: timed out: {"controller":"http://localhost:55453/play/offline-worker.js","caches":["star-garden-private-shell:004904be1d2cbe23b4c035ae04632091504c3ae6e412590638cd2fe48d78f8d9","star-garden-private-shell:d4456a4c37436e353721e2660583016fd71da3ceb81aabe7a326a85e4fbc6638"],"current":false}
+
+Node.js v22.23.1

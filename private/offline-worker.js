@@ -10,14 +10,21 @@ self.addEventListener('install', event => {
     await cache.addAll(paths.map(path => new Request(path, {
       cache: 'reload', credentials: 'omit', redirect: 'error',
     })));
+    await self.skipWaiting();
   })());
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(key => key.startsWith(prefix) && key !== cacheName).map(key => caches.delete(key)));
+    const older = keys.filter(key => key.startsWith(prefix) && key !== cacheName);
+    await Promise.all(older.map(key => caches.delete(key)));
     await self.clients.claim();
+    // The Edge only accepts settlements made under the current rules, so pages
+    // loaded from an older shell reload once; first installs leave pages alone.
+    if (!older.length) return;
+    // Not awaited: the reload is a fetch that waits for this worker to activate.
+    for (const page of await self.clients.matchAll({ type: 'window' })) page.navigate(page.url).catch(() => null);
   })());
 });
 

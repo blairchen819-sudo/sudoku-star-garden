@@ -1,0 +1,3 @@
+PASS chromium · released 4649e65 shell installed and controlling two /play/ tabs (old rules text)
+PASS chromium · one refresh moves the refreshed tab and the other open tab to 6b3e666757b1; old shell cache removed
+PASS chromium · first install of the new shell keeps the open page (no reload)

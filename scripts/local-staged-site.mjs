@@ -1,4 +1,4 @@
-// Copy the committed staged site (dist/) to a local directory and point its
+// Copy a staged site (by default the committed dist/) to a local directory and point its
 // family pages at a synthetic API instead of the published project.
 import { cp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -7,12 +7,12 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
-export async function stageLocalSite(target, { url, key }) {
-  const published = JSON.parse((await readFile(join(root, 'dist/family-config.js'), 'utf8'))
+export async function stageLocalSite(target, { url, key, source = join(root, 'dist') }) {
+  const published = JSON.parse((await readFile(join(source, 'family-config.js'), 'utf8'))
     .replace(/^export default /, '').replace(/;\s*$/, ''));
   const api = new URL(url);
   if (api.origin !== url || api.hostname !== '127.0.0.1') throw new Error('Use a loopback synthetic API origin');
-  await cp(join(root, 'dist'), target, { recursive: true });
+  await cp(source, target, { recursive: true });
   await writeFile(join(target, 'family-config.js'), 'export default ' + JSON.stringify({ url, key }) + ';\n');
   for (const page of ['play/index.html', 'parent/index.html', 'family/index.html']) {
     const html = await readFile(join(target, page), 'utf8');

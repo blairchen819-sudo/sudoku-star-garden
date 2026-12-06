@@ -1,0 +1,11 @@
+PASS chromium · normal start shows a 20-second question clock, no whole-round control and no next button
+PASS chromium · one combination and a reordered repeat keep the same question
+PASS chromium · reload at 15 s keeps the same question, its found combination and 5 s left
+PASS chromium · second distinct combination at 15 s auto-advances; question 2 restarts at 20 s
+PASS chromium · two tabs share one round: each tab sees the other tab's auto-advance and the same deadline
+SKIP chromium · offline reload (service worker not ready in this engine)
+PASS chromium · returning to the tab after the deadline ends the round with the reason; quota 3/3, no points, no card, retry enabled
+PASS chromium · ten cleared pick-3 questions settle once: 5 points, one card, quota 2/3; reload adds nothing
+PASS chromium · parent settings show the fixed per-question rule and no whole-round seconds control
+PASS chromium · a pre-update in-flight round keeps its 300 s whole-round clock and one-answer next button, then times out without spending a slot
+DONE chromium · 9 checks · evidence /Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Dino-Fixed-Score-1206/output/dino-question-timer/chromium/
