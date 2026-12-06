@@ -19,6 +19,7 @@
 
 ## 交付索引
 
+- [正式采集开关与五款实玩明细的合成隔离返工报告](collection/report.md)
 - [02 真实项目最小变更计划和回滚](02-production-plan-and-rollback.md)
 - [03 私网网关和现场验收](03-private-gateway-and-field-check.md)
 - [04 留存、排重、备份](04-retention-dedup-backup.md)

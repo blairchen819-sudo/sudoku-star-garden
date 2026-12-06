@@ -3,6 +3,7 @@ import { isIPv4 } from 'node:net';
 import { postgresSession } from '../private/sql-session.js';
 import { privateServer } from '../private/server.js';
 import { supabaseAuth } from '../private/supabase-auth.js';
+import { collectionActivationEnv } from '../private/hosted-store.js';
 import { lanParentService, lanPrivileges } from '../private/lan-parent.js';
 
 const env = process.env;
@@ -22,7 +23,7 @@ try {
   });
   try {
     const auth = supabaseAuth({ url: authUrl, key: authKey });
-    const lanParent = await lanParentService(db, auth, { allowCollection: false });
+    const lanParent = await lanParentService(db, auth, { collectionActivation: () => env[collectionActivationEnv] });
     const server = privateServer(lanParent.store, { host, tls: { cert: readFileSync(cert), key: readFileSync(key) }, lanParent });
     server.once('error', () => { console.error('LAN HTTPS listener failed'); void db.close(); process.exitCode = 1; });
     server.listen(+port, host, () => console.log('Family parent LAN HTTPS listener ready'));

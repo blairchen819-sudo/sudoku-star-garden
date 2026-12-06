@@ -7,7 +7,9 @@ import { playAssets } from '../private/play-assets.js';
 const root = new URL('../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
 const generated = new URL('supabase/functions/_generated/', root);
-const site = new URL('output/supabase-lan-parent/site/', root);
+const siteDirectory = process.env.SUDOKU_STAGE_SITE_DIRECTORY;
+const site = siteDirectory ? pathToFileURL(siteDirectory.replace(/\/$/, '') + '/') :
+  new URL('output/supabase-lan-parent/site/', root);
 const args = process.argv.slice(2);
 if (args.length && args[0] !== '--site') throw new Error('Usage: stage-supabase-direct.mjs [--site <public config JSON> [<static source directory>]]');
 if (args[0] === '--site' && ![2, 3].includes(args.length)) throw new Error('Supply the path to the public config JSON');

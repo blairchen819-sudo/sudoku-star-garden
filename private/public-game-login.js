@@ -1,4 +1,4 @@
-import { privateApi } from './client.js';
+import { clearProfileQueues, privateApi } from './client.js';
 
 const form = document.getElementById('game-login');
 const status = document.getElementById('private-status');
@@ -18,6 +18,7 @@ form.onsubmit = async event => {
   try {
     const { token } = await privateApi({ timeout: 8000 })('/login', 'POST', input);
     const grant = await privateApi({ token, timeout: 8000 })('/game/login', 'POST');
+    clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch });
     sessionStorage.setItem(grantKey, JSON.stringify(grant));
     location.reload();
   } catch (error) {

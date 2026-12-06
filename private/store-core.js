@@ -648,7 +648,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
         schema_version: 1, occurred_at_utc: result.started_at_utc };
       yield submit(session, [{ event_type: 'start' },
         { event_type: 'present', item_id: localId.replaceAll(':', '-'), presentation_order: 1 },
-        { event_type: type, item_id: localId.replaceAll(':', '-'), details: { cell, digit } },
+        { event_type: type, item_id: localId.replaceAll(':', '-'), presentation_order: 1, details: { cell, digit } },
       ].map((event, index) => ({ ...common, ...event, seq: index + 1,
         event_id: digest(['sudoku-first-move', session.profile_id, roundId, index].join(':')) })));
     }
@@ -684,7 +684,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
           ON CONFLICT(singleton) DO UPDATE SET approved_days = excluded.approved_days`, retentionDays);
       }));
     }
-    if (production) retentionDays = yield approvedDays();
+    if (production && manageRetentionPolicy) retentionDays = yield approvedDays();
     const scope = operation => (...args) => sqlSession.access(() => operation(...args));
     return {
       db: sqlSession.db, sql: sqlSession, access: sqlSession.access, close: sqlSession.close, transaction,

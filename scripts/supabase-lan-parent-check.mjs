@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID, createHmac, timingSafeEqual, X509Certificate } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { readFile, readdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { readFile, readdir, mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { createServer, request } from 'node:https';
 import { createServer as createHttpServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import pg from 'pg';
 import { chromium, webkit } from 'playwright';
@@ -17,14 +18,17 @@ import { privateServer } from '../private/server.js';
 import { supabaseAuth } from '../private/supabase-auth.js';
 import { lanParentService, lanPrivileges } from '../private/lan-parent.js';
 import { publicGame } from '../private/public-game.js';
+import { collectionBrowserCheck } from './supabase-collection-browser.mjs';
 import { edgePostgres } from '../private/edge-postgres.js';
 import { eventRow, games, shanghaiDate } from '../private/events.js';
 import { readFamily, exportPlaySave } from '../dist/family.js';
 import { applyDraw } from '../dist/dino-album.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
 
-const dir = 'output/evidence/supabase-lan-parent/';
+const dir = 'output/evidence/supabase-lan-parent/collection/';
+await mkdir(dir, { recursive: true });
 const raceOnly = process.env.PRIVATE_TEST_HOSTED_RACE_ONLY === '1';
+const collectionOnly = process.env.PRIVATE_TEST_HOSTED_COLLECTION_ONLY === '1';
 const { PRIVATE_TEST_PG_ADMIN_URL: adminUrl, PRIVATE_TEST_PG_CA_FILE: caFile } = process.env;
 const base = new URL(adminUrl);
 assert.equal(base.hostname, '127.0.0.1');
@@ -69,7 +73,12 @@ function call(origin, path, { method = 'GET', body, headers = {}, localAddress }
 }
 async function readRequest(req) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  try {
+    for await (const chunk of req) chunks.push(chunk);
+  } catch (error) {
+    if (error.code === 'ECONNRESET' && req.aborted) return;
+    throw error;
+  }
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
 }
 
@@ -99,12 +108,15 @@ const readClock = () => simulatedTime;
 const dayOne = Date.parse('2026-12-05T15:50:00.000Z');
 const dayTwo = Date.parse('2026-12-05T16:05:00.000Z');
 let simulatedTime = dayOne;
-let syntheticCollection = false;
+let edgeActivation;
+let lanActivation;
+const useActivation = () => edgeActivation;
 let serverErrors = 0;
 try {
   await admin.query('CREATE SCHEMA auth; CREATE TABLE auth.users (id uuid PRIMARY KEY)');
   // Apply the deployed baseline first and front-load a legacy grant for the upgrade check.
-  for (const name of migrations.slice(0, -1)) await admin.query(await readFile('supabase/migrations/' + name, 'utf8'));
+  const lanMigration = migrations.indexOf('20261206000005_lan_parent.sql');
+  for (const name of migrations.slice(0, lanMigration)) await admin.query(await readFile('supabase/migrations/' + name, 'utf8'));
   async function user(prefix, family, profile) {
     const account = { id: randomUUID(), username: prefix + '@example.test', password: secret(), family, profile };
     accounts.set(account.username, account);
@@ -134,13 +146,21 @@ try {
   const legacy = await edgePostgres(before)(readClock, store =>
     store.accountSession({ family_id: primary.family }, primary.profile));
   await before.end();
-  const candidate = await readFile('supabase/migrations/' + migrations.at(-1), 'utf8');
+  const candidate = await readFile('supabase/migrations/' + migrations[lanMigration], 'utf8');
   await admin.query(candidate.replace(/COMMIT;\s*$/, 'ROLLBACK;'));
   const { rows: [rolledBack] } = await admin.query(`SELECT
     to_regclass('family_direct.game_accounts') IS NULL AS no_mapping,
     has_table_privilege('sudoku_family_edge', 'family_direct.parent_accounts', 'SELECT') AS old_acl`);
   assert.deepEqual(rolledBack, { no_mapping: true, old_acl: true });
   await admin.query(candidate);
+  // Build a previously consenting grant and verify the activation migration
+  // requires fresh consent before any account can collect.
+  await admin.query('UPDATE family_direct.profiles SET consent=1 WHERE id=$1', [alt.profile]);
+  for (const name of migrations.slice(lanMigration + 1)) {
+    await admin.query(await readFile('supabase/migrations/' + name, 'utf8'));
+  }
+  assert.deepEqual((await admin.query('SELECT consent, epoch FROM family_direct.profiles WHERE id=$1', [alt.profile])).rows,
+    [{ consent: 0, epoch: 1 }]);
   await assertPrivateSchema(admin, 'family_direct');
   for (const name of ['anon', 'authenticated', 'authenticator', 'service_role']) {
     await admin.query('SET ROLE ' + name);
@@ -167,6 +187,7 @@ try {
     'UPDATE family_direct.profiles SET consent=0',
     'DELETE FROM family_direct.profiles',
     "UPDATE family_direct.game_limits SET paused=1",
+    'UPDATE family_direct.retention_policy SET collection_activation=NULL',
     'SELECT family_direct.prune_expired_family_data()',
   ]) await assert.rejects(edgePool.query(query), { code: '42501' });
   const { rows: [ssl] } = await edgePool.query('SELECT ssl, version FROM pg_stat_ssl WHERE pid=pg_backend_pid()');
@@ -176,6 +197,7 @@ try {
   await assert.rejects(lanSql.run("UPDATE game_accounts SET profile_id='synthetic-alt'"), { code: '42501' });
   await assert.rejects(lanSql.run("INSERT INTO events (profile_id) VALUES ('synthetic-alt')"), { code: '42501' });
   await assert.rejects(lanSql.get('SELECT prune_expired_family_data()'), { code: '42501' });
+  await assert.rejects(lanSql.run('UPDATE retention_policy SET collection_activation=NULL'), { code: '42501' });
   console.log('Migrations and role ACLs passed in real PostgreSQL protocol over ' + ssl.version);
 
   let edge;
@@ -189,6 +211,7 @@ try {
       if (req.method === 'OPTIONS') return reply(204, null);
       if (req.method === 'POST' && url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password') {
         const credentials = await readRequest(req);
+        if (credentials === undefined) return;
         const account = accounts.get(credentials.email);
         if (!account || account.password !== credentials.password) return reply(401, {});
         return reply(200, { access_token: authToken(account) });
@@ -200,6 +223,7 @@ try {
       return reply(404, {});
     }
     const body = await readRequest(req);
+    if (body === undefined) return;
     const response = await edge(new Request(apiOrigin + req.url, {
       method: req.method, headers: req.headers, ...(body === null ? {} : { body: JSON.stringify(body) }),
     }));
@@ -213,7 +237,8 @@ try {
     return Response.json(result.body, { status: result.status });
   } });
   let siteEnabled = true;
-  const serverRoot = new URL('../output/supabase-lan-parent/site/', import.meta.url);
+  const siteDirectory = join(staging, 'site');
+  const serverRoot = pathToFileURL(siteDirectory + '/');
   const siteOrigin = await listen(createHttpServer(async (req, res) => {
     if (!siteEnabled) return req.socket.destroy();
     const url = new URL(req.url, 'https://localhost');
@@ -228,18 +253,16 @@ try {
   }), '127.0.0.1', 'http');
   const config = join(staging, 'config.json');
   await writeFile(config, JSON.stringify({ url: apiOrigin, key }), { mode: 0o600 });
-  execFileSync(process.execPath, ['scripts/stage-supabase-direct.mjs', '--site', config], { stdio: 'inherit' });
+  execFileSync(process.execPath, ['scripts/stage-supabase-direct.mjs', '--site', config], { stdio: 'inherit', env: { ...process.env, SUDOKU_STAGE_SITE_DIRECTORY: siteDirectory } });
 
   edge = publicGame({ allowedOrigin: siteOrigin, identity: auth.identity, clockFor: () => readClock,
-    usingStore: edgePostgres(edgePool, { collecting: () => syntheticCollection }),
+    usingStore: edgePostgres(edgePool, { collectionActivation: useActivation }),
     logError: error => { serverErrors++; console.error('Synthetic Edge error', error.name, error.code); } });
-  // The harness adds collection only after exercising default-off behavior.
-  // A fresh LAN server picks up the new synthetic policy without affecting the baseline.
   const newLan = async ({ host } = {}) => {
-    const lanParent = await lanParentService(lanSql, auth, { clock: readClock, production: false, allowCollection: syntheticCollection });
+    const lanParent = await lanParentService(lanSql, auth, { clock: readClock, production: false, collectionActivation: () => lanActivation });
     return listen(privateServer(lanParent.store, { tls, lanParent, ...(host && { host }) }), host);
   };
-  let lanOrigin = await newLan();
+  const lanOrigin = await newLan();
   const edgeCall = (path, method = 'GET', body, credential, isGrant = false) => call(apiOrigin, '/functions/v1/family' + path, {
     method, body, headers: { origin: siteOrigin,
       ...(credential && (isGrant ? { 'X-Sudoku-Game-Grant': credential } : { Authorization: 'Bearer ' + credential })) },
@@ -290,7 +313,7 @@ try {
   console.log('Public role isolation, legacy denial and LAN Host/Origin passed');
 
   const results = [];
-  for (const [engine, launcher] of (raceOnly ? [] : Object.entries({ chromium, webkit }))) {
+  for (const [engine, launcher] of (raceOnly || collectionOnly ? [] : Object.entries({ chromium, webkit }))) {
     simulatedTime = dayOne;
     const browser = await launcher.launch({ headless: true });
     try {
@@ -533,6 +556,7 @@ try {
       await playDay(mobile);
       const history = (await lanCall(profilePath(primary) + '/events' + range)).body;
       assert.equal(history.events.length, 0);
+      assert.equal(history.play_rounds.length, 10);
       for (const day of ['2026-12-05', '2026-12-06']) {
         assert.deepEqual([...new Set(history.play_rounds.filter(row => row.start_shanghai_date === day).map(row => row.game))].sort(),
           [...games].sort());
@@ -605,13 +629,37 @@ try {
   // A separate synthetic policy exercises the original event dictionary and
   // distinguishes detailed events from the ordinary play history above.
   simulatedTime = dayOne;
-  await admin.query('INSERT INTO family_direct.retention_policy VALUES (1, 14)');
-  syntheticCollection = true;
-  lanOrigin = await newLan();
   const observe = alt;
   const observedPath = profilePath(observe);
   assert.equal((await setAccess(observe, true)).status, 200);
+  const consentPath = observedPath + '/consent';
+  const askConsent = () => lanCall(consentPath, 'PUT', { enabled: true });
+  const activation = randomUUID();
+  const setActivation = value => admin.query('UPDATE family_direct.retention_policy SET collection_activation=$1 WHERE singleton=1', [value]);
+  const assertClosed = async () => {
+    assert.equal((await lanCall('/policy')).body.collectionEnabled, false);
+    assert.equal((await askConsent()).status, 403);
+    assert.equal((await roleLogin(observe)).body.collect, false);
+  };
+  edgeActivation = lanActivation = activation;
+  await assertClosed(); // no approved retention
+  await assert.rejects(admin.query('INSERT INTO family_direct.retention_policy VALUES (1, 7)'), { code: '23514' });
+  await admin.query('INSERT INTO family_direct.retention_policy (singleton, approved_days, collection_activation) VALUES (1, 14, $1)', [activation]);
+  edgeActivation = lanActivation = undefined;
+  await assertClosed(); // valid database policy without server configuration
+  edgeActivation = lanActivation = 'true';
+  await assertClosed();
+  edgeActivation = lanActivation = randomUUID();
+  await assertClosed();
+  edgeActivation = lanActivation = activation;
+  assert.equal((await lanCall('/policy')).body.collectionEnabled, true);
+  const preConsent = (await roleLogin(observe)).body;
+  assert.equal(preConsent.collect, false);
+  assert.equal((await edgeCall('/game/rounds', 'POST',
+    { round_id: 'opt-in-required', game: 'sudoku', mode: 'observation', difficulty: 'warmup' }, preConsent.token, true)).status, 403);
+  assert.equal((await lanCall(profilePath(other) + '/consent', 'PUT', { enabled: true })).status, 404);
   assert.equal((await lanCall(observedPath + '/consent', 'PUT', { enabled: true })).status, 200);
+  assert.equal((await edgeCall('/game/check', 'POST', undefined, preConsent.token, true)).status, 403);
   const first = (await roleLogin(observe)).body;
   assert.equal(first.collect, true);
   await lanCall(observedPath + '/limits/sudoku', 'PUT', { daily_limit: 6, observation_limit: 2, paused: false });
@@ -654,9 +702,16 @@ try {
   const phaseOne = '8f305a6d20aa646c54e97c00f4c8a78c5e0042d4';
   const archive = execFileSync('git', ['archive', phaseOne, 'dist'], { maxBuffer: 50_000_000 });
   assert.equal(spawnSync('tar', ['-x', '-C', staging], { input: archive }).status, 0);
-  for (const [version, source] of [['v12', undefined], ['board-first-edit', join(staging, 'dist')]]) {
-    execFileSync(process.execPath, ['scripts/stage-supabase-direct.mjs', '--site', config, ...(source ? [source] : [])],
-      { stdio: 'inherit' });
+  const v14 = '6240dd68cc98b863f01d49e1ce3e2f02c365adba';
+  const publicV14 = join(staging, 'public-v14');
+  await mkdir(publicV14);
+  const v14Archive = execFileSync('git', ['archive', v14, 'dist'], { maxBuffer: 50_000_000 });
+  assert.equal(spawnSync('tar', ['-x', '-C', publicV14], { input: v14Archive }).status, 0);
+  const stage = source => execFileSync(process.execPath,
+    ['scripts/stage-supabase-direct.mjs', '--site', config, ...(source ? [source] : [])],
+    { stdio: 'inherit', env: { ...process.env, SUDOKU_STAGE_SITE_DIRECTORY: siteDirectory } });
+  for (const [version, source] of (collectionOnly ? [] : [['v12', undefined], ['board-first-edit', join(staging, 'dist')]])) {
+    stage(source);
     for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
       const browser = await launcher.launch({ headless: true });
       try { reservationChecks.push(await sudokuReservationCheck(browser, engine, version)); }
@@ -664,7 +719,90 @@ try {
       console.log(engine + ' ' + version + ' Sudoku first-move reservation race passed');
     }
   }
-  execFileSync(process.execPath, ['scripts/stage-supabase-direct.mjs', '--site', config], { stdio: 'inherit' });
+  const collectionRuns = [];
+  const deletedAccounts = [];
+  const v14Dist = join(publicV14, 'dist');
+  stage(v14Dist);
+  const rootCss = await readFile(join(v14Dist, 'style.css'));
+  assert.ok(rootCss.equals(await readFile(join(siteDirectory, 'style.css'))));
+  assert.ok(rootCss.equals(await readFile(join(siteDirectory, 'play/style.css'))));
+  for (const path of ['game.js', 'play/game.js']) {
+    assert.match(await readFile(join(siteDirectory, path), 'utf8'), /board\.classList\.toggle\('complete', Boolean\(award\)\)/);
+  }
+  if (!raceOnly) {
+    assert.equal((await setAccess(other, true, otherParent)).status, 200);
+    for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
+      const account = await user('synthetic-collection-' + engine, parent.family, 'synthetic-collection-' + engine);
+      await admin.query('INSERT INTO family_direct.profiles (id,family_id) VALUES ($1,$2)', [account.profile, account.family]);
+      await admin.query('INSERT INTO family_direct.game_accounts VALUES ($1,$2,true)', [account.id, account.profile]);
+      const browser = await launcher.launch({ headless: true });
+      try {
+        const data = await collectionBrowserCheck({ browser, engine, account, parent, other, otherParent, apiOrigin, siteOrigin,
+          lanOrigin, lanCall, edgeCall, roleLogin, dayOne, dayTwo, setClock: time => { simulatedTime = time; } });
+        const deleted = await admin.query(`SELECT (SELECT COUNT(*) FROM family_direct.events WHERE profile_id=$1)::int AS events,
+          (SELECT COUNT(*) FROM family_direct.observation_assignments WHERE profile_id=$1)::int AS assignments,
+          (SELECT COUNT(*) FROM family_direct.play_rounds WHERE profile_id=$1)::int AS play_rounds`, [account.profile]);
+        assert.deepEqual(deleted.rows, [{ events: 0, assignments: 0, play_rounds: 0 }]);
+        deletedAccounts.push(account);
+        data.deletion.databaseRows = deleted.rows[0];
+        await writeFile(dir + engine + '-events.json', JSON.stringify(data, null, 2) + '\n');
+        collectionRuns.push({ engine, baseline: v14, totals: data.totals, replay: data.replay, deletion: data.deletion });
+      } finally { await browser.close(); }
+      console.log(engine + ' v14 five-game collection and replay passed');
+    }
+  }
+
+  // Exercise the database kill switch even with process environments unchanged.
+  assert.equal((await askConsent()).status, 200);
+  const active = (await roleLogin(observe)).body;
+  const staleRound = { round_id: 'before-operational-off', game: 'sudoku', mode: 'observation', difficulty: 'easy' };
+  const staleStarted = await edgeCall('/game/rounds', 'POST', staleRound, active.token, true);
+  assert.equal(staleStarted.status, 200);
+  const stalePlan = staleStarted.body.plan;
+  const staleBatch = [{ ...input[0], round_id: staleRound.round_id, event_id: 'queued-before-off',
+    item_id: stalePlan.item_id, frozen_ref: stalePlan.item_id, difficulty: stalePlan.difficulty,
+    bank_version: stalePlan.bank_version, condition: stalePlan.condition, presentation_order: stalePlan.presentation_order }];
+  edgeActivation = lanActivation = undefined;
+  await assertClosed();
+  assert.equal((await edgeCall('/game/events', 'POST', staleBatch, active.token, true)).body.error, 'collection_disabled');
+  edgeActivation = lanActivation = activation;
+  await setActivation(null);
+  await assertClosed();
+  assert.equal((await edgeCall('/game/events', 'POST', staleBatch, active.token, true)).body.error, 'session_revoked');
+  assert.equal((await edgeCall('/game/rounds', 'POST', staleRound, active.token, true)).status, 403);
+  edgeActivation = lanActivation = randomUUID();
+  await setActivation(edgeActivation);
+  assert.equal((await roleLogin(observe)).body.collect, false);
+  assert.equal((await askConsent()).status, 200);
+  const resumed = (await roleLogin(observe)).body;
+  assert.equal(resumed.collect, true);
+  assert.equal((await edgeCall('/game/events', 'POST', staleBatch, resumed.token, true)).status, 404);
+  assert.equal((await edgeCall('/game/rounds', 'POST', staleRound, resumed.token, true)).body.error, 'round_revoked');
+  assert.equal((await lanCall(observedPath + '/events' + eventQuery)).body.events.length, 2);
+  await setActivation(null);
+  const rollback = join(staging, 'rollback-code');
+  await mkdir(rollback);
+  const previousCode = execFileSync('git',
+    ['archive', '5686610e1c4eaff44de99acc136d45b45bd31ba3', 'private', 'dist', 'package.json'],
+    { maxBuffer: 50_000_000 });
+  assert.equal(spawnSync('tar', ['-x', '-C', rollback], { input: previousCode }).status, 0);
+  const oldEdge = (await import(pathToFileURL(join(rollback, 'private/edge-postgres.js')))).edgePostgres;
+  const oldPublicGame = (await import(pathToFileURL(join(rollback, 'private/public-game.js')))).publicGame;
+  edge = oldPublicGame({ allowedOrigin: siteOrigin, identity: auth.identity, clockFor: () => readClock,
+    usingStore: oldEdge(edgePool), logError: error => { serverErrors++; console.error('Rollback Edge error', error.name, error.code); } });
+  const rollbackGrant = (await roleLogin(observe)).body;
+  assert.equal(rollbackGrant.collect, false);
+  assert.equal((await edgeCall('/game/events', 'POST', staleBatch, rollbackGrant.token, true)).body.error, 'collection_disabled');
+  const oldLanParent = (await import(pathToFileURL(join(rollback, 'private/lan-parent.js')))).lanParentService;
+  const oldServer = (await import(pathToFileURL(join(rollback, 'private/server.js')))).privateServer;
+  const rollbackLan = await oldLanParent(lanSql, auth, { clock: readClock, allowCollection: false });
+  const rollbackLanOrigin = await listen(oldServer(rollbackLan.store, { tls, lanParent: rollbackLan }));
+  const rollbackConsent = await call(rollbackLanOrigin, '/api' + observedPath + '/consent', {
+    method: 'PUT', body: { enabled: true }, headers: { Authorization: 'Bearer ' + authToken(parent) },
+  });
+  assert.equal(rollbackConsent.body.error, 'collection_disabled');
+  for (const account of deletedAccounts) assert.equal((await roleLogin(account)).status, 403);
+  console.log('Shared activation, invalid/missing configuration, rollback and stale batch fences passed');
 
   async function sudokuReservationCheck(browser, engine, version) {
     simulatedTime = dayOne;
@@ -858,10 +996,16 @@ try {
   }
 
   assert.equal(serverErrors, 0);
-  await writeFile(dir + (raceOnly ? 'reservation-verification.json' : 'verification.json'), JSON.stringify({ postgres: ssl.version, migrations, restrictedRoles: true, transactionalMigrationRollback: true,
+  const evidenceName = raceOnly ? 'reservation-verification.json' : collectionOnly ? 'collection-verification.json' : 'verification.json';
+  await writeFile(dir + evidenceName, JSON.stringify({ postgres: ssl.version, migrations, restrictedRoles: true, transactionalMigrationRollback: true,
     acl: 'PostgreSQL role checks, no PostgREST service', auth: 'isolated signed fixture, no hosted GoTrue',
     privateInterfaceListener: Boolean(interfaceAddress), nonSubnet, disallowedHostAndOrigin: 403, publicParentRoutes: 404,
-    browser: results, reservationChecks, syntheticDictionary: { count: 2, days: detailed.events.map(row => row.shanghai_date),
+    browser: results, reservationChecks, collectionRuns, v14CompletionStylePreservedInBothBundles: true,
+    collectionPolicy: { missingRetention: 'closed', invalidRetention: 'rejected', missingEnvironment: 'closed',
+      invalidEnvironment: 'closed', mismatchedActivation: 'closed', beforeOptIn: 'closed', afterOptIn: 'open',
+      killSwitch: 'closed', oldGrant: 403, oldBatchWithNewGrant: 404, applicationRollbackTo5686610: 'closed',
+      deletedProfilesAfterRollback: 'unavailable' },
+    syntheticDictionary: { count: 2, days: detailed.events.map(row => row.shanghai_date),
       ordered: true, duplicate: [true, true], equalityOfExportAndQuery: true, afterConsentRevocation: 403 } }, null, 2) + '\n');
   console.log('Synthetic dictionary ordering, Shanghai rollover, export and event deduplication passed');
 } finally {

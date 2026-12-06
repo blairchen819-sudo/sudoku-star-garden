@@ -9,14 +9,15 @@ export const lanPrivileges = {
   play_state: ['SELECT', 'INSERT', 'UPDATE'], game_limits: ['SELECT', 'INSERT', 'UPDATE'],
 };
 
-export async function lanParentService(sql, auth, { clock = Date.now, ...options } = {}) {
-  const store = await hostedStore(sql, clock, { ...options, lanParent: true });
+export async function lanParentService(sql, auth, { clock = Date.now, collectionActivation = () => undefined, ...options } = {}) {
+  const currentStore = () => hostedStore(sql, clock, { ...options, activation: collectionActivation(), lanParent: true });
+  const store = await sql.transaction(currentStore);
   async function withParent(header, work) {
     const user = await auth.identity(bearer(header));
     return sql.transaction(async () => {
       const session = await sql.get('SELECT family_id FROM parent_accounts WHERE user_id = ?', user);
       requireThat(session, 'family_not_assigned', 403);
-      return work(session);
+      return work(session, await currentStore());
     });
   }
   const scope = async (session, profile) => {
@@ -26,7 +27,7 @@ export async function lanParentService(sql, auth, { clock = Date.now, ...options
     return { assigned: row.enabled !== null, enabled: row.enabled === true };
   };
   return {
-    store, withParent,
+    store, withParent, policy: () => sql.transaction(async () => (await currentStore()).policy),
     async login(body) {
       const grant = await auth.login(body);
       await withParent('Bearer ' + grant.token, () => null);

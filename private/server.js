@@ -142,7 +142,7 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin, la
         return;
       }
       if (req.method === 'GET' && url.pathname === '/api/policy') {
-        res.end(JSON.stringify(store.policy));
+        res.end(JSON.stringify(lanParent ? await lanParent.policy() : store.policy));
         return;
       }
       if (req.method === 'GET' && url.pathname === '/') {
@@ -193,7 +193,7 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin, la
         if (!lanParent) await store.prune();
         const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
         const access = store.policy.accountSync ? store.transaction : store.access;
-        const work = session => handler(store, session, match[1], body, url.searchParams, match[2]);
+        const work = (session, activeStore = store) => handler(activeStore, session, match[1], body, url.searchParams, match[2]);
         const result = lanParent ? await lanParent.withParent(req.headers.authorization, work) :
           await access(flow(function* () {
             const session = role ? yield store.auth(token, role) : null;

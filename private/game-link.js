@@ -394,6 +394,7 @@ async function launch(status) {
     const seq = state.seq + 1;
     const envelope = {
       ...(state.observation ?? { phase: 'practice', category: 'play' }), bank_version: state.bankVersion,
+      ...(round.game === 'sudoku' && event.item_id && { presentation_order: 1 }),
       occurred_at_utc: new Date().toISOString(), ...event,
       round_id: round.round_id,
       event_id: grant.account ? crypto.randomUUID() : round.round_id + '-' + seq,

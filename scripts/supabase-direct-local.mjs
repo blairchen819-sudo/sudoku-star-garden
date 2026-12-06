@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { randomBytes, X509Certificate } from 'node:crypto';
+import { randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { request as httpsRequest } from 'node:https';
 import { Client } from 'pg';
+import { collectionActivationEnv } from '../private/hosted-store.js';
 
 export const apiOrigin = 'https://127.0.0.1:54621';
 export const siteOrigin = 'http://127.0.0.1:54630';
@@ -67,6 +68,7 @@ async function prepare() {
     'SUDOKU_EDGE_DATABASE_URL=postgres://sudoku_family_edge:' + password + '@' + internalHost + ':5432/postgres',
     'SUDOKU_SITE_ORIGIN=' + siteOrigin,
     'SUDOKU_SYNTHETIC_CLOCK=1',
+    collectionActivationEnv + '=' + randomUUID(),
     '',
   ].join('\n'), { mode: 0o600, flag: 'wx' });
 }
@@ -82,11 +84,14 @@ async function provision() {
   const { readFile } = await import('node:fs/promises');
   const envFile = await readFile('supabase/functions/.env', 'utf8');
   const { password, hostname } = new URL(envFile.match(/^SUDOKU_EDGE_DATABASE_URL=(.+)$/m)[1]);
+  const activation = envFile.split('\n').find(line => line.startsWith(collectionActivationEnv + '='))?.split('=')[1];
   assert.equal(hostname, internalHost);
   assert.match(password, /^[a-f0-9]{48}$/);
   await localDatabase(status, false, async db => {
     await db.query("ALTER ROLE sudoku_family_edge LOGIN PASSWORD '" + password + "'");
-    await db.query('INSERT INTO family_direct.retention_policy VALUES (1, 14) ON CONFLICT DO NOTHING');
+    await db.query(`INSERT INTO family_direct.retention_policy (singleton, approved_days, collection_activation)
+      VALUES (1, 14, $1) ON CONFLICT (singleton) DO UPDATE SET collection_activation = excluded.collection_activation`,
+    [activation ?? null]);
   });
   const cert = execFileSync('openssl', ['s_client', '-showcerts', '-connect', '127.0.0.1:54621'], {
     input: '', stdio: ['pipe', 'pipe', 'ignore'],

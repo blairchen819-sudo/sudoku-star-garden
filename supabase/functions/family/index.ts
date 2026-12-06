@@ -1,6 +1,7 @@
 import pg from "npm:pg@8.23.1";
 import { edgePostgres } from "../_generated/private/edge-postgres.js";
 import { supabaseAuth } from "../_generated/private/supabase-auth.js";
+import { collectionActivationEnv } from "../_generated/private/hosted-store.js";
 import { publicGame } from "../_generated/private/public-game.js";
 
 const database = new URL(Deno.env.get("SUDOKU_EDGE_DATABASE_URL") ?? "");
@@ -50,5 +51,5 @@ Deno.serve(publicGame({
     const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
     console.error("Family game request failed", error instanceof Error ? error.name : undefined, code);
   },
-  usingStore: edgePostgres(pool, { production: !local, collecting: (clock: () => number) => local && testClock && clock !== Date.now }),
+  usingStore: edgePostgres(pool, { production: !local, collectionActivation: () => Deno.env.get(collectionActivationEnv) }),
 }));
