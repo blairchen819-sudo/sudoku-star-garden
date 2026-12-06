@@ -2,7 +2,7 @@
 
 星星数独与恐龙凑十：给小朋友玩的中文触屏静态网页游戏。本文件描述**当前代码的结构与约束**，是开发前必读文件。踩过的坑与解决方式见 [PITFALLS.md](PITFALLS.md)，发布与协作流程见 [AGENTS.md](AGENTS.md)。
 
-> 最近核对：基于提交 `2af9e28`（2026-12-05），`npm test` 58 项通过。每次开发完成必须更新本文件，并同步修改上面这一行。
+> 最近核对：`dist/` 的代码基于提交 `2af9e28`（2026-12-05），此后只改了文档、CI 和 `package.json`。`npm test` 58 项通过。每次开发完成必须更新本文件，并同步修改上面这一行。
 
 ## 1. 约束
 
@@ -10,7 +10,7 @@
 - `dist/index.html` 带严格 CSP：`default-src 'none'`，脚本、样式、图片、音频仅限同源，`connect-src 'none'`。**禁止**任何外部请求、统计、账号和同步。
 - 全部数据存在当前浏览器的 `localStorage`，按访问地址（来源）隔离。
 - 目标设备：iPad Safari，同时适配 375px 手机。主控件触控不小于 44px，支持减少动画和键盘操作。
-- `package.json` 只有 `npm test`（`node --test`）。`playwright` 仅用于本机浏览器验收脚本。
+- `package.json` 只有 `npm test`（`node --test`），`playwright` 在 `devDependencies`，仅用于本机浏览器验收脚本，单元测试不需要安装它。
 
 ## 2. 目录
 
@@ -22,7 +22,8 @@
 | `tests/` | Node 原生测试，直接导入 `dist/` 模块 |
 | `scripts/` | 题库生成与审核脚本、无头 WebKit 浏览器验收脚本 |
 | `docs/` | 题库审核、各功能验收记录、机器可读审核报告，见第 8 节 |
-| `.openai/hosting.json` | Codex Sites 项目 ID，静态目录 `dist` |
+| `.openai/hosting.json` | Codex Sites 项目 ID，静态目录 `dist`。只在本机，不进公开仓库 |
+| `.github/workflows/test.yml` | 备份仓库的 CI：每次推送运行 `npm test` |
 
 ## 3. 模块职责与依赖
 
@@ -98,9 +99,15 @@ PIN 为 6–12 位数字，用随机盐和 PBKDF2-HMAC-SHA-256（600,000 次）�
 | 题库审核 | `node scripts/puzzle-library-six.mjs verify` 与 `reproduce`、`node scripts/puzzle-library-regroup.mjs verify`、`node scripts/dino-puzzle-bank.mjs verify` | 唯一解、配额、去重、可复现 |
 | 浏览器验收 | `PLAYWRIGHT_MODULE=... node scripts/<name>.mjs`，需本机服务 `dist/` | `browser-check`（数独与礼物）、`dino-browser-check`、`dino-cards-browser-check`、`dino-voice-rules-browser-check` |
 
-浏览器脚本的日志和截图写入 `output/playwright/`（已被 git 忽略，不入库）。
+浏览器脚本的日志和截图写入 `output/playwright/`（已被 git 忽略，不入库）。GitHub 备份仓库的 CI 只运行 `npm test`，浏览器验收只能在本机手动执行。
 
-## 10. 文档索引
+## 10. 分支与仓库
+
+- 本文件只描述当前分支 `Eric/项目摘要` 的代码，它与 `main` 的代码相同（均为 `2af9e28` 的 `dist/`）。
+- 本地还有 10 条未合入的功能分支（据提交信息，内容涉及 Supabase 账号同步、星座卡片、局域网交付、恐龙计时与固定计分、数独棋盘体验等，最后提交都在 2026-12-06），各在独立工作树里。它们的代码结构与本文件**不同**，例如引入了联网同步，合入哪一条之前不要按本文件理解它们。
+- GitHub 公开仓库 `blairchen819-sudo/sudoku-star-garden` 是备份和更新记录，与发布无关，同步规则见 `AGENTS.md`。
+
+## 11. 文档索引
 
 | 文件 | 用途 |
 | --- | --- |
