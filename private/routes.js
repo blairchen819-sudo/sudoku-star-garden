@@ -28,6 +28,7 @@ export const routes = [
   ['POST', /^\/api\/game\/check$/, 'game', () => ({ authorized: true })],
   ['POST', /^\/api\/game\/rounds$/, 'game', (store, session, _, body) => store.start(session, body)],
   ['POST', /^\/api\/game\/rounds\/([\w.-]+)\/attach$/, 'game', (store, session, id) => store.attach(session, id)],
+  ['POST', /^\/api\/game\/rounds\/([\w.-]+)\/cancel$/, 'game', (store, session, id) => store.cancelRound(session, id)],
   ['GET', /^\/api\/game\/dino-seen$/, 'game', flow(function* (store, session) { return { seen: yield store.dinoSeen(session) }; })],
   ['POST', /^\/api\/game\/rounds\/([\w.-]+)\/dino-seen$/, 'game', (store, session, id, body) => store.claimDino(session, id, body)],
   ['POST', /^\/api\/game\/events$/, 'game', flow(function* (store, session, _, body) { return { receipts: yield store.submit(session, body) }; })],

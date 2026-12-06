@@ -197,8 +197,12 @@ export function normalizeEggState(raw) {
     if (typeof d.paused !== 'boolean' || !Number.isFinite(d.lastProgressAt) || typeof d.settled !== 'boolean') return null;
     const walkDeadline = d.walkDeadline ?? null;
     const pausedWalkRemainingMs = d.pausedWalkRemainingMs ?? null;
+    const localStartedAt = d.localStartedAt ?? null;
+    const trustedStartedAt = d.trustedStartedAt ?? null;
     if (walkDeadline !== null && !Number.isFinite(walkDeadline)) return null;
     if (pausedWalkRemainingMs !== null && (!Number.isFinite(pausedWalkRemainingMs) || pausedWalkRemainingMs < 0)) return null;
+    if (localStartedAt !== null && !Number.isFinite(localStartedAt)) return null;
+    if (trustedStartedAt !== null && !Number.isFinite(trustedStartedAt)) return null;
     if (d.settlementReason !== null && typeof d.settlementReason !== 'string') return null;
     if (!Number.isSafeInteger(d.outcomePoints) || d.outcomePoints < 0 ||
         (d.settled ? d.outcomePoints !== d.bestPassed : d.outcomePoints !== 0)) return null;
@@ -216,6 +220,8 @@ export function normalizeEggState(raw) {
       layout: d.layout,
       route: d.route ? [...d.route] : null,
       path: [...d.path],
+      localStartedAt,
+      trustedStartedAt,
       previewStartAt: d.previewStartAt,
       previewDeadline: d.previewDeadline,
       walkDeadline,
@@ -307,15 +313,24 @@ export function planEggObservation({ seen = [], date, random } = {}) {
   };
 }
 
+export function eggTrustedNow(daily, at) {
+  if (daily && Number.isFinite(daily.trustedStartedAt) && Number.isFinite(daily.localStartedAt)) {
+    return daily.trustedStartedAt + Math.max(0, at - daily.localStartedAt);
+  }
+  return at;
+}
+
 export function settleEggDaily(family, at, reason = 'manual_end') {
   const daily = family?.egg?.daily;
   if (!daily || daily.settled) return null;
   const points = daily.bestPassed;
+  const effectiveAt = eggTrustedNow(daily, at);
+  const effectiveProgress = eggTrustedNow(daily, daily.lastProgressAt || daily.localStartedAt || at);
   const dayStart = Date.parse(`${daily.day}T00:00:00+08:00`);
   const dayEnd = shanghaiDayEnd(daily.day) - 1;
-  const settleAt = reason === 'day_rollover' || shanghaiDate(at) !== daily.day
-    ? Math.min(Math.max(daily.lastProgressAt || dayStart, dayStart), dayEnd)
-    : at;
+  const settleAt = reason === 'day_rollover' || shanghaiDate(effectiveAt) !== daily.day
+    ? Math.min(Math.max(effectiveProgress || dayStart, dayStart), dayEnd)
+    : Math.min(Math.max(effectiveAt, dayStart), dayEnd);
   daily.paused = false;
   daily.walkDeadline = null;
   daily.pausedWalkRemainingMs = null;
@@ -367,7 +382,7 @@ export function rollEggDaily(family, at) {
   if (!family?.egg) return false;
   const daily = family.egg.daily;
   if (!daily) return false;
-  const today = shanghaiDate(at);
+  const today = shanghaiDate(eggTrustedNow(daily, at));
   if (daily.day === today) return false;
   if (!daily.settled) expireEggDaily(family, at);
   if (!daily.settled) settleEggDaily(family, at, 'day_rollover');
@@ -390,6 +405,7 @@ export function syncEggPreview(family, at) {
 export function startEggLevel(family, at, {
   roundId,
   day,
+  trustedStartAt,
   length = 3,
   random,
   excludeSigs,
@@ -397,10 +413,11 @@ export function startEggLevel(family, at, {
   layouts,
 } = {}) {
   if (!family.egg) family.egg = newEggState();
-  rollEggDaily(family, at);
-  const today = day ?? shanghaiDate(at);
+  rollEggDaily(family, Number.isFinite(trustedStartAt) ? trustedStartAt : at);
   let daily = family.egg.daily;
   if (!daily) {
+    const startTime = Number.isFinite(trustedStartAt) ? trustedStartAt : at;
+    const today = day ?? shanghaiDate(startTime);
     if (length !== 3 || !roundId) return { error: 'invalid_start' };
     if (family.egg.last?.day === today) return { error: 'already_played_today' };
     daily = family.egg.daily = {
@@ -413,6 +430,8 @@ export function startEggLevel(family, at, {
       layout: '5x5-open',
       route: null,
       path: [],
+      localStartedAt: at,
+      trustedStartedAt: Number.isFinite(trustedStartAt) ? trustedStartAt : null,
       previewStartAt: null,
       previewDeadline: null,
       walkDeadline: null,
@@ -427,6 +446,7 @@ export function startEggLevel(family, at, {
       cleared: [],
     };
   } else {
+    const today = shanghaiDate(eggTrustedNow(daily, at));
     if (daily.settled || daily.day !== today) return { error: 'already_settled' };
     if (daily.phase === 'ready' && length === 3) {
       // Starting first level from ready state.

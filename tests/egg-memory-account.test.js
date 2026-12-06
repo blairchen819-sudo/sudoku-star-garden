@@ -372,3 +372,204 @@ test('staged egg observation timing covers consented device grants as well as co
   const staged = stageAccountPlay('lobby-host.js', await readFile(new URL('../dist/lobby-host.js', import.meta.url), 'utf8'));
   assert.match(staged, /const eggClock = privateGame && \(!privateGame\.account \|\| privateGame\.collecting\) \? activeClock/);
 });
+
+test('trusted server start time calibrates same-day settlement when the device clock is slow or fast', async t => {
+  const clock = createFixture(t, '2026-11-30T14:00:30.000Z');
+  const { store, now, setNow, advance } = clock;
+  await seedSynthetic(store, now(), { accountSync: true });
+  const parent = store.auth(store.login(roles[0]).token, 'parent');
+  const { id: profile } = store.profiles(parent)[0];
+  store.consent(parent, profile, { enabled: true });
+  const device = store.auth(store.accountSession(parent, profile).token, 'game');
+
+  for (const [index, skewMs] of [-30_000, 30_000].entries()) {
+    if (index === 1) setNow(Date.parse('2026-12-01T14:00:30.000Z'));
+    const read = store.accountRead(device);
+    const family = readFamily(JSON.stringify(read.snapshot), false);
+    const roundId = localId();
+    const started = store.start(device, { round_id: 'ui-' + roundId.replaceAll(':', '-'), game: 'egg-delivery', mode: 'play' });
+    const trustedStartAt = Date.parse(started.started_at_utc);
+    let deviceNow = now() + skewMs;
+    family.protection.rounds.push({
+      game: 'egg-delivery', mode: 'play', round_id: roundId,
+      started_shanghai_date: started.start_shanghai_date, started_at: trustedStartAt, end_reason: null,
+      plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
+    });
+    const first = startEggLevel(family, deviceNow, {
+      roundId, day: started.start_shanghai_date, trustedStartAt, length: 3,
+    });
+    deviceNow += previewDurationMs(3);
+    advance(previewDurationMs(3));
+    syncEggPreview(family, deviceNow);
+    for (let i = 1; i < first.route.cells.length; i++) walkEggStep(family, first.route.cells[i], deviceNow + i * 200);
+    deviceNow += 1000;
+    advance(1000);
+    assert.equal(settleEggDaily(family, deviceNow, 'manual_end').points, 3);
+    const write = store.accountWrite(device, {
+      operation_id: 'op-skew-' + index, revision: read.revision, snapshot: JSON.parse(serializeFamily(family)),
+    });
+    assert.equal(write.duplicate, false);
+    assert.equal(monthlyProgress(store.accountRead(device).snapshot.rewards, now()).earned, 3);
+  }
+});
+
+test('a valid offline egg settlement merges across another device\'s tutorial and next-day updates', async t => {
+  const { createAccountSync } = await loadAccountSync();
+  const contents = new Map();
+  const previousStorage = globalThis.localStorage;
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  globalThis.localStorage = { getItem: key => contents.get(key) ?? null, setItem: (key, value) => contents.set(key, value),
+    removeItem: key => contents.delete(key) };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request: (_, work) => work() } } });
+  t.after(() => {
+    globalThis.localStorage = previousStorage;
+    if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator);
+  });
+
+  const clock = createFixture(t, '2026-11-30T14:00:00.000Z');
+  const { store, now, setNow } = clock;
+  await seedSynthetic(store, now(), { accountSync: true });
+  const parent = store.auth(store.login(roles[0]).token, 'parent');
+  const { id: profile } = store.profiles(parent)[0];
+  store.consent(parent, profile, { enabled: true });
+  const deviceA = store.auth(store.accountSession(parent, profile).token, 'game');
+  const deviceB = store.auth(store.accountSession(parent, profile).token, 'game');
+
+  const syncA = createAccountSync({
+    key: 'sync-device-a',
+    grant: { epoch: 1, collect: true },
+    request: async (path, method = 'GET', body) => {
+      if (path !== '/game/play-state') throw new Error('unexpected ' + path);
+      return method === 'PUT' ? store.accountWrite(deviceA, body) : store.accountRead(deviceA);
+    },
+    beforeAdopt: async () => {},
+    changed: () => {},
+  });
+  await syncA.sync();
+
+  // Device A reserves Nov 30, then goes offline and earns 6 points on stale revision 0.
+  const familyA = readFamily(syncA.storage.getItem(), false);
+  const novRound = reserveDaily(store, deviceA, familyA, '2026-11-30', now());
+  playDaily(familyA, novRound, 6, clock);
+  assert.equal(settleEggDaily(familyA, now(), 'manual_end').points, 6);
+  familyA.egg.obsSeen = ['egg-obs-09'];
+
+  // Meanwhile Device B completes the tutorial on Nov 30, and plays Dec 1 online to 4 points.
+  const readB = store.accountRead(deviceB);
+  const taughtB = readFamily(JSON.stringify(readB.snapshot), false);
+  taughtB.egg.taught = true;
+  const rev1 = store.accountWrite(deviceB, {
+    operation_id: 'op-b-tutorial', revision: readB.revision, snapshot: JSON.parse(serializeFamily(taughtB)),
+  });
+  assert.equal(rev1.revision, 1);
+
+  setNow(Date.parse('2026-12-01T02:00:00.000Z'));
+  const readB2 = store.accountRead(deviceB);
+  const decFamilyB = readFamily(JSON.stringify(readB2.snapshot), false);
+  const decRound = reserveDaily(store, deviceB, decFamilyB, '2026-12-01', now());
+  playDaily(decFamilyB, decRound, 4, clock);
+  assert.equal(settleEggDaily(decFamilyB, now(), 'manual_end').points, 4);
+  const rev2 = store.accountWrite(deviceB, {
+    operation_id: 'op-b-dec1', revision: readB2.revision, snapshot: JSON.parse(serializeFamily(decFamilyB)),
+  });
+  assert.equal(rev2.revision, 2);
+
+  // Device A now stages its offline Nov 30 save on stale revision 0 and syncs.
+  contents.set('sync-device-a', JSON.stringify({
+    epoch: 1, revision: 0, local: serializeFamily(familyA),
+    draft: JSON.parse(exportPlaySave(familyA, { includeOnline: true })).save, pending: null,
+  }));
+  assert.equal(await syncA.sync(), true);
+  assert.equal(syncA.notice(), undefined);
+
+  const mergedServer = store.accountRead(deviceA);
+  assert.equal(mergedServer.revision, 3);
+  assert.equal(mergedServer.snapshot.egg.taught, true);
+  assert.equal(mergedServer.snapshot.egg.last.day, '2026-12-01');
+  assert.equal(mergedServer.snapshot.egg.last.points, 4);
+  assert.equal(monthlyProgress(mergedServer.snapshot.rewards, Date.parse('2026-11-30T15:00:00.000Z')).earned, 6);
+  assert.equal(monthlyProgress(mergedServer.snapshot.rewards, now()).earned, 4);
+
+  const adoptedA = readFamily(syncA.storage.getItem(), false);
+  assert.equal(adoptedA.egg.taught, true);
+  assert.deepEqual(adoptedA.egg.obsSeen, ['egg-obs-09']);
+  assert.equal(monthlyProgress(adoptedA.rewards, Date.parse('2026-11-30T15:00:00.000Z')).earned, 6);
+  assert.equal(monthlyProgress(adoptedA.rewards, now()).earned, 4);
+});
+
+test('already synced presented routes are frozen for the rest of the round', async t => {
+  const { nextDailyRoute } = await import('../dist/library/egg-routes.js');
+  const clock = createFixture(t, '2026-12-05T02:00:00.000Z');
+  const { store, now } = clock;
+  await seedSynthetic(store, now(), { accountSync: true });
+  const parent = store.auth(store.login(roles[0]).token, 'parent');
+  const { id: profile } = store.profiles(parent)[0];
+  store.consent(parent, profile, { enabled: true });
+  const device = store.auth(store.accountSession(parent, profile).token, 'game');
+
+  let read = store.accountRead(device);
+  const family = readFamily(JSON.stringify(read.snapshot), false);
+  const roundId = reserveDaily(store, device, family, '2026-12-05', now());
+  playDaily(family, roundId, 3, clock);
+  const shown4 = startEggLevel(family, now(), { roundId, length: 4 });
+  const synced = store.accountWrite(device, {
+    operation_id: 'op-shown4', revision: read.revision, snapshot: JSON.parse(serializeFamily(family)),
+  });
+
+  // Swapping the unpassed 4-step signature for another unseen 4-step signature is refused,
+  // both while unsettled and upon settlement.
+  const other4 = nextDailyRoute(4, family.egg.seen['4']);
+  assert.ok(other4 && other4.signature !== shown4.route.signature);
+
+  const swappedActive = JSON.parse(serializeFamily(family));
+  swappedActive.egg.seen['4'].push(other4.signature);
+  swappedActive.egg.daily.route = [...other4.cells];
+  swappedActive.egg.daily.path = [other4.cells[0]];
+  swappedActive.egg.daily.presented[1] = other4.signature;
+  assert.throws(() => store.accountWrite(device, {
+    operation_id: 'op-swap-active', revision: synced.revision, snapshot: swappedActive,
+  }), { status: 409, message: 'round_history_changed' });
+
+  const swappedSettled = readFamily(JSON.stringify(swappedActive), false);
+  settleEggDaily(swappedSettled, now(), 'manual_end');
+  assert.throws(() => store.accountWrite(device, {
+    operation_id: 'op-swap-settled', revision: synced.revision, snapshot: JSON.parse(serializeFamily(swappedSettled)),
+  }), { status: 409, message: 'round_history_changed' });
+
+  settleEggDaily(family, now(), 'manual_end');
+  const honest = store.accountWrite(device, {
+    operation_id: 'op-honest-settled', revision: synced.revision, snapshot: JSON.parse(serializeFamily(family)),
+  });
+  assert.equal(honest.duplicate, false);
+});
+
+test('unstarted play reservations can be cancelled to restore daily quota, while started or observation rounds cannot', async t => {
+  const clock = createFixture(t, '2026-12-05T16:00:02.000Z');
+  const { store, now } = clock;
+  await seedSynthetic(store, now(), { accountSync: true });
+  const parent = store.auth(store.login(roles[0]).token, 'parent');
+  const { id: profile } = store.profiles(parent)[0];
+  store.consent(parent, profile, { enabled: true });
+  const device = store.auth(store.accountSession(parent, profile).token, 'game');
+
+  store.start(device, { round_id: 'ui-midnight-abort', game: 'egg-delivery', mode: 'play' });
+  assert.equal(store.gameLimits(device).games['egg-delivery'].remaining.play, 0);
+  const cancelled = store.cancelRound(device, 'ui-midnight-abort');
+  assert.equal(cancelled.cancelled, true);
+  assert.equal(cancelled.remaining.play, 1);
+
+  // Observation rounds cannot be cancelled to re-roll assigned routes.
+  store.start(device, { round_id: 'ui-obs-keep', game: 'egg-delivery', mode: 'observation' });
+  assert.throws(() => store.cancelRound(device, 'ui-obs-keep'), { status: 409, message: 'round_already_started' });
+
+  // Once a play round is persisted in play_state, cancelRound refuses.
+  const read = store.accountRead(device);
+  const family = readFamily(JSON.stringify(read.snapshot), false);
+  const activeId = reserveDaily(store, device, family, '2026-12-06', now());
+  startEggLevel(family, now(), { roundId: activeId, day: '2026-12-06', length: 3 });
+  store.accountWrite(device, {
+    operation_id: 'op-started', revision: read.revision, snapshot: JSON.parse(serializeFamily(family)),
+  });
+  assert.throws(() => store.cancelRound(device, 'ui-' + activeId.replaceAll(':', '-')),
+    { status: 409, message: 'round_already_started' });
+});

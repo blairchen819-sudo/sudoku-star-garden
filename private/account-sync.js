@@ -129,10 +129,19 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
         put(record);
       }
       try {
-        const { revision } = await request('/game/play-state', 'PUT', record.pending);
+        const { revision, duplicate } = await request('/game/play-state', 'PUT', record.pending);
         if (stopped) return;
+        const rebased = revision !== record.pending.revision + 1 || (duplicate && revision > record.pending.revision);
         const latest = read();
-        put({ ...latest, revision, pending: null });
+        if (rebased) {
+          put({ ...latest, pending: null });
+          if (!hasUpdates(read())) {
+            const remote = await request('/game/play-state');
+            if (!stopped && !hasUpdates(read())) await adopt(remote, undefined, true);
+          }
+        } else {
+          put({ ...latest, revision, pending: null });
+        }
       } catch (error) {
         if (![400, 409, 413].includes(error.status)) throw error;
         const remote = await request('/game/play-state');

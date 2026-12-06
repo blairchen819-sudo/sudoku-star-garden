@@ -119,10 +119,14 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
       a.event.seq - b.event.seq);
   }
 
-  function discardRound(id) {
+  function dropRound(id) {
     for (const { key, raw, event } of entries()) {
       if (event.round_id === id && storage.getItem(key) === raw) storage.removeItem(key);
     }
+  }
+
+  function discardRound(id) {
+    dropRound(id);
     onExpiredRound?.(id);
   }
 
@@ -209,7 +213,7 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
   }
 
   return {
-    enqueue, discard, pending: () => entries().length,
+    enqueue, discard, dropRound, pending: () => entries().length,
     flush() {
       flushing ??= replay().finally(() => { flushing = undefined; });
       return flushing;

@@ -680,6 +680,44 @@ try {
     await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
     assert.equal(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.day), '2026-12-07');
 
+    // Reverse midnight skew: when the server is already on Dec 9 (00:00:05) while the
+    // device clock is 30s slow (23:59:35 Dec 8), the first click releases its unstarted
+    // reservation and the immediate retry starts Dec 9 and settles 3 points cleanly!
+    simNow = Date.parse('2026-12-08T16:00:05.000Z'); // 00:00:05 Dec 9 on server
+    await pageA.clock.setSystemTime(Date.parse('2026-12-08T15:59:35.000Z')); // 23:59:35 Dec 8 on device (30s slow)
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.getByText('已到新的一天，请重新点开始。').waitFor();
+    // Retry immediately while device clock is still 30s slow before midnight!
+    simNow += 1000;
+    await pageA.clock.runFor(1000);
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    const routeDec9 = await pageA.evaluate(() => {
+      const d = JSON.parse(syntheticGame.storage.getItem()).egg.daily;
+      return { day: d.day, cells: d.route };
+    });
+    assert.equal(routeDec9.day, '2026-12-09');
+    simNow += 6050;
+    await pageA.clock.runFor(6050);
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    for (let i = 1; i < routeDec9.cells.length; i++) {
+      simNow += 200;
+      await pageA.clock.runFor(200);
+      await pageA.locator(`#egg-board .tile[data-cell="${routeDec9.cells[i]}"]`).click();
+    }
+    await pageA.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '送到啦！');
+    await pageA.locator('#egg-secondary', { hasText: '结束今天' }).click();
+    await pageA.locator('#egg-sheet-confirm', { hasText: '结束并结算' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天结束啦');
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    const dec9Completions = await pageA.evaluate(() =>
+      JSON.parse(syntheticGame.storage.getItem()).rewards.months['2026-12'].completions.filter(c => c.source === 'egg-delivery'));
+    assert.ok(dec9Completions.some(c => c.points === 3), '30s-slow device settled 3 points on Dec 9 without settlement_expired');
+
     // Verify revoked consent hides observation button!
     const { token: revokeTok } = await (await ctxA.request.post(privateUrl + '/api/login', { data: roles[0] })).json();
     await ctxA.request.put(`${privateUrl}/api/profiles/${profId}/consent`, {

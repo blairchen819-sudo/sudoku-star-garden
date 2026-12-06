@@ -6,6 +6,7 @@ import {
   createEggDelivery,
   createEggObservation,
   eggDailyTimeoutAt,
+  eggTrustedNow,
   expireEggDaily,
   planEggObservation,
   rollEggDaily,
@@ -252,10 +253,21 @@ export function setupEggMemory({
     }
   }
 
+  let acknowledgedServerDay = null;
+
+  function effectiveToday(at, family = null) {
+    const localDay = shanghaiDate(at);
+    const remoteDay = privateGame?.serverDay?.();
+    if (!acknowledgedServerDay && family?.egg?.last?.day === localDay && remoteDay && remoteDay > localDay) {
+      acknowledgedServerDay = remoteDay;
+    }
+    return acknowledgedServerDay && acknowledgedServerDay > localDay ? acknowledgedServerDay : localDay;
+  }
+
   function currentDailyView(family, at) {
-    const today = shanghaiDate(at);
     const daily = family.egg?.daily;
-    if (daily && daily.day === today) return daily;
+    if (daily && daily.day === shanghaiDate(eggTrustedNow(daily, at))) return daily;
+    const today = effectiveToday(at, family);
     if (family.egg?.last?.day === today) {
       return {
         phase: 'done',
@@ -406,24 +418,41 @@ export function setupEggMemory({
           return;
         }
       }
+      let reservedLocally = false;
       const msg = await update((fam, t, rollback) => {
         if (rollback) return '设备时间往回调了，请家长核对时间。';
-        rollEggDaily(fam, t);
-        if (currentDailyView(fam, t)) return null;
+        const reservedDay = privateGame?.roundDay?.(roundId);
+        const trustedStartAt = privateGame?.roundStartedAt?.(roundId);
+        rollEggDaily(fam, Number.isFinite(trustedStartAt) ? trustedStartAt : t);
+        if (currentDailyView(fam, t)) return '今天的挑战已经开始或结束了。';
         const message = !privateGame && startMessage(fam, EGG_GAME, t, 'practice');
         if (message) return message;
-        // The family server books the challenge on the day it reserved it.
-        const reservedDay = privateGame?.roundDay?.(roundId);
-        if (reservedDay && reservedDay !== shanghaiDate(t)) return '已到新的一天，请重新点开始。';
-        const reserved = reserveStart(fam, EGG_GAME, 'practice', t, roundId, {
+        // Release any unstarted server reservation if midnight differs, and let
+        // a retry on a slightly slow device adopt the server's new Shanghai day.
+        const expectedDay = effectiveToday(t, fam);
+        if (reservedDay && reservedDay !== expectedDay) {
+          if (reservedDay > shanghaiDate(t)) acknowledgedServerDay = reservedDay;
+          return '已到新的一天，请重新点开始。';
+        }
+        const startAt = Number.isFinite(trustedStartAt) ? trustedStartAt : t;
+        const reserved = reserveStart(fam, EGG_GAME, 'practice', startAt, roundId, {
           plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
         });
         if (!reserved) return '本局未能保留，请重新开始。';
-        const outcome = startEggLevel(fam, t, { roundId, length: 3 });
+        const outcome = startEggLevel(fam, t, {
+          roundId,
+          day: reservedDay ?? undefined,
+          trustedStartAt: trustedStartAt ?? undefined,
+          length: 3,
+        });
         if (outcome.error) return '今天的挑战已经开始或结束了。';
+        reservedLocally = true;
         lastBeat = -1;
         return null;
       });
+      if (!reservedLocally && privateGame) {
+        await privateGame.cancelReserve?.(roundId);
+      }
       if (msg) setNotice(msg);
       else {
         localReady = false;
@@ -775,7 +804,7 @@ export function setupEggMemory({
     const paused = gameSetting(family, EGG_GAME).paused;
     const obsRemaining = remainingStarts(family, EGG_GAME, at, 'observation');
     const playRemaining = remainingStarts(family, EGG_GAME, at, 'practice');
-    const today = shanghaiDate(at);
+    const today = effectiveToday(at, family);
     const doneToday = family.egg?.last?.day === today || family.egg?.daily?.settled;
     if (paused) {
       ui.quota.textContent = '家长已暂停';
@@ -793,9 +822,9 @@ export function setupEggMemory({
     clearTimeout(timer);
     const at = now();
     const family = getFamily();
-    const today = shanghaiDate(at);
+    const today = effectiveToday(at, family);
 
-    if (family.egg?.daily && family.egg.daily.day !== today) {
+    if (family.egg?.daily && family.egg.daily.day !== shanghaiDate(eggTrustedNow(family.egg.daily, at))) {
       void update((f, t) => {
         rollEggDaily(f, t);
         return null;
