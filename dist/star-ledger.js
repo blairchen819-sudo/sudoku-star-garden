@@ -1,3 +1,5 @@
+import { recordCompletion } from './rewards.js';
+
 export const STAR_LEDGER_KEY = 'star-results';
 
 function emptyLedger() {
@@ -49,13 +51,46 @@ export function registerStarIntent(previous, intent) {
   return { ledger: { ...previous, intents: { ...previous.intents, [roundId]: intent } } };
 }
 
-// A receipt survives an unrelated legacy whole-save overwrite. It certifies
-// eligibility only and never restores the score or completion list.
+// Keep the score receipt after the temporary eligibility receipt is consumed.
 export function recordStarScore(previous, receipt) {
   const { roundId } = receipt;
-  if (Object.hasOwn(previous.draws, roundId) || previous.pending.includes(roundId) ||
-      Object.hasOwn(previous.receipts ?? {}, roundId)) return { ledger: previous };
-  return { ledger: { ...previous, receipts: { ...previous.receipts, [roundId]: receipt } } };
+  const ledger = { ...previous };
+  if (receipt.identity && previous.scoreReceipts?.[roundId]?.identity !== receipt.identity) {
+    ledger.scoreReceipts = { ...previous.scoreReceipts, [roundId]: receipt };
+  }
+  if (!Object.hasOwn(previous.draws, roundId) && !previous.pending.includes(roundId) &&
+      !Object.hasOwn(previous.receipts ?? {}, roundId)) {
+    ledger.receipts = { ...previous.receipts, [roundId]: { roundId, scoreAfter: receipt.scoreAfter, at: receipt.at } };
+  }
+  return { ledger: ledger.scoreReceipts !== previous.scoreReceipts || ledger.receipts !== previous.receipts ? ledger : previous };
+}
+
+export function missingStarScores(ledger, family, identity) {
+  if (!identity) return [];
+  const receipts = Object.values(ledger.scoreReceipts ?? {});
+  if (!receipts.length) return [];
+  const awarded = new Set(Object.values(family.rewards.months).flatMap(month =>
+    month.completions.map(row => row.roundId)));
+  const completed = new Set(family.completed);
+  return receipts.filter(receipt => receipt.identity === identity &&
+    !completed.has(receipt.roundId) && !awarded.has(receipt.roundId));
+}
+
+export function restoreStarScores(family, receipts) {
+  for (const { roundId, level, award, hardWins, at, round } of receipts) {
+    family.score += award;
+    family.wins += 1;
+    family.hardWins += hardWins;
+    family.completed.push(roundId);
+    recordCompletion(family.rewards, roundId, award, at);
+    if (family.rounds[level]?.id === roundId) family.rounds[level] = structuredClone(round);
+    const queued = family.queuedRounds[level];
+    if (queued?.some(entry => entry.id === roundId)) {
+      const remaining = queued.filter(entry => entry.id !== roundId);
+      if (remaining.length) family.queuedRounds[level] = remaining;
+      else delete family.queuedRounds[level];
+    }
+  }
 }
 
 // A preview intent has to be corroborated by the saved score before becoming pending.

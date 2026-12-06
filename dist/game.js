@@ -18,6 +18,7 @@ const privateGame = globalThis.syntheticGame;
 if (!privateGame) offlineGames.identifyPublicGameClient?.();
 const saveStorage = privateGame?.storage ?? localStorage;
 const saveKey = (privateGame?.savePrefix ?? '') + FAMILY_SAVE_KEY;
+const starScoreIdentityKey = `${FAMILY_SAVE_KEY}:star-score-identity`;
 const familyClock = createFamilyClock();
 void preloadLibraries();
 // The private shell, its offline manifest and the staged Edge bundle carry only playAssets.
@@ -213,6 +214,14 @@ function save({ publishStars = true } = {}) {
     if (!serializedWrite) throw new Error('Cross-tab storage unavailable');
     const current = saveStorage.getItem(saveKey);
     if ((current !== null || familySaved) && current !== rawSave) throw new Error('Current family save could not be read');
+    if (!privateGame) {
+      try {
+        if (current === null) saveStorage.removeItem(starScoreIdentityKey);
+        if (current === null || !saveStorage.getItem(starScoreIdentityKey)) {
+          saveStorage.setItem(starScoreIdentityKey, localId());
+        }
+      } catch { /* A missing identity disables new score recovery receipts. */ }
+    }
     const snapshot = serializeFamily(game);
     saveStorage.setItem(saveKey, snapshot);
     familySaved = true;
@@ -276,6 +285,11 @@ function refreshFromStorage() {
 
 function refreshFamilyView({ key, oldValue, newValue }) {
   if (key === null || key === saveKey || (saveKeys.includes(key) && !saveStorage.getItem(saveKey))) {
+    if (!privateGame && key === saveKey && newValue === null) {
+      try {
+        if (saveStorage.getItem(saveKey) === null) saveStorage.removeItem(starScoreIdentityKey);
+      } catch { /* An inaccessible save cannot be repaired. */ }
+    }
     const previousRewards = JSON.stringify(game.rewards);
     const albumBefore = starSnapshot();
     refreshFromStorage();
@@ -493,6 +507,7 @@ function select(index, focus = false) {
 
 // Intents precede scores; a saved score makes the round eligible for settlement.
 let starLedger = null;
+let scoreRepairOwed = false;
 const unarchivedStars = new Set();
 const observedLegacyDraws = new Map();
 let ledgerModule = null;
@@ -507,7 +522,7 @@ function legacyPendingStars() {
 }
 
 function hasPendingStars() {
-  return pendingStars().length || unarchivedStars.size || starLedger?.pending.length ||
+  return scoreRepairOwed || pendingStars().length || unarchivedStars.size || starLedger?.pending.length ||
     Object.keys(starLedger?.intents ?? {}).length || Object.keys(starLedger?.receipts ?? {}).length || legacyPendingStars().length ||
     (!starSeedIsAuthoritative && ready && activeRound()?.award && starLedger?.draws[activeRound().id]);
 }
@@ -587,6 +602,7 @@ function syncWeightedStars(committedPending = []) {
       const legacy = stars?.normalizeStarAlbum(stored.constellations);
       const awardTimes = new Map(Object.values(stored.rewards.months).flatMap(month =>
         month.completions.map(award => [award.roundId, award.at])));
+      const identity = saveStorage.getItem(starScoreIdentityKey);
       return ledgerModule.transactStarLedger(connection, prior => {
         const clean = confirmed && performance.now() - checked < 250;
         const observed = ledgerModule.recordLegacyWitnesses(prior, witnessed);
@@ -594,7 +610,9 @@ function syncWeightedStars(committedPending = []) {
           Object.hasOwn(observed.legacyWitnesses ?? {}, id),
         // The IndexedDB lock fallback uses a second serialized transaction for the score write.
         intent => clean && (!intent.splitWrite || Date.now() - intent.at >= 3000));
+        const missing = new Set(ledgerModule.missingStarScores(verified, stored, identity).map(row => row.roundId));
         const decide = clean ? (id, ledger) => {
+          if (missing.has(id)) return null;
           const old = legacy.draws[id] ?? ledger.legacyWitnesses[id];
           if (old && stars.STAR_CARD_BY_ID[old.id]) return { ...old, rule: 'legacy' };
           if (starSeedIsAuthoritative) {
@@ -617,10 +635,12 @@ function syncWeightedStars(committedPending = []) {
 
     starLedger = result.ledger;
     if (hasPendingStars()) retrySeedLater();
-    await write(serialized => {
+    const restored = await write(serialized => {
       if (!serialized) return;
       refreshFromStorage();
       mergeStarProjection(game);
+      const repaired = restoreStarScoreSave();
+      if (scoreRepairOwed) retrySeedLater();
       const storedProjection = rawSave && JSON.parse(rawSave).constellationsV2;
       const savedProjection = ledgerModule.starLedgerProjection(starLedger, storedProjection?.pending);
       const knownAwards = [...Object.keys(starLedger.draws), ...starLedger.pending];
@@ -633,15 +653,43 @@ function syncWeightedStars(committedPending = []) {
       }
       starView?.refresh();
       const round = ready ? activeRound() : null;
-      if (!round?.award) return;
-      say(victoryMessage(round));
-      if (result.applied.get(round.id)?.rule === 'v2') showOwedStar(stars.starDrawForRound(game, round.id, starLedger?.legacyWitnesses));
+      if (round?.award) {
+        say(victoryMessage(round));
+        if (result.applied.get(round.id)?.rule === 'v2') showOwedStar(stars.starDrawForRound(game, round.id, starLedger?.legacyWitnesses));
+      }
+      return repaired;
     });
+    if (restored) void syncWeightedStars();
   }).catch(() => {
     get('save-warning').hidden = false;
     retrySeedLater();
   });
   return starSync;
+}
+
+// Replay only against the current public save while holding the normal save lock.
+function restoreStarScoreSave() {
+  scoreRepairOwed = false;
+  if (!starLedger || !familySaved || !rawSave || saveStorage.getItem(saveKey) !== rawSave) return false;
+  const missing = ledgerModule.missingStarScores(starLedger, game, saveStorage.getItem(starScoreIdentityKey));
+  if (!missing.length) return false;
+  const updated = readFamily(rawSave, false);
+  ledgerModule.restoreStarScores(updated, missing);
+  mergeStarProjection(updated);
+  const previous = game;
+  const previousRaw = rawSave;
+  game = updated;
+  const saved = save({ publishStars: false });
+  game = previous;
+  rawSave = previousRaw;
+  if (!saved) {
+    scoreRepairOwed = true;
+    return false;
+  }
+  refreshFromStorage();
+  refreshRewards();
+  lobbyView?.refresh();
+  return true;
 }
 
 function showOwedStar(draw) {
@@ -808,15 +856,27 @@ function settlePendingStars() {
 
 function victoryMessage(round) {
   const stickers = round.unlocked.length ? ` 获得贴纸「${round.unlocked.join('」「')}」！` : '';
-  const star = starLedger && stars?.describeStarDraw(stars.starDrawForRound(game, round.id, starLedger?.legacyWitnesses));
+  const star = pendingStarMessage(round.id) ||
+    (starLedger && stars?.describeStarDraw(stars.starDrawForRound(game, round.id, starLedger?.legacyWitnesses)));
   return `过关啦！获得 ${round.award} 分。${stickers}${star ? ` ${star}` : ''}`;
 }
 
-async function saveWithStarIntent(round) {
+function pendingStarMessage(roundId) {
+  if (privateGame) return '';
+  const pending = roundId
+    ? !Object.hasOwn(starLedger?.draws ?? {}, roundId) &&
+      (pendingStars().includes(roundId) || starLedger?.pending.includes(roundId))
+    : pendingStars().some(id => !Object.hasOwn(starLedger?.draws ?? {}, id)) || starLedger?.pending.length;
+  if (!pending) return '';
+  const offline = navigator.serviceWorker?.controller ? '' : '此浏览器的离线功能恢复后会自动再试。';
+  return `卡片抽取待结算，关闭旧游戏页面后再回来看看。${offline}`;
+}
+
+async function saveWithStarIntent(round, at) {
   const transaction = writeTransaction;
   const before = rawSave;
   const prepared = game;
-  const intent = { roundId: round.id, level: game.level, points: round.award, at: Date.now(),
+  const intent = { roundId: round.id, level: game.level, points: round.award, at,
     ...(transaction ? { splitWrite: true } : {}) };
 
   // A fallback transaction already holds the writes store. Queue the intent
@@ -846,7 +906,10 @@ async function saveWithStarIntent(round) {
       game = prepared;
       if (!save()) return false;
       if (!registered) return true;
-      const receipt = { roundId: round.id, scoreAfter: prepared.score, at: Date.now() };
+      let identity;
+      try { identity = saveStorage.getItem(starScoreIdentityKey); } catch { /* Keep the card eligibility receipt. */ }
+      const receipt = { roundId: round.id, level: intent.level, award: round.award, scoreAfter: prepared.score, at,
+        hardWins: Number(intent.level === 'hard' || intent.level === 'hard6'), round, identity };
       // The score has committed. A failed receipt leaves the saved local pending
       // available to retry. The IndexedDB-only lock uses this score-write transaction.
       return loaded.transactStarLedger(connection, previous =>
@@ -863,13 +926,14 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
   const round = activeRound();
   showCheck = false;
   const places = round.values.map((_, i) => place(i, LEVELS[game.level]));
-  const won = awardCompletion(game, game.level, activePuzzle().solution);
+  const at = Date.now();
+  const won = awardCompletion(game, game.level, activePuzzle().solution, at);
   if (won) {
     const reservation = sudokuReservation(round.id);
     if (reservation) reservation.end_reason = "completed";
     if (!privateGame) {
       markPendingStar(round.id);
-      return saveWithStarIntent(round).then(finish);
+      return saveWithStarIntent(round, at).then(finish);
     }
   }
   finish(save());
@@ -890,6 +954,7 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
     lobbyView?.refresh();
     render();
     if (won) renderLibrary();
+    if (won && saved) starView?.refresh();
     if (won && round === activeRound() && round.award) say(victoryMessage(round));
     else if (won && !saved) say('这一步还没保存，请再试一次。');
     else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
@@ -997,6 +1062,10 @@ function queueBoardAction(action, canAct) {
   const index = selected;
   const apply = () => write(() => {
     if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award || get('sudoku').hidden) return;
+    if (!privateGame && restoreStarScoreSave() && activeRound()?.award) {
+      void syncWeightedStars();
+      return;
+    }
     if (gameSetting(game, 'sudoku').paused) return say('这款游戏已由家长暂停。');
     const shown = selected;
     selected = index;
@@ -1456,6 +1525,7 @@ void starsLoading.then(loaded => {
   if (!loaded) return;
   starView = loaded.setupStars({
     getAlbum: () => loaded.combinedStarAlbum(game, starLedger?.legacyWitnesses),
+    getPendingMessage: pendingStarMessage,
     onOpenChange: open => {
       if (open) rewardView.dismiss();
     },

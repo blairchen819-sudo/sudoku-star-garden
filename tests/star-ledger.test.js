@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  reconcileStarIntents, recordStarScore, registerStarIntent, STAR_LEDGER_KEY, starLedgerProjection, transactStarLedger, updateStarLedger,
+  missingStarScores, reconcileStarIntents, recordStarScore, registerStarIntent, restoreStarScores,
+  STAR_LEDGER_KEY, starLedgerProjection, transactStarLedger, updateStarLedger,
 } from '../dist/star-ledger.js';
 import { combinedStarAlbum, starDrawForRound, STAR_CARD_IDS } from '../dist/star-album.js';
+import { awardCompletion, newGame, newRound, puzzleForRound, readSave } from '../dist/progress.js';
+import { recordCompletion } from '../dist/rewards.js';
 
 const aries = 'constellation-ari';
 const gemini = 'constellation-gem';
@@ -143,6 +146,47 @@ test('score receipts keep eligibility after the local score is overwritten', asy
   assert.deepEqual(reconciled.receipts, {});
   assert.deepEqual(reconciled.intents, {});
   assert.deepEqual(ledger.receipts.scored, { roundId: 'scored', scoreAfter: 10, at: 1 });
+});
+
+test('a durable score receipt restores only its completion, including hard-win credit and a queued copy', async () => {
+  const initial = newGame();
+  const level = 'hard';
+  const round = initial.rounds[level] = newRound(level);
+  const roundId = round.id;
+  const at = 1700000000000;
+  const played = structuredClone(initial);
+  played.rounds[level].values = [...puzzleForRound(level, round).solution];
+  assert.ok(awardCompletion(played, level, played.rounds[level].values, at));
+  const receipt = { roundId, level, award: played.score, hardWins: 1, scoreAfter: played.score,
+    at, identity: 'same-save', round: played.rounds[level] };
+  const database = storage();
+  const scored = await transactStarLedger(database, prior => recordStarScore(prior, receipt));
+  const pending = reconcileStarIntents(scored.ledger, () => false, () => true);
+  const { ledger } = updateStarLedger(pending, [], () => noCard);
+  assert.deepEqual(ledger.receipts, {});
+  assert.deepEqual(ledger.scoreReceipts[roundId], receipt);
+  const untouched = structuredClone(initial);
+  assert.deepEqual(missingStarScores(ledger, untouched, 'new-save'), []);
+  recordCompletion(untouched.rewards, roundId, receipt.award, at);
+  assert.deepEqual(missingStarScores(ledger, untouched, 'same-save'), []);
+
+  const queued = structuredClone(initial);
+  const newer = queued.rounds[level] = newRound(level, 1);
+  newer.marks[newer.values.indexOf(0)] = 3;
+  queued.queuedRounds[level] = [round, newRound(level, 2)];
+  for (const family of [initial, queued]) {
+    restoreStarScores(family, missingStarScores(ledger, family, 'same-save'));
+    assert.deepEqual(missingStarScores(ledger, family, 'same-save'), []);
+    assert.equal(family.score, receipt.award);
+    assert.equal(family.wins, 1);
+    assert.equal(family.hardWins, 1);
+    assert.deepEqual(family.completed, [roundId]);
+    assert.deepEqual(family.rewards, played.rewards);
+    assert.doesNotThrow(() => readSave(JSON.stringify(family)));
+  }
+  assert.deepEqual(initial.rounds[level], receipt.round);
+  assert.deepEqual(queued.rounds[level], newer);
+  assert.deepEqual(queued.queuedRounds[level], [newRound(level, 2)]);
 });
 
 test('an old verified witness restores exactly one card and yields to a v2 ruling', () => {

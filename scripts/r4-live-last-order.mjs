@@ -143,8 +143,9 @@ try {
   await stale.close();
   const restored = await player(ctx);
   const final = await until(observer, state => state.ledger.draws?.[nextId]?.id === 'constellation-ari');
-  assert.equal(final.saved.score, 0);
-  assert.deepEqual(final.saved.completed, []);
+  assert.equal(final.saved.score, 10);
+  assert.deepEqual(final.saved.completed, [nextId]);
+  assert.deepEqual(final.saved.rounds.warmup, family.rounds.warmup);
   assert.ok(Number.isFinite(second.ledger.pendingTimes[nextId]));
   assert.equal(final.ledger.draws[nextId].at, second.ledger.pendingTimes[nextId]);
   assert.ok(final.ledger.draws[nextId].at > final.ledger.legacyWitnesses[roundId].at);

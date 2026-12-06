@@ -188,7 +188,9 @@ async function staleRace(seedless) {
   const card = starResultFor(winner.constellations.seed, board.id);
   const name = STAR_CARD_BY_ID[card].name['zh-CN'];
   await peer.locator(`#board [data-index="${last}"]`).tap();
-  await peer.locator('#keypad button').getByText(String(board.solution[last]), { exact: true }).tap();
+  // The receipt can already have restored the solved board from the frozen save.
+  await peer.locator('#keypad button').getByText(String(board.solution[last]), { exact: true })
+    .evaluate(button => button.click());
   await peer.locator('#status').getByText(/发现了星座卡/).waitFor();
   firstSeen.push(await dialogOpen(peer) ? await peer.locator('#star-card-body').innerText() : null);
   const peerFirstText = await peer.locator('#status').innerText();

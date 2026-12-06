@@ -124,7 +124,7 @@ function keepDialogFocus(dialog) {
   });
 }
 
-export function setupStars({ getAlbum, onOpenChange }) {
+export function setupStars({ getAlbum, getPendingMessage, onOpenChange }) {
   const dialog = get('star-album');
   const detail = get('star-card-dialog');
   const body = get('star-card-body');
@@ -144,10 +144,17 @@ export function setupStars({ getAlbum, onOpenChange }) {
   let detailOpener = null;
   let current = null;
   const tiles = new Map();
+  const pending = el('p');
+  pending.hidden = true;
+  pending.setAttribute('role', 'status');
+  get('star-album-progress').after(pending);
 
   // Retain each tile and its focus as other tabs update the album.
   function renderGrid() {
     const counts = getAlbum()?.counts ?? {};
+    const message = getPendingMessage?.() ?? '';
+    pending.hidden = !message;
+    if (pending.textContent !== message) pending.textContent = message;
     get('star-album-progress').textContent =
       `已收集 ${STAR_CARDS.filter(card => counts[card.id] > 0).length} / ${STAR_CARD_TOTAL}`;
     if (!tiles.size) {

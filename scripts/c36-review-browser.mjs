@@ -6,8 +6,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 import { FAMILY_SAVE_KEY, readFamily, serializeFamily } from '../dist/family.js';
 import { loadLibrary } from '../dist/library.js';
-import { recordCompletion } from '../dist/rewards.js';
-import { ensureRound, puzzleForRound } from '../dist/progress.js';
+import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
+import { applyDraw } from '../dist/dino-album.js';
+import { ensureRound, newRound, puzzleForRound } from '../dist/progress.js';
 import { STAR_CARD_BY_ID, STAR_CARD_IDS, starResultFor } from '../dist/star-album.js';
 
 const engine = process.env.STAR_ENGINE ?? 'webkit';
@@ -290,7 +291,7 @@ async function run() {
       window.blockProbes = true;
       window.delayedProbes = 0;
       navigator.serviceWorker.addEventListener('message', event => {
-        if (event.data !== 'public-star-v13-client' || !window.blockProbes) return;
+        if (event.data !== 'public-star-v14-client' || !window.blockProbes) return;
         window.delayedProbes++;
         const deadline = performance.now() + 875;
         while (performance.now() < deadline) { /* exceed the client handshake timeout */ }
@@ -320,13 +321,16 @@ async function run() {
     const workerless = await tab(noWorker);
     await (await prepareLastDigit(workerless))();
     await waitLedger(workerless, state => state?.pending?.includes(roundId));
+    await workerless.locator('#status').getByText(/卡片抽取待结算，关闭旧游戏页面后再回来看看。.*离线功能恢复后会自动再试/).waitFor();
     await workerless.reload();
     await ready(workerless);
+    await workerless.locator('#star-album-open').tap();
+    await workerless.locator('#star-album [role="status"]').getByText(/卡片抽取待结算，关闭旧游戏页面后再回来看看。.*离线功能恢复后会自动再试/).waitFor();
     assert.equal((await ledger(workerless)).draws[roundId], undefined);
     assert.equal((await saved(workerless)).score, 10);
     await assertDialog(workerless, null);
     await noWorker.close();
-    note('PASS no Service Worker: score and durable pending survive reload with no weighted result');
+    note('PASS no Service Worker: score and durable pending survive reload with a visible recovery message and no weighted result');
 
     const fallback = await open(fixture(seedNewCard));
     const idbOnly = await tab(fallback, () => {
@@ -455,7 +459,7 @@ async function run() {
 
     // Round-3 crossed snapshots: a real v18 Dino action commits a frozen
     // snapshot that predates the Sudoku completion in another window.
-    for (const mode of ['witness', 'pending', 'receipt-before-pending']) {
+    for (const mode of ['witness', 'pending', 'receipt-before-pending', 'intent-abort']) {
       const context = await open(fixture(seedNewCard));
       const writer = await oldTab(context, '#dino');
       const legacyIssuer = mode === 'witness' ? await oldTab(context) : null;
@@ -463,16 +467,19 @@ async function run() {
       const reader = await context.newPage();
       await reader.goto(origin + '/state-reader');
       await freezeSave(writer);
-      if (mode === 'receipt-before-pending') await player.evaluate(id => {
+      if (mode === 'receipt-before-pending' || mode === 'intent-abort') await player.evaluate(({ id, mode }) => {
         const original = IDBObjectStore.prototype.put;
         IDBObjectStore.prototype.put = function(value, key) {
-          if (key === 'star-results' && value.pending.includes(id))
+          if (key === 'star-results' && (mode === 'intent-abort' || value.pending.includes(id)))
             throw new DOMException('synthetic delayed pending transition', 'QuotaExceededError');
           return original.call(this, value, key);
         };
-      }, roundId);
+      }, { id: roundId, mode });
       await (await prepareLastDigit(legacyIssuer ?? player))();
-      await waitLedger(reader, state => {
+      if (mode === 'intent-abort') {
+        await player.locator('#status').getByText(/获得 10 分/).waitFor();
+        assert.equal((await ledger(reader))?.scoreReceipts?.[roundId], undefined);
+      } else await waitLedger(reader, state => {
         if (mode === 'witness') return Boolean(state?.legacyWitnesses[roundId]);
         if (mode === 'pending') return state?.pending.includes(roundId);
         return state?.intents[roundId] && state?.receipts?.[roundId]?.scoreAfter === 10;
@@ -489,7 +496,23 @@ async function run() {
       await writer.close();
       await legacyIssuer?.close();
       const restored = await tab(context);
-      if (!legacyIssuer) await waitLedger(reader, state => state?.draws[roundId]?.id === 'constellation-ari');
+      if (mode === 'intent-abort') {
+        assert.equal((await saved(reader)).score, 0);
+        assert.deepEqual((await saved(reader)).completed, []);
+        assert.equal((await ledger(reader))?.draws?.[roundId], undefined);
+        await assertDialog(restored, null);
+        await context.close();
+        note('PASS R5 no receipt: native score saved despite intent failure, and cannot be guessed after legacy overwrites it');
+        continue;
+      }
+      if (!legacyIssuer) {
+        await waitLedger(reader, state => state?.draws[roundId]?.id === 'constellation-ari');
+        await hasResult(restored, 'constellationsV2', roundId);
+      }
+      if (await restored.locator('#star-card-dialog[open]').count()) {
+        await assertDialog(restored, 'constellation-ari');
+        await restored.locator('#star-card-close').tap();
+      }
       await restored.locator('#star-album-open').tap();
       const expected = legacyIssuer ? 'constellation-aql' : 'constellation-ari';
       await restored.locator(`[data-card-id="${expected}"] .star-state`).getByText(/已收集 · 1 张/).waitFor();
@@ -498,21 +521,149 @@ async function run() {
       await ready(restored);
       await assertDialog(restored, null);
       const final = await saved(reader);
-      assert.equal(final.score, 0);
-      assert.deepEqual(final.completed, []);
-      assert.deepEqual(final.rewards, overwritten.rewards);
+      assert.equal(final.score, legacyIssuer ? 0 : 10);
+      assert.deepEqual(final.completed, legacyIssuer ? [] : [roundId]);
       const authority = await ledger(reader);
       if (legacyIssuer) {
+        assert.deepEqual(final.rewards, overwritten.rewards);
+        assert.equal(authority.scoreReceipts?.[roundId], undefined);
         assert.equal(authority.legacyWitnesses[roundId].id, expected);
         assert.deepEqual(authority.draws, {});
       } else {
+        assert.equal(authority.scoreReceipts[roundId].award, 10);
+        assert.deepEqual(final.rounds.warmup, authority.scoreReceipts[roundId].round);
+        assert.equal(Object.values(final.rewards.months).flatMap(month => month.completions).filter(row => row.roundId === roundId).length, 1);
         assert.deepEqual(Object.keys(authority.draws), [roundId]);
         assertEntry(authority.draws[roundId], expected);
         assert.deepEqual(authority.receipts, {});
       }
       await context.close();
-      note(`PASS F1/F4 ${mode}: one card stays in the album after the stale Dino write; no score or completion is recreated`);
+      note(`PASS F1/F4 ${mode}: one card remains, and only an award with a current score receipt is restored`);
     }
+
+    for (const [route, seed, card] of [['#dino', seedNewCard, 'constellation-ari'], ['#sudoku', seedNoCard, null]]) {
+      const initial = readFamily(fixture(seed), false);
+      const now = Date.now();
+      initial.score = 900;
+      initial.wins = 40;
+      initial.dino.album = applyDraw(initial.dino.album, 'r5-historical-dino', 2, [0, 0]).album;
+      initial.constellations.counts = { 'constellation-aql': 2 };
+      initial.rounds.easy = newRound('easy');
+      initial.rounds.easy.marks[initial.rounds.easy.values.indexOf(0)] = 3;
+      recordCompletion(initial.rewards, 'r5-historical', 900, now);
+      for (const label of ['旧兑换', '新兑换', '再次兑换']) setGift(initial.rewards, null, label, 60);
+      assert.equal(redeemGift(initial.rewards, redemptionOffer(monthlyProgress(initial.rewards, now),
+        initial.rewards.gifts[0]), now, 'redeem:r5-initial'), null);
+      const context = await open(serializeFamily(initial));
+      const stale = await oldTab(context, route);
+      const player = await tab(context);
+      const observer = await context.newPage();
+      await observer.goto(origin + '/state-reader');
+      await freezeSave(stale);
+      await (await prepareLastDigit(player))();
+      const waiting = '卡片抽取待结算，关闭旧游戏页面后再回来看看。';
+      await player.locator('#status').getByText(waiting, { exact: false }).waitFor();
+      await waitLedger(observer, state => state?.pending.includes(roundId) && state.scoreReceipts?.[roundId]);
+      const first = await saved(observer);
+      const receipt = (await ledger(observer)).scoreReceipts[roundId];
+      assert.equal(first.score, 910);
+      assert.deepEqual(first.completed, [roundId]);
+      assert.deepEqual(receipt.round, first.rounds.warmup);
+      assert.deepEqual((await ledger(observer)).draws, {});
+      await assertDialog(stale, null);
+      await assertDialog(player, null);
+      await player.reload();
+      await ready(player);
+      await player.locator('#star-album-open').tap();
+      await player.locator('#star-album [role="status"]').getByText(waiting, { exact: false }).waitFor();
+      await player.locator('#star-album-close').tap();
+      await player.close();
+
+      if (route === '#dino') {
+        await stale.locator('#dino-two').click();
+        await stale.locator('#dino-play:visible').waitFor();
+      } else await redeemFromOldPage(stale, '新兑换');
+      const overwritten = await saved(observer);
+      assert.equal(overwritten.score, 900);
+      assert.deepEqual(overwritten.completed, []);
+      assert.deepEqual((await ledger(observer)).scoreReceipts[roundId], receipt);
+      await assertDialog(stale, null);
+
+      const firstPeer = await tab(context);
+      const secondPeer = await tab(context);
+      await assertRecovered(firstPeer, overwritten);
+      await assertRecovered(secondPeer, overwritten);
+      assert.deepEqual((await ledger(observer)).draws, {});
+      await assertDialog(firstPeer, null);
+      await assertDialog(secondPeer, null);
+
+      // The old page retains its stale view and completes a second legitimate redemption.
+      await redeemFromOldPage(stale, '再次兑换');
+      const repeated = await stale.evaluate(() => window.recorded.at(-1));
+      assert.equal(repeated.score, 900);
+      assert.deepEqual(repeated.completed, []);
+      await assertRecovered(firstPeer, repeated);
+      await assertRecovered(secondPeer, repeated);
+      assert.deepEqual((await ledger(observer)).draws, {});
+      await stale.close();
+      await waitLedger(observer, state => Object.hasOwn(state?.draws ?? {}, roundId));
+      const decision = (await ledger(observer)).draws[roundId];
+      assertEntry(decision, card);
+      await firstPeer.locator('#status').getByText(/获得 10 分/).waitFor();
+      await firstPeer.waitForFunction(message => !document.querySelector('#status').textContent.includes(message), waiting);
+      const shown = await Promise.all([firstPeer, secondPeer].map(page => page.locator('#star-card-dialog').evaluate(dialog => dialog.open)));
+      assert.ok(shown.filter(Boolean).length <= Number(Boolean(card)));
+      // A delayed arrival of the exact stale write also leaves the confirmed decision intact.
+      await observer.evaluate(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)),
+        { key: FAMILY_SAVE_KEY, save: repeated });
+      await assertRecovered(secondPeer, repeated);
+      assert.deepEqual((await ledger(observer)).draws, { [roundId]: decision });
+      await firstPeer.reload();
+      await ready(firstPeer);
+      await assertRecovered(firstPeer, repeated);
+      await assertDialog(firstPeer, null);
+      assert.deepEqual((await ledger(observer)).draws, { [roundId]: decision });
+      await context.close();
+      note(`PASS R5 ${route} ${card ?? 'no card'}: repeated frozen writes, concurrent recovery, completed board, untouched collections and legitimate redemptions`);
+
+      async function assertRecovered(page, staleSave) {
+        const snapshot = await page.waitForFunction(({ key, roundId, count }) => {
+          const save = JSON.parse(localStorage.getItem(key));
+          return save.score === 910 && save.completed.includes(roundId) &&
+            Object.values(save.rewards.months).flatMap(month => month.redemptions).length === count && save;
+        }, { key: FAMILY_SAVE_KEY, roundId, count: redemptions(staleSave).length });
+        const recovered = await snapshot.jsonValue();
+        await snapshot.dispose();
+        assert.deepEqual(recovered.completed, [roundId]);
+        assert.equal(recovered.wins, 41);
+        assert.equal(recovered.hardWins, 0);
+        assert.deepEqual(recovered.rounds.warmup, receipt.round);
+        assert.deepEqual(recovered.rounds.easy, initial.rounds.easy);
+        assert.deepEqual(recovered.dino.album, initial.dino.album);
+        assert.deepEqual(recovered.constellations, initial.constellations);
+        assert.deepEqual(recovered.parent, initial.parent);
+        assert.deepEqual(redemptions(recovered), redemptions(staleSave));
+        assert.equal(monthlyProgress(recovered.rewards).available, monthlyProgress(staleSave.rewards).available + 10);
+      }
+    }
+
+    const reset = await open(fixture(seedNoCard));
+    const previous = await tab(reset);
+    await (await prepareLastDigit(previous))();
+    await waitLedger(previous, state => state?.draws[roundId] && state.scoreReceipts?.[roundId]);
+    const oldIdentity = (await ledger(previous)).scoreReceipts[roundId].identity;
+    await previous.evaluate(key => {
+      sessionStorage.setItem('r5-reset-fixture', 'true');
+      localStorage.removeItem(key);
+    }, FAMILY_SAVE_KEY);
+    await previous.reload();
+    await ready(previous);
+    assert.equal((await saved(previous)).score, 0);
+    assert.deepEqual((await saved(previous)).completed, []);
+    assert.notEqual(await previous.evaluate(key => localStorage.getItem(`${key}:star-score-identity`), FAMILY_SAVE_KEY), oldIdentity);
+    await assertDialog(previous, null);
+    await reset.close();
+    note('PASS R5 public save deletion: a new save identity excludes old score receipts');
 
     assert.deepEqual(issues, []);
     for (const { method, query, headers } of requests) {
@@ -534,7 +685,7 @@ async function run() {
       if (!req.url().startsWith(origin + '/') || req.method() !== 'GET' || req.postData()) issues.push(req.url());
     });
     await context.addInitScript(({ key, save }) => {
-      if (!localStorage.getItem(key)) localStorage.setItem(key, save);
+      if (!sessionStorage.getItem('r5-reset-fixture') && !localStorage.getItem(key)) localStorage.setItem(key, save);
     }, { key: FAMILY_SAVE_KEY, save });
     return context;
   }
@@ -562,6 +713,18 @@ async function run() {
     await ready(page);
     return page;
   }
+}
+
+function redemptions(save) {
+  return Object.values(save.rewards.months).flatMap(month => month.redemptions);
+}
+
+async function redeemFromOldPage(page, label) {
+  await page.locator('#gifts').click();
+  await page.getByRole('button', { name: `兑换 ${label}`, exact: true }).click();
+  await page.getByRole('button', { name: '确认兑换', exact: true }).click();
+  await page.getByText(`已兑换「${label}」！`, { exact: true }).waitFor();
+  await page.locator('#reward-close').click();
 }
 
 function assertEntry({ at, ...entry }, id) {
