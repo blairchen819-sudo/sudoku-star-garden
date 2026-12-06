@@ -287,32 +287,29 @@ export function setupEggMemory({
     for (const event of events) privateGame.renderer(roundId, onObservationEvent(event));
   }
 
-  async function runObsAction(action) {
-    if (!obsState) return false;
-    const current = obsState;
+  async function runObsAction(action, state = obsState) {
+    if (!state) return false;
+    const current = state;
     const pending = [];
-    current.pending = pending;
     let imported = false;
     let applied = false;
     const result = await update((family, at) => {
       const round = activeRoundRecord(family, current.roundId);
       if (!round || round.end_reason) return null;
       imported = Boolean(round.imported_play);
-      current.writing = round;
-      obsWriter = current;
+      const actionWriter = { pending, writing: round };
+      obsWriter = actionWriter;
       try {
         const value = action(family, at, round, current.controller);
         applied = true;
         return value;
       } finally {
         obsWriter = null;
-        if (current.writing && !current.writing.end_reason) {
-          current.writing.snapshot = current.controller.snapshot();
-        } else if (current.writing) {
-          delete current.writing.snapshot;
+        if (actionWriter.writing && !actionWriter.writing.end_reason) {
+          actionWriter.writing.snapshot = current.controller.snapshot();
+        } else if (actionWriter.writing) {
+          delete actionWriter.writing.snapshot;
         }
-        current.writing = null;
-        current.pending = null;
       }
     });
     if (typeof result === 'string') {
@@ -334,17 +331,15 @@ export function setupEggMemory({
       now,
       snapshot,
       onEvent(event) {
-        const target = obsWriter ?? obsState;
-        if (!target) return;
-        target.pending?.push(event);
-        if (event.event_type === 'round_end' && target.writing) {
-          target.writing.end_reason = event.end_reason;
-          target.writing.summary = { points: 0 };
+        if (!obsWriter) return;
+        obsWriter.pending.push(event);
+        if (event.event_type === 'round_end' && obsWriter.writing) {
+          obsWriter.writing.end_reason = event.end_reason;
+          obsWriter.writing.summary = { points: 0 };
         }
       },
       onFinish() {
-        const target = obsWriter ?? obsState;
-        if (target?.writing) target.writing.summary = { points: 0 };
+        if (obsWriter?.writing) obsWriter.writing.summary = { points: 0 };
       },
     });
   }
@@ -375,14 +370,14 @@ export function setupEggMemory({
     }
   }
 
-  async function finishObservation(reason) {
-    if (!obsState) return;
+  async function finishObservation(reason, state = obsState) {
+    if (!state) return;
     await runObsAction((_family, _at, round, ctrl) => {
       ctrl.interrupt(reason);
       if (!round.end_reason) round.end_reason = reason;
       round.summary = { points: 0 };
       return null;
-    });
+    }, state);
   }
 
   async function beginDailyChallenge() {
@@ -417,6 +412,9 @@ export function setupEggMemory({
         if (currentDailyView(fam, t)) return null;
         const message = !privateGame && startMessage(fam, EGG_GAME, t, 'practice');
         if (message) return message;
+        // The family server books the challenge on the day it reserved it.
+        const reservedDay = privateGame?.roundDay?.(roundId);
+        if (reservedDay && reservedDay !== shanghaiDate(t)) return '已到新的一天，请重新点开始。';
         const reserved = reserveStart(fam, EGG_GAME, 'practice', t, roundId, {
           plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
         });
@@ -659,11 +657,14 @@ export function setupEggMemory({
         if (!privateGame && !fam.egg.obsSeen.includes(plan.item_id)) {
           fam.egg.obsSeen.push(plan.item_id);
         }
-        obsState = { roundId, controller: null, deadline, plan, done: false, pending, writing: round };
-        obsState.controller = buildObsController(roundId, plan);
-        round.snapshot = obsState.controller.snapshot();
-        obsState.writing = null;
-        obsState.pending = null;
+        obsState = { roundId, controller: null, deadline, plan, done: false };
+        obsWriter = { pending, writing: round };
+        try {
+          obsState.controller = buildObsController(roundId, plan);
+          round.snapshot = obsState.controller.snapshot();
+        } finally {
+          obsWriter = null;
+        }
         activity = 'observation';
         replayIndex = null;
         lastBeat = -1;
@@ -1197,8 +1198,9 @@ export function setupEggMemory({
       clearTimeout(timer);
       if (ui.sheet?.open) ui.sheet.close();
       if (obsState && !obsState.done) {
-        void finishObservation('manual_exit');
+        const closing = obsState;
         obsState = null;
+        void finishObservation('manual_exit', closing);
       }
       if (activity !== 'daily') activity = 'daily';
       teaching = null;

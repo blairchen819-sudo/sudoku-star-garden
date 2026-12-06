@@ -33,13 +33,6 @@ try {
         onEvent: value => window.events.push(value),
         onFinish: value => window.results.push(value),
       };
-      if (game === 'egg') {
-        const { planEgg } = await import('/egg-delivery.js');
-        const { mountEggDelivery } = await import('/egg-delivery-view.js');
-        const plan = planEgg(args);
-        mountEggDelivery(root, plan, options);
-        return plan;
-      }
       if (game === 'insect') {
         const { planInsect } = await import('/insect-light.js');
         const { mountInsectLight } = await import('/insect-light-view.js');
@@ -60,29 +53,7 @@ try {
   const named = name => page.getByRole('button', { name, exact: true });
   const events = () => page.evaluate(() => window.events);
   const results = () => page.evaluate(() => window.results);
-  const moves = { up: '↑ 向上', down: '↓ 向下', left: '← 向左', right: '→ 向右' };
   for (const difficulty of ['low', 'high']) {
-    const firstDate = '2026-12-05';
-    const first = await mount('egg', { mode: 'observation', difficulty, date: firstDate });
-    await named(moves[first.route.steps[0] === 'left' ? 'right' : 'left']).tap();
-    for (const step of first.route.steps) await named(moves[step]).tap();
-    assert.equal((await results())[0].order_errors, 1);
-    assert.equal((await results())[0].points, 0);
-
-    const second = await mount('egg', { mode: 'observation', difficulty, date: '2026-12-06', seen: [{
-      item_id: first.route.id, condition: first.condition, started_shanghai_date: firstDate,
-    }] });
-    assert.equal(second.pair_id, first.pair_id);
-    assert.equal(second.presentation_order, 2);
-    assert.ok(await page.getByText('路线卡：', { exact: false }).isVisible());
-    assert.ok(await named(moves[second.route.steps[0]]).isDisabled());
-    await page.clock.runFor(6000);
-    assert.ok(await page.getByText('路线卡已收起。').isVisible());
-    for (const step of second.route.steps) await named(moves[step]).tap();
-    assert.equal((await results())[0].correct_steps, second.route.length);
-    assert.equal((await results())[0].include_in_game_stats, false);
-    assert.ok((await events()).some(event => event.event_type === 'preview_hidden'));
-
     const insect = await mount('insect', { mode: 'observation', difficulty });
     assert.equal(await page.evaluate(() => window.starts), 0);
     await named('点昆虫').tap();
@@ -137,7 +108,7 @@ try {
   assert.ok((await events()).some(event => event.event_type === 'hint'));
   assert.ok((await events()).some(event => event.event_type === 'item_interrupted'));
   assert.deepEqual(errors, []);
-  console.log('PASS headless WebKit · matched egg routes · insect teaching, errors and interruption · detective touch/keyboard endpoints');
+  console.log('PASS headless WebKit · insect teaching, errors and interruption · detective touch/keyboard endpoints');
 } finally {
   await browser.close();
 }

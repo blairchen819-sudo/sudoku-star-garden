@@ -61,7 +61,7 @@ async function verify(engine) {
   const query = () => parent(path + '/events?from=2026-12-05&to=2026-12-06&limit=200');
   const games = new Map();
   const start = () => page.locator('#new-game-options button').click();
-  async function record(game, type) {
+  async function record(game, type, { presented = true } = {}) {
     await page.waitForFunction(({ game, type }) => {
       const save = JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'sudoku-star-garden-v6'));
       const round = save?.protection.rounds.findLast(row => row.game === game);
@@ -75,7 +75,7 @@ async function verify(engine) {
     const id = 'ui-' + row.round_id.replaceAll(':', '-');
     const proof = (await pending()).filter(event => event.round_id === id);
     assert.ok(proof.some(event => event.event_type === 'start'));
-    assert.ok(proof.some(event => event.event_type === 'present'));
+    assert.equal(proof.some(event => event.event_type === 'present'), presented);
     if (!games.has(game)) games.set(game, { id, proof });
   }
   try {
@@ -145,12 +145,18 @@ async function verify(engine) {
     await lobby();
 
     await open('egg-delivery');
-    await start();
-    await play().getByRole('button', { name: '↑ 向上' }).waitFor();
-    const egg = (await save()).protection.rounds.findLast(row => row.game === 'egg-delivery');
-    const direction = { up: '↑ 向上', right: '→ 向右', down: '↓ 向下', left: '← 向左' };
-    await play().getByRole('button', { name: direction[egg.plan.route.steps[0]], exact: true }).click();
-    await record('egg-delivery', 'step');
+    await page.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await page.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    // The paired server clock runs in real time, so wait out the 6-second preview.
+    await page.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk', null, { timeout: 15000 });
+    const route = (await save()).egg.daily.route;
+    const miss = [route[0] + 1, route[0] - 1, route[0] + 5, route[0] - 5].find(cell => cell >= 0 && cell < 25 &&
+      Math.abs(cell % 5 - route[0] % 5) + Math.abs(Math.floor(cell / 5) - Math.floor(route[0] / 5)) === 1 && cell !== route[1]);
+    for (let step = 0; step < 3; step++) {
+      await page.locator(`#egg-board .tile[data-cell="${step % 2 ? route[0] : miss}"]`).click();
+    }
+    // The daily challenge reports only its start and its settlement.
+    await record('egg-delivery', 'end', { presented: false });
     await lobby();
 
     await open('insect-light');

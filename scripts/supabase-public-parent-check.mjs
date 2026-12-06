@@ -729,12 +729,12 @@ check: try {
 
         for (let index = 1; index <= 3; index++) {
           assert.equal((await game(grant, '/game/rounds', 'POST',
-            { round_id: 'ui-synthetic-egg-' + index, game: 'egg-delivery', mode: 'play' })).status, 200);
+            { round_id: 'ui-synthetic-insect-' + index, game: 'insect-light', mode: 'play' })).status, 200);
         }
-        const fourth = await game(grant, '/game/rounds', 'POST', { round_id: 'ui-synthetic-egg-4', game: 'egg-delivery', mode: 'play' });
+        const fourth = await game(grant, '/game/rounds', 'POST', { round_id: 'ui-synthetic-insect-4', game: 'insect-light', mode: 'play' });
         assert.equal(fourth.status, 409);
         assert.equal(fourth.body.error, 'daily_limit');
-        console.log('Other games keep their limit on the Edge: three egg-delivery starts, the fourth refused');
+        console.log('Other games keep their limit on the Edge: three insect-light starts, the fourth refused');
       } finally { await browser.close(); }
     }
     simulatedTime = readClock();

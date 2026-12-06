@@ -302,16 +302,18 @@ test('an unfinished walk past the round limit settles once at the highest passed
   t += previewDurationMs(5);
   syncEggPreview(family, t);
   walkEggStep(family, five.route.cells[1], t += 1000);
-  // A pause keeps the walk open; resuming restarts the window.
+  // A pause freezes the remaining walk time; resuming continues it, not a fresh window.
+  const remaining = eggDailyTimeoutAt(family.egg.daily) - (t + 1000);
+  assert.ok(remaining > 0 && remaining < EGG_WALK_LIMIT_MS);
   toggleEggPause(family, true, t + 1000);
   assert.equal(expireEggDaily(family, t + 5 * EGG_WALK_LIMIT_MS), null);
   t += 5 * EGG_WALK_LIMIT_MS;
   toggleEggPause(family, false, t);
-  assert.equal(eggDailyTimeoutAt(family.egg.daily), t + EGG_WALK_LIMIT_MS);
+  assert.equal(eggDailyTimeoutAt(family.egg.daily), t + remaining);
   const late = walkEggStep(family, five.route.cells[2], t + EGG_WALK_LIMIT_MS + 30_000);
   assert.deepEqual(late, { phase: 'done', settled: true, points: 4, bestPassed: 4, reason: 'timeout' });
   assert.equal(family.egg.last.reason, 'timeout');
-  assert.equal(family.egg.last.at, t + EGG_WALK_LIMIT_MS);
+  assert.equal(family.egg.last.at, t + remaining);
   assert.deepEqual(family.egg.last.presented.map(sig => sig.split(':')[3].length), [3, 4, 5]);
   assert.equal(family.protection.rounds[0].end_reason, 'completed');
   assert.equal(monthlyProgress(family.rewards, t).earned, 4);

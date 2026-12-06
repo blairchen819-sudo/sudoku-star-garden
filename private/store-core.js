@@ -411,7 +411,8 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       if (session.account && (!round || roundExpired(round, clock()))) {
         const saved = yield get('SELECT * FROM play_rounds WHERE profile_id = ? AND round_id = ?', session.profile_id, roundId);
         requireThat(saved, 'round_not_found', 404);
-        return { round_id: roundId, game: saved.game, mode: 'play', deadline_utc: saved.deadline_utc,
+        return { round_id: roundId, game: saved.game, mode: 'play', start_shanghai_date: saved.day,
+          started_at_utc: saved.started_at_utc, deadline_utc: saved.deadline_utc,
           resumed: true, collect: false };
       }
       requireThat(round, 'round_not_found', 404);

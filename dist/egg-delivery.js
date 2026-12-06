@@ -143,6 +143,19 @@ const validPassedLengths = (list, bestPassed) => Array.isArray(list) &&
 const validPresented = list => Array.isArray(list) &&
   list.every((sig, index) => parseSeenSignature(sig)?.length === index + 3) && new Set(list).size === list.length;
 
+// Per-level completed walks matching each passed presented route in order.
+const validCleared = (cleared, presented, bestPassed) => {
+  const count = bestPassed === 0 ? 0 : bestPassed - 2;
+  if (!Array.isArray(cleared) || cleared.length !== count) return false;
+  for (let i = 0; i < count; i++) {
+    const parsed = parseSeenSignature(presented?.[i]);
+    const walk = cleared[i];
+    if (!parsed || !Array.isArray(walk) || walk.length !== parsed.cells.length) return false;
+    if (!walk.every((cell, idx) => cell === parsed.cells[idx])) return false;
+  }
+  return true;
+};
+
 export function normalizeEggState(raw) {
   if (raw === undefined || raw === null) return newEggState();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -182,12 +195,17 @@ export function normalizeEggState(raw) {
     if (d.previewStartAt !== null && !Number.isFinite(d.previewStartAt)) return null;
     if (d.previewDeadline !== null && !Number.isFinite(d.previewDeadline)) return null;
     if (typeof d.paused !== 'boolean' || !Number.isFinite(d.lastProgressAt) || typeof d.settled !== 'boolean') return null;
+    const walkDeadline = d.walkDeadline ?? null;
+    const pausedWalkRemainingMs = d.pausedWalkRemainingMs ?? null;
+    if (walkDeadline !== null && !Number.isFinite(walkDeadline)) return null;
+    if (pausedWalkRemainingMs !== null && (!Number.isFinite(pausedWalkRemainingMs) || pausedWalkRemainingMs < 0)) return null;
     if (d.settlementReason !== null && typeof d.settlementReason !== 'string') return null;
     if (!Number.isSafeInteger(d.outcomePoints) || d.outcomePoints < 0 ||
         (d.settled ? d.outcomePoints !== d.bestPassed : d.outcomePoints !== 0)) return null;
     if (d.note !== null && typeof d.note !== 'string') return null;
     if (!validPresented(d.presented) || d.presented.length !== (d.route ? d.length - 2 : 0) ||
         (d.route && d.presented.at(-1) !== routeSignature(d.route, d.layout))) return null;
+    if (!validCleared(d.cleared, d.presented, d.bestPassed)) return null;
     daily = {
       roundId: d.roundId,
       day: d.day,
@@ -200,6 +218,8 @@ export function normalizeEggState(raw) {
       path: [...d.path],
       previewStartAt: d.previewStartAt,
       previewDeadline: d.previewDeadline,
+      walkDeadline,
+      pausedWalkRemainingMs,
       paused: d.paused,
       lastProgressAt: d.lastProgressAt,
       settled: d.settled,
@@ -207,6 +227,7 @@ export function normalizeEggState(raw) {
       outcomePoints: d.outcomePoints,
       note: d.note,
       presented: [...d.presented],
+      cleared: d.cleared.map(walk => [...walk]),
     };
   }
   let last = null;
@@ -219,6 +240,7 @@ export function normalizeEggState(raw) {
     if (l.points !== l.bestPassed || typeof l.reason !== 'string' || !Number.isFinite(l.at)) return null;
     if (!validPresented(l.presented) || l.presented.length < l.passedLengths.length ||
         l.presented.length > l.passedLengths.length + 1) return null;
+    if (!validCleared(l.cleared, l.presented, l.bestPassed)) return null;
     last = {
       roundId: l.roundId,
       day: l.day,
@@ -228,6 +250,7 @@ export function normalizeEggState(raw) {
       reason: l.reason,
       at: l.at,
       presented: [...l.presented],
+      cleared: l.cleared.map(walk => [...walk]),
     };
   }
   return {
@@ -294,6 +317,8 @@ export function settleEggDaily(family, at, reason = 'manual_end') {
     ? Math.min(Math.max(daily.lastProgressAt || dayStart, dayStart), dayEnd)
     : at;
   daily.paused = false;
+  daily.walkDeadline = null;
+  daily.pausedWalkRemainingMs = null;
   daily.phase = 'done';
   daily.settled = true;
   daily.settlementReason = reason;
@@ -307,6 +332,7 @@ export function settleEggDaily(family, at, reason = 'manual_end') {
     reason,
     at: settleAt,
     presented: [...daily.presented],
+    cleared: (daily.cleared ?? []).map(walk => [...walk]),
   };
   const round = family.protection?.rounds?.find(row => row.game === EGG_GAME && row.round_id === daily.roundId);
   if (round && !round.end_reason) {
@@ -321,9 +347,11 @@ export function settleEggDaily(family, at, reason = 'manual_end') {
 }
 
 // The original 120-second round limit applies to each remembered walk. Pauses
-// and the wait between levels do not count.
+// freeze the remaining time without resetting it, and the wait between levels
+// does not count.
 export function eggDailyTimeoutAt(daily) {
   if (!daily || daily.settled || daily.paused || !['preview', 'walk'].includes(daily.phase)) return null;
+  if (Number.isFinite(daily.walkDeadline)) return daily.walkDeadline;
   return Math.max(daily.lastProgressAt, daily.previewDeadline ?? 0) + EGG_WALK_LIMIT_MS;
 }
 
@@ -353,11 +381,15 @@ export function syncEggPreview(family, at) {
   if (at < daily.previewDeadline) return false;
   daily.phase = 'walk';
   daily.path = [daily.route[0]];
+  if (!Number.isFinite(daily.walkDeadline) && !daily.paused) {
+    daily.walkDeadline = daily.previewDeadline + EGG_WALK_LIMIT_MS;
+  }
   return true;
 }
 
 export function startEggLevel(family, at, {
   roundId,
+  day,
   length = 3,
   random,
   excludeSigs,
@@ -366,7 +398,7 @@ export function startEggLevel(family, at, {
 } = {}) {
   if (!family.egg) family.egg = newEggState();
   rollEggDaily(family, at);
-  const today = shanghaiDate(at);
+  const today = day ?? shanghaiDate(at);
   let daily = family.egg.daily;
   if (!daily) {
     if (length !== 3 || !roundId) return { error: 'invalid_start' };
@@ -383,6 +415,8 @@ export function startEggLevel(family, at, {
       path: [],
       previewStartAt: null,
       previewDeadline: null,
+      walkDeadline: null,
+      pausedWalkRemainingMs: null,
       paused: false,
       lastProgressAt: at,
       settled: false,
@@ -390,6 +424,7 @@ export function startEggLevel(family, at, {
       outcomePoints: 0,
       note: null,
       presented: [],
+      cleared: [],
     };
   } else {
     if (daily.settled || daily.day !== today) return { error: 'already_settled' };
@@ -420,6 +455,8 @@ export function startEggLevel(family, at, {
   daily.phase = 'preview';
   daily.previewStartAt = at;
   daily.previewDeadline = at + duration;
+  daily.walkDeadline = at + duration + EGG_WALK_LIMIT_MS;
+  daily.pausedWalkRemainingMs = null;
   daily.paused = false;
   daily.lastProgressAt = at;
   return { route, previewDeadline: daily.previewDeadline, durationMs: duration };
@@ -444,6 +481,9 @@ export function walkEggStep(family, cell, at) {
   if (correct) {
     daily.bestPassed = daily.length;
     daily.passedLengths.push(daily.length);
+    daily.cleared.push([...daily.path]);
+    daily.walkDeadline = null;
+    daily.pausedWalkRemainingMs = null;
     daily.phase = 'passed';
     return { phase: 'passed', bestPassed: daily.bestPassed, nextLength: daily.length + 1 };
   }
@@ -454,10 +494,27 @@ export function walkEggStep(family, cell, at) {
 export function toggleEggPause(family, paused, at) {
   const daily = family?.egg?.daily;
   if (!daily || daily.settled || expireEggDaily(family, at)) return false;
-  daily.paused = Boolean(paused);
-  if (!daily.paused) {
-    daily.lastProgressAt = Math.max(daily.lastProgressAt, at);
+  const wantPaused = Boolean(paused);
+  if (wantPaused && !daily.paused) {
+    const deadline = eggDailyTimeoutAt(daily);
+    if (deadline !== null) {
+      const walkStart = daily.phase === 'preview' ? Math.max(at, daily.previewDeadline ?? at) : at;
+      daily.pausedWalkRemainingMs = Math.max(0, Math.min(EGG_WALK_LIMIT_MS, deadline - walkStart));
+      daily.walkDeadline = null;
+    }
+    daily.paused = true;
+    return true;
+  }
+  if (!wantPaused && daily.paused) {
+    daily.paused = false;
     syncEggPreview(family, at);
+    if (['preview', 'walk'].includes(daily.phase)) {
+      const remaining = Number.isFinite(daily.pausedWalkRemainingMs) ? daily.pausedWalkRemainingMs : EGG_WALK_LIMIT_MS;
+      const walkStart = daily.phase === 'preview' ? Math.max(at, daily.previewDeadline ?? at) : at;
+      daily.walkDeadline = walkStart + remaining;
+      daily.pausedWalkRemainingMs = null;
+    }
+    return true;
   }
   return true;
 }

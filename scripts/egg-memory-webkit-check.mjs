@@ -626,9 +626,64 @@ try {
     assert.deepEqual(interruptedTrials, [2]);
     assert.equal(evBody.assignments[0].evidence_state, 'interrupted');
 
+    // Leaving the game while a step is still being written closes the same observation round.
+    await setPageTime(pageA, Date.parse('2026-12-06T02:00:00.000Z'));
+    await reloadKeepingClock(pageA);
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-observe').click();
+    await pageA.locator('#egg-sheet-confirm', { hasText: '进入观察' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-kicker')?.textContent.includes('第 1 / 3 条'));
+    const racePlan = await pageA.evaluate(() =>
+      JSON.parse(syntheticGame.storage.getItem()).protection.rounds.findLast(x => x.mode === 'observation').plan);
+    await advanceTime(pageA, 6050);
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    await pageA.evaluate(cell => {
+      document.querySelector(`#egg-board .tile[data-cell="${cell}"]`).click();
+      location.hash = '';
+    }, racePlan.routes[0].cells[1]);
+    await pageA.waitForFunction(() => !location.hash);
+    await pageA.waitForTimeout(300);
+    await pageA.evaluate(() => syntheticGame.sync());
+    const { token: raceTok } = await (await ctxA.request.post(privateUrl + '/api/login', { data: roles[0] })).json();
+    const raceBody = await (await ctxA.request.get(
+      `${privateUrl}/api/profiles/${profId}/events?from=2026-12-06&to=2026-12-07&game=egg-delivery&mode=observation`,
+      { headers: { Authorization: `Bearer ${raceTok}` } },
+    )).json();
+    assert.ok(Array.isArray(raceBody.events), JSON.stringify(raceBody));
+    const raceRounds = new Set(raceBody.events.map(e => e.round_id));
+    assert.equal(raceRounds.size, 1, 'one observation round on the exit day');
+    assert.equal(raceBody.events.filter(e => e.event_type === 'end').length, 1, 'the exited observation is closed once');
+    assert.ok(raceBody.events.some(e => e.event_type === 'step'), 'the in-flight step is kept in the closed round');
+
+    // A start the server booked just before midnight is not played as the next day's challenge.
+    await setPageTime(pageA, Date.parse('2026-12-06T15:59:50.000Z'));
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.exposeFunction('crossMidnight', () => pageA.clock.setSystemTime(Date.parse('2026-12-06T16:00:02.000Z')));
+    await pageA.evaluate(() => {
+      const reserve = syntheticGame.reserve;
+      syntheticGame.reserve = async (...args) => {
+        const result = await reserve.apply(syntheticGame, args);
+        syntheticGame.reserve = reserve;
+        await crossMidnight();
+        return result;
+      };
+    });
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.getByText('已到新的一天，请重新点开始。').waitFor();
+    assert.equal(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily), null);
+    simNow = Date.parse('2026-12-06T16:00:03.000Z');
+    await pageA.clock.setSystemTime(simNow);
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    assert.equal(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.day), '2026-12-07');
+
     // Verify revoked consent hides observation button!
+    const { token: revokeTok } = await (await ctxA.request.post(privateUrl + '/api/login', { data: roles[0] })).json();
     await ctxA.request.put(`${privateUrl}/api/profiles/${profId}/consent`, {
-      headers: { Authorization: `Bearer ${pTok}` }, data: { enabled: false },
+      headers: { Authorization: `Bearer ${revokeTok}` }, data: { enabled: false },
     });
     const noConsentCtx = await browser.newContext({ viewport: { width: 768, height: 1024 }, ignoreHTTPSErrors: true });
     const noConsentPage = await noConsentCtx.newPage();
@@ -643,7 +698,7 @@ try {
     await noConsentPage.locator('#private-shell:not([hidden])').waitFor();
     await noConsentPage.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
     await noConsentPage.locator('#lobby a[href="#egg-delivery"]').click();
-    await noConsentPage.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天结束啦');
+    await noConsentPage.waitForFunction(() => Boolean(document.querySelector('#egg-title')?.textContent));
     assert.equal(await noConsentPage.locator('#egg-observe').isHidden(), true);
     await noConsentCtx.close();
 

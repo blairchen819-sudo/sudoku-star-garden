@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { exportPlaySave, readFamily } from '../dist/family.js';
 import { preloadLibraries } from '../dist/library.js';
+import { parseSeenSignature } from '../dist/library/egg-routes.js';
 import { LEVELS } from '../dist/puzzles.js';
 import { puzzleForRound } from '../dist/progress.js';
 import { DINO_DAILY_COMPLETE_ROUNDS, DINO_ROUND_POINTS } from '../dist/dino.js';
@@ -128,14 +129,19 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       if (priorEgg.daily && nextEgg.daily && priorEgg.daily.roundId === nextEgg.daily.roundId) {
         requireThat(nextEgg.daily.day === priorEgg.daily.day &&
           nextEgg.daily.bestPassed >= priorEgg.daily.bestPassed &&
+          (priorEgg.daily.cleared ?? []).every((walk, idx) => equal(walk, nextEgg.daily.cleared?.[idx])) &&
           (!priorEgg.daily.settled || (nextEgg.daily.settled && nextEgg.daily.outcomePoints === priorEgg.daily.outcomePoints)),
         'round_history_changed', 409);
       }
     }
     if (nextEgg?.last && !equal(priorEgg?.last, nextEgg.last)) {
       const lastRound = nextRounds.get(nextEgg.last.roundId);
+      const count = nextEgg.last.bestPassed === 0 ? 0 : nextEgg.last.bestPassed - 2;
       requireThat(lastRound?.game === 'egg-delivery' && lastRound.mode !== 'observation' &&
-        lastRound.started_shanghai_date === nextEgg.last.day, 'invalid_settlement', 409);
+        lastRound.started_shanghai_date === nextEgg.last.day &&
+        Array.isArray(nextEgg.last.cleared) && nextEgg.last.cleared.length === count &&
+        nextEgg.last.cleared.every((walk, idx) => equal(walk, parseSeenSignature(nextEgg.last.presented?.[idx])?.cells)),
+      'invalid_settlement', 409);
     }
     if (nextEgg?.daily && !nextEgg.daily.settled) {
       const dailyRound = nextRounds.get(nextEgg.daily.roundId);
@@ -147,6 +153,10 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         requireThat(nextEgg.seen?.[key]?.includes(sig) &&
           (!priorEgg?.seen?.[key]?.includes(sig) || priorDaily[index] === sig), 'invalid_settlement', 409);
       });
+      const clearedCount = nextEgg.daily.bestPassed === 0 ? 0 : nextEgg.daily.bestPassed - 2;
+      requireThat(Array.isArray(nextEgg.daily.cleared) && nextEgg.daily.cleared.length === clearedCount &&
+        nextEgg.daily.cleared.every((walk, idx) => equal(walk, parseSeenSignature(nextEgg.daily.presented[idx])?.cells)),
+      'invalid_settlement', 409);
     }
 
     const earned = appended(prior.rewards, snapshot.rewards, 'completions', entry => entry.roundId);
@@ -217,16 +227,25 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
             round.summary?.points === best && round.summary?.bestPassed === best &&
             Array.isArray(eggLast.passedLengths) && eggLast.passedLengths.length === best - 2 &&
             eggLast.passedLengths.every((len, idx) => len === idx + 3), 'invalid_settlement', 409);
-          // Each passed level is bound to a route first shown in this challenge.
+          // Each passed level is bound to a route first shown in this challenge
+          // and its recorded full cell walk.
           const presented = eggLast.presented;
-          requireThat(Array.isArray(presented) && presented.length >= best - 2 && presented.length <= best - 1,
-            'invalid_settlement', 409);
+          const cleared = eggLast.cleared;
+          requireThat(Array.isArray(presented) && presented.length >= best - 2 && presented.length <= best - 1 &&
+            Array.isArray(cleared) && cleared.length === best - 2, 'invalid_settlement', 409);
           const priorDaily = priorEgg?.daily?.roundId === entry.roundId ? priorEgg.daily.presented ?? [] : [];
           presented.forEach((sig, index) => {
             const key = String(index + 3);
             requireThat(snapshot.egg.seen?.[key]?.includes(sig) &&
               (!priorEgg?.seen?.[key]?.includes(sig) || priorDaily[index] === sig), 'invalid_settlement', 409);
+            if (index < cleared.length) {
+              requireThat(equal(cleared[index], parseSeenSignature(sig)?.cells), 'invalid_settlement', 409);
+            }
           });
+          if (priorEgg?.daily?.roundId === entry.roundId) {
+            requireThat((priorEgg.daily.cleared ?? []).every((walk, idx) => equal(walk, cleared[idx])),
+              'round_history_changed', 409);
+          }
           requireThat(!settledEggDays.has(trusted.day), 'daily_limit', 409);
           settledEggDays.add(trusted.day);
         }

@@ -272,7 +272,8 @@ export function stageAccountPlay(file, source) {
       location.hash === '#' + game && !privateGame.offline() && !privateGame.quota(game).paused &&
       !gameSetting(getFamily(), game).paused);`);
     if (source.includes('onObservationEvent: event => event')) {
-      replace('  const eggMemory = setupEggMemory({', `  const eggClock = privateGame?.account && privateGame.collecting ? activeClock(() =>
+      // Device grants exist only with consent; account grants carry it in collecting.
+      replace('  const eggMemory = setupEggMemory({', `  const eggClock = privateGame && (!privateGame.account || privateGame.collecting) ? activeClock(() =>
     location.hash === '#egg-delivery' && !privateGame.offline() && !privateGame.quota('egg-delivery').paused &&
     !gameSetting(getFamily(), 'egg-delivery').paused && !eggMemory?.isObservationPaused?.()) : null;
   const eggMemory = setupEggMemory({`);

@@ -438,7 +438,10 @@ async function launch(status) {
       item_id: item, frozen_ref: plan.pair_id ?? item, presentation_order: plan.presentation_order ?? 1,
     } : null;
     rounds.set(localId, { round: { round_id, game, mode }, seq: result.last_seq ?? 0,
-      ended: result.ended, collect: result.collect, ...(result.provisional && { provisional: true }), deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
+      ended: result.ended, collect: result.collect, ...(result.provisional && { provisional: true }),
+      day: result.start_shanghai_date ?? null,
+      startedAt: result.started_at_utc ? Date.parse(result.started_at_utc) : null,
+      deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
       ...(result.first_event_id && { firstEventId: result.first_event_id }),
       bankVersion: plan?.bank_version ?? bankVersion, observation, keepUntil,
       ...(plan ? { plan, item } : {}) });
@@ -590,7 +593,8 @@ async function launch(status) {
           localStorage.setItem(ticketKey(ticket.round_id), JSON.stringify({
             slot_id: slot.slot_id, round_id: ticket.round_id, started_at, ...(duration ? { duration_ms: duration } : {}),
           }));
-          remember(localId, { ...ticket, deadline_utc: duration ? new Date(Date.parse(started_at) + duration).toISOString() : null },
+          remember(localId, { ...ticket, start_shanghai_date: slot.day, started_at_utc: started_at,
+            deadline_utc: duration ? new Date(Date.parse(started_at) + duration).toISOString() : null },
             { plan, item, bankVersion, keepUntil: Date.parse(started_at) + 7 * dayMs });
           const start = plan ? mapRendererEvent({ game }, rounds.get(localId)) : {};
           emit(localId, { ...start, event_type: 'start', occurred_at_utc: started_at });
@@ -637,6 +641,8 @@ async function launch(status) {
       return request('/game/rounds/' + state.round.round_id + '/dino-seen', 'POST', { signature });
     },
     roundPlan: id => rounds.get(id)?.plan,
+    roundDay: id => getRound(id)?.day ?? null,
+    roundStartedAt: id => getRound(id)?.startedAt ?? null,
     setupSudokuObservation: (await import('/sudoku-observation.js')).setupSudokuObservation,
     emit,
     renderer(localId, event) {

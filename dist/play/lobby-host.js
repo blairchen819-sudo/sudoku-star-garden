@@ -51,7 +51,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     eggActive = true;
     eggMemory?.activate();
   };
-  const eggClock = privateGame?.account && privateGame.collecting ? activeClock(() =>
+  const eggClock = privateGame && (!privateGame.account || privateGame.collecting) ? activeClock(() =>
     location.hash === '#egg-delivery' && !privateGame.offline() && !privateGame.quota('egg-delivery').paused &&
     !gameSetting(getFamily(), 'egg-delivery').paused && !eggMemory?.isObservationPaused?.()) : null;
   const eggMemory = setupEggMemory({

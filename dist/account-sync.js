@@ -22,6 +22,35 @@ function projectSave(raw) {
   return snapshot;
 }
 
+const isObservationRow = row => row?.mode === 'observation' || row?.plan?.mode === 'observation';
+
+function mergeDeviceLocal(remoteSnapshot, previousLocalRaw, collecting) {
+  if (!collecting || !previousLocalRaw) return JSON.stringify(remoteSnapshot);
+  try {
+    const prior = readFamily(previousLocalRaw, false);
+    const next = structuredClone(remoteSnapshot);
+    const obsRows = prior.protection.rounds.filter(isObservationRow);
+    if (obsRows.length) {
+      const existingIds = new Set(next.protection.rounds.map(row => row.round_id));
+      for (const row of obsRows) {
+        if (!existingIds.has(row.round_id)) next.protection.rounds.push(row);
+      }
+    }
+    if (prior.egg?.obsSeen?.length && next.egg) {
+      next.egg.obsSeen = [...new Set([...(next.egg.obsSeen ?? []), ...prior.egg.obsSeen])];
+    }
+    if (prior.dino?.observationDay && next.dino && !next.dino.observationDay) {
+      next.dino.observationDay = prior.dino.observationDay;
+    }
+    if (prior.dino?.run?.variant === 'observation' && next.dino && !next.dino.run) {
+      next.dino.run = prior.dino.run;
+    }
+    return JSON.stringify(next);
+  } catch {
+    return JSON.stringify(remoteSnapshot);
+  }
+}
+
 const hasUpdates = record => Boolean(record.draft || record.pending || record.openings?.length);
 
 // The cached save and its outbox are written together. One frozen operation can
@@ -67,7 +96,7 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
       return;
     }
     if (!failure && !equivalent && (hasUpdates(current) || remote.revision < current.revision)) return;
-    const local = JSON.stringify(remote.snapshot);
+    const local = mergeDeviceLocal(remote.snapshot, current.local, Boolean(grant.collect));
     // Use the same projection for the baseline and for subsequent writes.
     put({ ...empty, revision: remote.revision, local, projection: JSON.stringify(projectSave(local)) });
     if (equivalent) notice = undefined;

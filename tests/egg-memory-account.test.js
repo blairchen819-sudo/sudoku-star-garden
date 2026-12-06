@@ -289,11 +289,17 @@ test('a late offline settlement past the queue window, or one reusing earlier ro
   assert.equal(read.revision, booked.revision);
   family = readFamily(JSON.stringify(read.snapshot), false);
   const second = reserveDaily(store, device, family, '2026-11-21', now());
-  const reused = family.egg.last.presented;
+  const reused = { presented: family.egg.last.presented, cleared: family.egg.last.cleared };
   playDaily(family, second, 4, clock);
   settleEggDaily(family, now(), 'manual_end');
   const forged = JSON.parse(serializeFamily(family));
-  forged.egg.last.presented = [...reused];
+  forged.egg.last.presented = [...reused.presented];
+  forged.egg.last.cleared = reused.cleared.map(walk => [...walk]);
+  // Points without a recorded walk for each passed level are refused too.
+  const unwalked = JSON.parse(serializeFamily(family));
+  unwalked.egg.last.cleared = [];
+  assert.throws(() => store.accountWrite(device, { operation_id: 'op-unwalked', revision: read.revision, snapshot: unwalked }),
+    { status: 400, message: 'invalid_play_save' });
   assert.throws(() => store.accountWrite(device, { operation_id: 'op-forged', revision: read.revision, snapshot: forged }),
     { status: 409, message: 'invalid_settlement' });
   const honest = store.accountWrite(device, {
@@ -313,4 +319,56 @@ test('the family staging transform applies to the current bundle and times egg o
   assert.match(lobby, /onObservationEvent: event => \(eggClock \? timeRendererEvent\(eggClock, event\) : event\)/);
   const worker = await readFile(new URL('../dist/games-common.js', import.meta.url), 'utf8');
   assert.match(worker, /`\$\{cachePrefix\}v\$\{cacheGeneration\}(-[a-z0-9-]+)?:\$\{scope\}`/);
+});
+
+async function loadAccountSync() {
+  const { readFile, writeFile, mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const familyUrl = new URL('../dist/family.js', import.meta.url).href;
+  const source = (await readFile(new URL('../private/account-sync.js', import.meta.url), 'utf8'))
+    .replace("'/play/family.js'", JSON.stringify(familyUrl));
+  const file = join(await mkdtemp(join(tmpdir(), 'account-sync-')), 'account-sync.mjs');
+  await writeFile(file, source);
+  return import(file);
+}
+
+test('adopting the family save keeps this device\'s observation state while collection is granted', async t => {
+  const { createAccountSync } = await loadAccountSync();
+  const contents = new Map();
+  const previousStorage = globalThis.localStorage;
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  globalThis.localStorage = { getItem: key => contents.get(key) ?? null, setItem: (key, value) => contents.set(key, value),
+    removeItem: key => contents.delete(key) };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request: (_, work) => work() } } });
+  t.after(() => {
+    globalThis.localStorage = previousStorage;
+    if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator);
+  });
+
+  const local = readFamily(null, true);
+  local.protection.rounds.push({ game: 'egg-delivery', mode: 'observation', round_id: 'egg-obs-local',
+    started_shanghai_date: '2026-12-05', end_reason: 'completed' });
+  local.egg.obsSeen = ['egg-obs-07'];
+  const remoteFamily = readFamily(null, true);
+  remoteFamily.rewards = local.rewards;
+  const remote = { revision: 2, snapshot: JSON.parse(exportPlaySave(remoteFamily, { includeOnline: true })).save };
+  for (const collect of [true, false]) {
+    const key = 'sync-' + collect;
+    contents.set(key, JSON.stringify({ epoch: 'e1', revision: 1, local: serializeFamily(local), draft: null, pending: null }));
+    const sync = createAccountSync({ key, grant: { epoch: 'e1', collect }, request: async () => remote,
+      beforeAdopt: async () => {}, changed: () => {} });
+    await sync.sync();
+    const adopted = readFamily(sync.storage.getItem(), false);
+    assert.equal(adopted.protection.rounds.some(row => row.round_id === 'egg-obs-local'), collect);
+    assert.deepEqual(adopted.egg.obsSeen, collect ? ['egg-obs-07'] : []);
+    assert.equal(sync.pending(), false);
+  }
+});
+
+test('staged egg observation timing covers consented device grants as well as consented accounts', async () => {
+  const { stageAccountPlay } = await import('../scripts/stage-sudoku-account.mjs');
+  const { readFile } = await import('node:fs/promises');
+  const staged = stageAccountPlay('lobby-host.js', await readFile(new URL('../dist/lobby-host.js', import.meta.url), 'utf8'));
+  assert.match(staged, /const eggClock = privateGame && \(!privateGame\.account \|\| privateGame\.collecting\) \? activeClock/);
 });
