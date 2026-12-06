@@ -146,6 +146,37 @@ try {
   assert.equal(rows.filter(row => row.event_type === 'start').length, 2);
   assert.deepEqual((await sudokuRows()).map(row => row.round_id), [first.id, six.id]);
   console.log(`PASS ${engine} private · clear emits one erase per cleared cell and one undo restores both · no extra start`);
+
+  // Leaving sudoku while the start is pending records nothing locally; coming back resumes that server round.
+  await page.locator('#modes button', { hasText: '9×9' }).click();
+  await page.locator(`#board[data-puzzle-id="${nine.id}"]:visible`).waitFor();
+  const nineBlank = nine.clues.indexOf(0);
+  await page.locator(`#board [data-index="${nineBlank}"]`).tap();
+  await page.locator('#keypad button').getByText(String(nine.solution[nineBlank]), { exact: true }).tap();
+  await waitHeld(4);
+  await byId('choose-lobby').click();
+  await page.locator('#sudoku').waitFor({ state: 'hidden' });
+  release();
+  await page.waitForTimeout(500);
+  state = await save();
+  assert.deepEqual((await sudokuRows()).map(row => row.round_id), [first.id, six.id], 'no local start after leaving');
+  assert.deepEqual(state.rounds[nine.level].values, nine.clues, 'nothing written after leaving');
+  await flush();
+  assert.equal((await events()).some(row => row.item_id === nine.id && row.event_type === 'present'), false);
+
+  await page.locator('#lobby a[href="#sudoku"]').click();
+  await page.locator(`#board[data-puzzle-id="${nine.id}"]:visible`).waitFor();
+  await page.locator(`#board [data-index="${nineBlank}"]`).tap();
+  await page.locator('#keypad button').getByText(String(nine.solution[nineBlank]), { exact: true }).tap();
+  await releaseStart(5);
+  await page.waitForFunction(({ prefix, level, index, value }) =>
+    JSON.parse(localStorage.getItem(globalThis.syntheticGame.savePrefix + prefix)).rounds[level].values[index] === value,
+  { prefix: 'sudoku-star-garden-v6', level: nine.level, index: nineBlank, value: nine.solution[nineBlank] });
+  assert.deepEqual((await sudokuRows()).map(row => row.round_id), [first.id, six.id, nine.id]);
+  assert.equal(await page.evaluate(() => globalThis.syntheticGame.quota('sudoku').available), 0, 'one server start for 9×9');
+  await flush();
+  assert.equal((await events()).filter(row => row.event_type === 'start').length, 3);
+  console.log(`PASS ${engine} private · leaving during a pending start records nothing locally · returning resumes that round without another start`);
   assert.deepEqual(errors, []);
   await context.close();
 } finally {

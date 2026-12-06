@@ -241,6 +241,8 @@ try {
   assert.deepEqual(completions(reloaded), completions(won), 'no repeated settlement');
   assert.equal(reloaded.score, won.score);
   assert.equal((await sudokuRows(tab)).length, 3);
+  assert.equal(await tab.locator('#board .cell.filled').first().evaluate(node => getComputedStyle(node).backgroundColor),
+    'rgb(220, 243, 223)', 'completed tint survives reload');
   evidence.completion = { id: resumed.id, score: won.score };
   await ipad.close();
   console.log('PASS iPad touch · lobby five entries · board fillable on open and after replace · one start per board across reload/tab/tier switch · limit notice instead of blank board · given/hand/empty colors · clear + single undo · completion settles once');

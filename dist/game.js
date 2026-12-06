@@ -267,6 +267,7 @@ function renderNoRound(message) {
   for (const id of ['undo', 'erase', 'clear', 'notes', 'check']) get(id).disabled = true;
   get('new').classList.remove('primary');
   document.body.classList.remove('victory');
+  board.classList.remove('complete');
   renderLevelChoice(LEVELS[game.level].size);
   syncSudokuAccess();
   say(message);
@@ -400,6 +401,7 @@ function render() {
   get('undo').disabled = Boolean(award) || !undo.length;
   get('erase').disabled = locked || (!values[selected] && !marks[selected]);
   get('clear').disabled = Boolean(award) || !handEntries(activeRound(), clues).length;
+  board.classList.toggle('complete', Boolean(award));
   get('notes').disabled = Boolean(award);
   get('notes').setAttribute('aria-pressed', String(pencil));
   get('check').disabled = Boolean(award);
@@ -484,7 +486,7 @@ function sudokuBlock() {
   const round = ready && activeRound();
   if (!round || round.award) return null;
   if (gameSetting(game, 'sudoku').paused) return '这款游戏已由家长暂停。';
-  if (sudokuReservation(round.id) || sudokuStarting?.id === round.id) return null;
+  if (sudokuReservation(round.id) || sudokuStarting?.id === round.id || privateGame?.canResume(round.id)) return null;
   const message = startMessage(game, 'sudoku', effectiveNow());
   return message && `${message}这道题还没开始，暂时不能填。`;
 }
@@ -539,7 +541,7 @@ function startPrivateSudoku(roundId) {
     const error = await privateGame.reserve(roundId, 'sudoku', { bankVersion: 'sudoku-catalog' });
     if (error) return error;
     await write(() => {
-      if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award) return;
+      if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award || get('sudoku').hidden) return;
       if (!sudokuReservation(roundId)) allowSudoku(activeRound());
     });
     return null;
