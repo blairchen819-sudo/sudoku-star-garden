@@ -19,7 +19,7 @@
         "source": "https://science.nasa.gov/universe/stories/quick-reads/discovering-the-universe-through-the-constellation-orion/"
       },
       "image": {
-        "src": "art/constellation-ori.webp",
+        "src": "media/constellations/constellation-ori.webp",
         "width": 960,
         "height": 640,
         "alt": {
@@ -53,7 +53,7 @@
         "source": "https://www.iau.org/IAU/Astronomy-FAQs/Constellations.aspx"
       },
       "image": {
-        "src": "art/constellation-cas.webp",
+        "src": "media/constellations/constellation-cas.webp",
         "width": 960,
         "height": 640,
         "alt": {
@@ -83,7 +83,7 @@
       },
       "myth": null,
       "image": {
-        "src": "art/constellation-cru.webp",
+        "src": "media/constellations/constellation-cru.webp",
         "width": 960,
         "height": 640,
         "alt": {
@@ -113,7 +113,7 @@
       },
       "myth": null,
       "image": {
-        "src": "art/constellation-uma.webp",
+        "src": "media/constellations/constellation-uma.webp",
         "width": 960,
         "height": 640,
         "alt": {
@@ -143,7 +143,7 @@
       },
       "myth": null,
       "image": {
-        "src": "art/constellation-umi.webp",
+        "src": "media/constellations/constellation-umi.webp",
         "width": 960,
         "height": 640,
         "alt": {
@@ -173,7 +173,7 @@
       },
       "myth": null,
       "image": {
-        "src": "art/constellation-cyg.webp",
+        "src": "media/constellations/constellation-cyg.webp",
         "width": 960,
         "height": 640,
         "alt": {
@@ -203,7 +203,7 @@
       },
       "myth": null,
       "image": {
-        "src": "art/constellation-lyr.webp",
+        "src": "media/constellations/constellation-lyr.webp",
         "width": 960,
         "height": 640,
         "alt": {
@@ -233,7 +233,7 @@
       },
       "myth": null,
       "image": {
-        "src": "art/constellation-aql.webp",
+        "src": "media/constellations/constellation-aql.webp",
         "width": 960,
         "height": 640,
         "alt": {
@@ -263,7 +263,7 @@
       },
       "myth": null,
       "image": {
-        "src": "art/constellation-sco.webp",
+        "src": "media/constellations/constellation-sco.webp",
         "width": 960,
         "height": 640,
         "alt": {
@@ -293,7 +293,7 @@
       },
       "myth": null,
       "image": {
-        "src": "art/constellation-tau.webp",
+        "src": "media/constellations/constellation-tau.webp",
         "width": 960,
         "height": 640,
         "alt": {
@@ -323,7 +323,7 @@
       },
       "myth": null,
       "image": {
-        "src": "art/constellation-gem.webp",
+        "src": "media/constellations/constellation-gem.webp",
         "width": 960,
         "height": 640,
         "alt": {
@@ -353,7 +353,7 @@
       },
       "myth": null,
       "image": {
-        "src": "art/constellation-leo.webp",
+        "src": "media/constellations/constellation-leo.webp",
         "width": 960,
         "height": 640,
         "alt": {

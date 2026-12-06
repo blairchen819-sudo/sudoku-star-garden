@@ -18,7 +18,13 @@
 python3 -m http.server 8775 --bind 127.0.0.1 --directory dist
 npm test
 SUDOKU_URL=http://127.0.0.1:8775/ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-browser-check.mjs
+SUDOKU_URL=http://127.0.0.1:8775/ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/browser-check.mjs
+SUDOKU_URL=http://127.0.0.1:8775/ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/dino-browser-check.mjs
 ```
+
+结算仍会自动打开 `#star-card-dialog`。既有走查通过 `scripts/star-dialog.mjs` 的 `dismissStarCardDialog` 在胜利后关闭弹窗，再点题库 / 恐龙等控件；不改变产品弹窗策略。窄屏 masthead 收紧（≤640 CSS px）并缩短入口文案为「星座」，避免新增入口撑破首屏 layout 断言。
+
+`scripts/browser-check.mjs` 在候选上可完整跑通。`scripts/dino-browser-check.mjs` 已越过胜利抽卡拦截，但仍卡在基线十题语义欠账：脚本期望 `#dino-quota` 匹配 `/15 题.*3 局/`，现网文案为「今日还剩 3 / 3 完整局」（另有 `/第 1 \/ 5 题/` 等旧题量断言）。
 
 ## 机制摘要
 
