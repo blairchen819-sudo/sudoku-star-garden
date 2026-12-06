@@ -84,7 +84,7 @@ test('order swaps, same-number cards, wrong sums and one combination keep the sa
   assert.equal(run.feedback.kind, 'wrong');
   assert.equal(run.questions.length, 1);
   assert.equal(completedQuestionCount(run), 0);
-  assert.equal(run.score, 15);
+  assert.equal(run.score, 0);
   assert.equal(run.deadline, at + Q);
   assert.match(dinoAction(game, { id: run.id, number: 1, selected: '' }, { type: 'next' }, at + 3100), /自动进下一题/);
   assert.equal(submit(game, [3, 4], at + 4000), null);
@@ -190,8 +190,7 @@ test('ten cleared questions settle once with the existing completion ledger', ()
   const { last } = game.dino;
   assert.equal(game.dino.run, null);
   assert.deepEqual([last.reason, last.completed, last.issued, last.credited], ['completed', 10, 10, true]);
-  assert.equal(last.base, 200);
-  assert.equal(last.score, last.base + last.bonus);
+  assert.deepEqual([last.score, last.base, last.bonus], [5, 5, 0]);
   assert.equal(monthlyProgress(game.rewards, last.at).earned, last.score);
   assert.equal(allowance(game.dino, last.at).completes, 2);
   const cards = structuredClone(game.dino.album);

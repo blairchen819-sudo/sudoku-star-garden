@@ -12,6 +12,8 @@ export const DINO_OBSERVATION_QUESTIONS = 4;
 /** Normal play: each question has its own hard deadline and needs two distinct combinations. */
 export const DINO_QUESTION_SECONDS = 20;
 export const DINO_REQUIRED_ANSWERS = 2;
+/** Normal play credits a fixed amount once per fully completed round; speed does not count. */
+export const DINO_ROUND_POINTS = 5;
 const QUESTION_MS = DINO_QUESTION_SECONDS * 1000;
 
 // The stored seconds field is kept so old saves and synced snapshots read back
@@ -29,6 +31,7 @@ export const DINO_RULE_COPY = Object.freeze({
   timer: `每题 ${DINO_QUESTION_SECONDS} 秒，找出 ${DINO_REQUIRED_ANSWERS} 组不同的凑十组合就自动进下一题`,
   questions: `每局固定完成 ${DINO_QUESTIONS_PER_ROUND} 题才算一局`,
   rounds: `每天最多完整结算 ${DINO_DAILY_COMPLETE_ROUNDS} 局（两档合计）`,
+  points: `完整做完一局得 ${DINO_ROUND_POINTS} 分，不按快慢加分`,
 });
 
 const BANKS = Object.freeze({ 2: DINO_TWO_BANK, 3: DINO_THREE_BANK });
@@ -138,10 +141,6 @@ function normalizeQueue(queue, count) {
   if (seen.size !== bank.length) return null;
   const lastKey = typeof queue.lastKey === 'string' || queue.lastKey === null ? queue.lastKey : null;
   return { order: [...queue.order], cursor: Math.min(queue.cursor, bank.length), lastKey };
-}
-
-export function speedBonus(elapsedMs) {
-  return Math.max(0, 5 - Math.floor(Math.max(0, elapsedMs) / 2000));
 }
 
 const keyOf = values => [...values].sort((a, b) => a - b).join('+');
@@ -350,17 +349,19 @@ export function finishDino(game, at, reason, rolls) {
   const { dino, rewards } = game;
   const run = dino.run;
   if (!run) return false;
-  const { id, score, base, bonus, questions, feedback, count } = run;
+  const { id, questions, feedback, count } = run;
   // Idempotent: same run already settled keeps the prior draw and score entry.
   if (dino.last?.id === id) {
     dino.run = null;
     return false;
   }
   // Atomic complete-only ledger: unfinished / timeout keep on-screen feedback but
-  // never post redeemable points or spend a daily complete slot.
+  // never post redeemable points or spend a daily complete slot. A round resumed
+  // from an older build settles at the fixed amount whatever it accrued before.
   const observation = run.variant === 'observation';
   const eligible = reason === 'completed' && !observation;
-  const credited = eligible && score > 0;
+  const credited = eligible;
+  const score = eligible ? DINO_ROUND_POINTS : 0;
   if (credited) recordCompletion(rewards, id, score, at, 'dino');
   dino.album = normalizeAlbum(dino.album);
   const draw = eligible ? settleDraw(dino, id, count, reason, rolls) : null;
@@ -375,7 +376,7 @@ export function finishDino(game, at, reason, rolls) {
     ...(reason === 'completed' ? {} : { outcome: 'interrupted' }),
   });
   dino.last = {
-    id, score, base, bonus, issued: questions.length, completed: completedQuestionCount(run),
+    id, score, base: score, bonus: 0, issued: questions.length, completed: completedQuestionCount(run),
     at, reason, feedback, count, draw, credited, variant: run.variant ?? 'classic',
     ...(dinoQuestionTimed(run) ? { questionMs: run.questionMs } : {}),
     ...(observation ? { observationEvents: run.observationEvents } : {}),
@@ -434,21 +435,14 @@ export function dinoAction(game, expected, action, now, rolls) {
   const answer = keyOf(values);
   const total = sum(values);
   const duplicate = question.answers.includes(answer);
-  const observation = run.variant === 'observation';
   question.selected = [];
   if (total !== 10) {
-    run.feedback = { kind: 'wrong', text: `${values.join(' + ')} = ${total}，还没有凑成 10。这次 0 分。` };
+    run.feedback = { kind: 'wrong', text: `${values.join(' + ')} = ${total}，还没有凑成 10。` };
   } else if (duplicate) {
-    run.feedback = { kind: 'repeat', text: '这组数字已经找过啦。换顺序或换同数字的牌，也算同一组。这次 0 分。' };
+    run.feedback = { kind: 'repeat', text: '这组数字已经找过啦。换顺序或换同数字的牌，也算同一组。' };
   } else {
-    const bonus = observation ? 0 : speedBonus(now - question.dealtAt);
-    const base = observation ? 0 : 10;
     question.answers.push(answer);
-    run.score += base + bonus;
-    run.base += base;
-    run.bonus += bonus;
-    const details = observation ? `答对啦！${values.join(' + ')} = 10。`
-      : `答对啦！${values.join(' + ')} = 10。基础 10 分 + 速度 ${bonus} 分 = ${10 + bonus} 分。`;
+    const details = `答对啦！${values.join(' + ')} = 10。`;
     let next;
     if (timed) {
       next = questionCompleted(question, run)

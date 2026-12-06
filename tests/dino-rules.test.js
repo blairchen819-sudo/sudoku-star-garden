@@ -95,17 +95,17 @@ test('legacy low quotas cannot truncate the fixed ten-by-three rule', () => {
   assert.equal(normalized.run.settings.questions, DINO_QUESTIONS_PER_ROUND);
 });
 
-test('incomplete end and timeout show session score but never credit, draw, or consume a slot', () => {
+test('incomplete end and timeout score 0 and never credit, draw, or consume a slot', () => {
   const game = fresh();
   startDino(game.dino, 2, at, 'dino:incomplete', [0, 1, 2, 3, 4, 5, 6]);
   clearQuestion(game);
-  assert.ok(game.dino.run.score > 0);
+  assert.equal(game.dino.run.score, 0);
   assert.equal(finishDino(game, at + 500, 'ended', [0]), true);
   assert.equal(game.dino.last.draw, null);
   assert.equal(game.dino.last.reason, 'ended');
   assert.equal(game.dino.last.completed, 1);
   assert.equal(game.dino.last.credited, false);
-  assert.ok(game.dino.last.score > 0);
+  assert.equal(game.dino.last.score, 0);
   assert.equal(allowance(game.dino, at + 500).completes, 3);
   assert.equal(monthlyProgress(game.rewards, at + 500).earned, 0);
 

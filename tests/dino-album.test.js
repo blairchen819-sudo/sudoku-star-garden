@@ -79,7 +79,8 @@ test('completed settlement draw is atomic and idempotent for the same run id', (
   assert.equal(game.dino.last.draw.id, first.id);
   assert.equal(game.dino.last.draw.first, false);
   assert.equal(game.dino.last.draw.count, 2);
-  assert.equal(monthlyProgress(game.rewards, at + 400).earned, 0);
+  // Two settled rounds credit the fixed amount once each; the replay adds nothing.
+  assert.equal(monthlyProgress(game.rewards, at + 400).earned, 10);
 });
 
 test('applyDraw records duplicates without changing score rules', () => {

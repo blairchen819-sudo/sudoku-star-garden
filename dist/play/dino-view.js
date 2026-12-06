@@ -1,5 +1,5 @@
 import {
-  DINO_DAILY_COMPLETE_ROUNDS, DINO_QUESTIONS_PER_ROUND, DINO_RULE_COPY, allowance, completedQuestionCount,
+  DINO_DAILY_COMPLETE_ROUNDS, DINO_QUESTIONS_PER_ROUND, DINO_ROUND_POINTS, DINO_RULE_COPY, allowance, completedQuestionCount,
   currentQuestion, dinoAction, dinoCapacity, dinoQuestionTimed, dinoRoundLength, dinoTimerSpan,
   questionCompleted, requiredAnswers, startDino,
 } from './dino.js';
@@ -398,13 +398,13 @@ export function setupDino({ getDino, now, update, lockSettings, presented, activ
         extended: '每次只出未见题，未见题不足一局时停止。',
         observation: '每天最多开始 1 局观察，占用 1 次开局额度。每局 60 秒、4 道独立保留题，不计分、不抽卡、不提供提示。',
       };
-      const practice = `${DINO_RULE_COPY.timer}，完成 ${DINO_QUESTIONS_PER_ROUND} 题才算一局并抽卡。已收集 ${collectedCount(dino.album)} / ${DINO_CARD_TOTAL}。`;
+      const practice = `${DINO_RULE_COPY.timer}，完成 ${DINO_QUESTIONS_PER_ROUND} 题才算一局，得 ${DINO_ROUND_POINTS} 分并抽卡，不按快慢加分。已收集 ${collectedCount(dino.album)} / ${DINO_CARD_TOTAL}。`;
       get('dino-limits').textContent = !available
         ? '今天的三局已经完成啦。明天再来玩，或去玩星星数独。'
         : [variant.value === 'observation' ? '' : practice, rules[variant.value]].filter(Boolean).join(' ');
       result.hidden = !dino.last;
       if (dino.last) {
-        const { score, base, bonus, reason, feedback, at: settledAt, draw, completed, credited, issued } = dino.last;
+        const { score, reason, feedback, at: settledAt, draw, completed, credited, issued } = dino.last;
         if (dino.last.variant === 'observation') {
           get('dino-result-text').textContent =
             `观察已结束，完成 ${completed} / ${dinoRoundLength(dino.last)} 题。本局 0 分，无抽卡。`;
@@ -424,11 +424,9 @@ export function setupDino({ getDino, now, update, lockSettings, presented, activ
           : `只完成了 ${completed ?? 0} / ${DINO_QUESTIONS_PER_ROUND} 题，不抽卡、不计入今日三局，也不记入月积分。`;
         const summary = reason === 'completed'
           ? (credited
-            ? `本局 ${score} 分（基础 ${base} + 速度 ${bonus}），已记入 ${Number(monthKey(settledAt).slice(-2))} 月积分。`
+            ? `本局 ${score} 分，已记入 ${Number(monthKey(settledAt).slice(-2))} 月积分。`
             : '本局 0 分，下次再试试。')
-          : (score
-            ? `这次答对可得 ${score} 分（基础 ${base} + 速度 ${bonus}），但未完成整局，不入账。`
-            : '这次没有得分入账，下次做满十题再结算。');
+          : `本局 0 分，做满 ${DINO_QUESTIONS_PER_ROUND} 题才得 ${DINO_ROUND_POINTS} 分。`;
         const message = [headline, progress, reason === 'completed' ? feedback?.text : '', summary]
           .filter(Boolean).join(' ');
         get('dino-result-text').textContent = message;
@@ -448,7 +446,8 @@ export function setupDino({ getDino, now, update, lockSettings, presented, activ
       `${run.variant === 'observation' ? '观察 · ' : ''}第 ${number} 题 · 已完成 ${doneInRun} / ${target} · 选 ${run.count} 张${found}`;
     get('dino-time').textContent = `${time}`;
     get('dino-time').dataset.urgent = String(time <= (timed ? 5 : 10));
-    get('dino-score').textContent = `本局 ${run.score} 分`;
+    get('dino-score').textContent = run.variant === 'observation'
+      ? '观察不计分' : `做满 ${target} 题得 ${DINO_ROUND_POINTS} 分`;
     refreshTrail(run, at);
     const filled = question.selected.length === run.count;
     const pieces = question.selected.map(index => question.cards[index]);

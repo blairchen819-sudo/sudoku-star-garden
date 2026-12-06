@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { allowance, currentQuestion, dinoAction, settleExpired, solutions, speedBonus, startDino } from '../dist/dino.js';
+import { DINO_ROUND_POINTS, allowance, currentQuestion, dinoAction, settleExpired, solutions, startDino } from '../dist/dino.js';
 import { beginPinAttempt, createFamilyClock, readFamily, verifyPinAttempt } from '../dist/family.js';
 import { monthlyProgress } from '../dist/rewards.js';
 
@@ -34,9 +34,8 @@ test('both banks have real multi-answer questions and every deal is solvable', (
   }
 });
 
-test('speed decreases by full two-second steps and is clamped at zero', () => {
-  assert.deepEqual([0, 1999, 2000, 4000, 6000, 8000, 9999, 10_000, 60_000].map(speedBonus),
-    [5, 5, 4, 3, 2, 1, 1, 0, 0]);
+test('a completed normal round is worth a fixed 5 points', () => {
+  assert.equal(DINO_ROUND_POINTS, 5);
 });
 
 test('expiry beats queued submit and records the absolute Shanghai day/month only once', () => {
@@ -51,8 +50,8 @@ test('expiry beats queued submit and records the absolute Shanghai day/month onl
     return dinoAction(game, { id: run.id, number: 1, selected: selected.join(',') }, { type: 'submit' }, time, rolls);
   };
   assert.equal(answer(pairs[0], at + 800), null);
-  assert.equal(run.score, 15);
-  // Timeout is incomplete: session score is kept for feedback only; no ledger credit.
+  assert.equal(run.score, 0);
+  // Timeout is incomplete: no points during play and no ledger credit.
   assert.equal(allowance(game.dino, at + 800).completes, 3);
   assert.equal(run.deadline, at + 20_000);
   assert.match(answer(pairs[1], run.deadline, [0]), /20 秒到了.*未完成/);
@@ -61,7 +60,7 @@ test('expiry beats queued submit and records the absolute Shanghai day/month onl
   assert.equal(game.dino.last.draw, null);
   assert.equal(game.dino.last.reason, 'time');
   assert.equal(game.dino.last.credited, false);
-  assert.equal(game.dino.last.score, 15);
+  assert.equal(game.dino.last.score, 0);
   assert.equal(monthlyProgress(game.rewards, at).earned, 0);
   assert.equal(monthlyProgress(game.rewards, run.deadline).earned, 0);
   assert.equal(settleExpired(game, run.deadline + 8000), false);
@@ -124,8 +123,9 @@ test('the second distinct combination on the tenth question settles the round an
   assert.equal(game.dino.run, null);
   assert.equal(game.dino.last.reason, 'completed');
   assert.equal(game.dino.last.completed, 10);
-  assert.equal(game.dino.last.base, 200);
-  assert.equal(game.dino.last.score, 300);
+  assert.equal(game.dino.last.base, 5);
+  assert.equal(game.dino.last.bonus, 0);
+  assert.equal(game.dino.last.score, 5);
   assert.equal(monthlyProgress(game.rewards, at).available, game.dino.last.score);
   assert.ok(game.dino.last.draw?.id);
   assert.equal(allowance(game.dino, at).completes, 2);

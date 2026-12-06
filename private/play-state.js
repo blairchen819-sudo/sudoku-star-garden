@@ -4,7 +4,7 @@ import { exportPlaySave, readFamily } from '../dist/family.js';
 import { preloadLibraries } from '../dist/library.js';
 import { LEVELS } from '../dist/puzzles.js';
 import { puzzleForRound } from '../dist/progress.js';
-import { DINO_DAILY_COMPLETE_ROUNDS } from '../dist/dino.js';
+import { DINO_DAILY_COMPLETE_ROUNDS, DINO_ROUND_POINTS } from '../dist/dino.js';
 import { setGift, setGiftActive, monthKey, weekKey, monthlyProgress, redemptionOffer, redeemGift } from '../dist/rewards.js';
 import { games, id, isUtc, requireThat, shape, shanghaiDate } from './events.js';
 import { flow } from './sql-flow.js';
@@ -157,9 +157,11 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         sudokuPoints += entry.points;
       } else if (game === 'dino-ten') {
         const last = snapshot.dino.last;
+        // Every newly settled normal round credits the fixed amount, including rounds
+        // resumed from an older build; pages still running the speed rule must reload.
         requireThat(entry.source === 'dino' && last?.id === entry.roundId && last.completed === 10 &&
-          last.score === entry.points && entry.points === last.base + last.bonus && entry.points <= 12600 &&
-          last.credited === true, 'invalid_settlement', 409);
+          last.score === entry.points && entry.points === DINO_ROUND_POINTS &&
+          last.base + last.bonus === entry.points && last.credited === true, 'invalid_settlement', 409);
       } else {
         requireThat(entry.source === game && entry.points === 10 && round.summary?.points === 10, 'invalid_settlement', 409);
       }

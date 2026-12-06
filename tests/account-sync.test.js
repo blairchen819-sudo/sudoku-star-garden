@@ -144,7 +144,7 @@ test('two game grants share a Dino settlement and its album draw exactly once', 
   assert.equal(store.accountWrite(a, body).duplicate, true);
   const result = store.accountRead(a).snapshot;
   assert.equal(collectedCount(result.dino.album), 1);
-  assert.equal(monthlyProgress(result.rewards, first).earned, 300);
+  assert.equal(monthlyProgress(result.rewards, first).earned, 5);
 });
 
 test('account Sudoku preview and rejected first saves leave quota and dictionary unchanged', t => {
