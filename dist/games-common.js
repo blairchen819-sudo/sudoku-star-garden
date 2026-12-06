@@ -121,7 +121,7 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheName = cachePrefix + 'v6:' + scope;
+  const cacheName = cachePrefix + 'v5.1:' + scope;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',

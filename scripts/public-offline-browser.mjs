@@ -14,8 +14,9 @@ const sitesRedirect = process.argv.includes('--sites-307');
 const legacyDist = process.env.PUBLIC_OFFLINE_LEGACY_DIST;
 const legacyWorkerPath = process.env.PUBLIC_OFFLINE_V3_WORKER ?? (legacyDist && legacyDist + '/games-common.js');
 const legacyWorker = legacyWorkerPath && await readFile(legacyWorkerPath);
-const legacyVersion = legacyWorker && /cachePrefix \+ '(v\d+):'/.exec(legacyWorker.toString())[1];
-const currentVersion = 'v6';
+const cacheVersion = worker => /cachePrefix \+ '(v\d+(?:\.\d+)?):'/.exec(worker)[1];
+const legacyVersion = legacyWorker && cacheVersion(legacyWorker.toString());
+const currentVersion = cacheVersion(await readFile(new URL('../dist/games-common.js', import.meta.url), 'utf8'));
 let servingV3 = false;
 let allowLegacyIndex = false;
 let invalidAsset;
@@ -180,6 +181,35 @@ async function assertV3Upgrade() {
     assert.equal(entries.includes('/'), legacyVersion !== 'v3');
     if (legacyDist) assert.equal(await cachedText(page, legacyVersion, '/game.js'),
       await readFile(legacyDist + '/game.js', 'utf8'), 'legacy build is installed');
+    const filledTints = () => page.locator('#board .cell.filled').evaluateAll(cells =>
+      cells.map(cell => getComputedStyle(cell).backgroundColor));
+    const completions = state => Object.values(state.rewards.months).flatMap(month => month.completions);
+    let won;
+    if (legacyDist && await page.locator('#clear').count()) {
+      // Settle the old save on the installed release, so the update has to repaint a completed board.
+      await page.locator('#lobby a[href="#sudoku"]').click();
+      await page.locator(`#board[data-puzzle-id="${round.id}"]:visible`).waitFor();
+      assert.equal(await page.locator(`#board [data-index="${blank}"].filled`).count(), 1, 'legacy save resumes on the installed release');
+      const { clues, solution } = await page.evaluate(async key => {
+        const { loadLibrary } = await import('/library.js');
+        const { puzzleForRound } = await import('/progress.js');
+        await loadLibrary('warmup');
+        return puzzleForRound('warmup', JSON.parse(localStorage.getItem(key)).rounds.warmup);
+      }, key);
+      for (const [index, digit] of solution.entries()) {
+        if (clues[index] || index === blank) continue;
+        await page.locator(`#board [data-index="${index}"]`).click();
+        await page.locator('#keypad button').getByText(String(digit), { exact: true }).click();
+      }
+      await page.getByText(/过关啦！获得 10 分/).first().waitFor();
+      won = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
+      assert.equal(won.score, 10);
+      assert.equal(completions(won).length, 1);
+      await page.reload();
+      if (await page.locator('#sudoku').isHidden()) await page.locator('#lobby a[href="#sudoku"]').click();
+      await page.locator(`#board[data-puzzle-id="${round.id}"]:visible`).waitFor();
+      assert.ok((await filledTints()).every(tint => tint === 'rgb(217, 239, 255)'), 'installed release loses the completed tint after reload');
+    }
     // Keep a reference to the incumbent controller so activation in this open tab is observable.
     await page.evaluate(() => {
       window.originalController = navigator.serviceWorker.controller;
@@ -208,12 +238,24 @@ async function assertV3Upgrade() {
     await disconnect(context);
     await page.goto(base + 'index.html#sudoku');
     await page.locator(`#board[data-puzzle-id="${round.id}"]:visible`).waitFor();
-    assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).rounds.warmup, key), round);
     assert.equal(await page.locator('#sudoku-start').count(), 0);
     assert.equal(await page.locator(`#board [data-index="${blank}"].filled`).count(), 1);
-    await page.locator('#clear:enabled').waitFor();
+    if (won) {
+      const resumed = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
+      assert.equal(resumed.score, 10);
+      assert.deepEqual(completions(resumed), completions(won), 'no repeated settlement after the update');
+      assert.deepEqual(resumed.rounds.warmup, won.rounds.warmup);
+      const tints = await filledTints();
+      assert.ok(tints.length > 0 && tints.every(tint => tint === 'rgb(220, 243, 223)'), `completed tint after the update: ${tints}`);
+      assert.equal(await page.locator('#clear').isDisabled(), true);
+      assert.equal(await page.evaluate(() => document.body.classList.contains('victory') ||
+        document.getAnimations().some(animation => animation.animationName === 'cheer')), false, 'no replayed cheer');
+    } else {
+      assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).rounds.warmup, key), round);
+      await page.locator('#clear:enabled').waitFor();
+    }
     await listen(port);
-    console.log(`PASS ${engine} · ${legacyVersion}→${currentVersion} takes control in an open tab at the same script URL, removes ${legacyVersion}, and resumes a synthetic v5 save offline with the current board controls; private routes and Authorization bypass the cache`);
+    console.log(`PASS ${engine} · ${legacyVersion}→${currentVersion} takes control in an open tab at the same script URL, removes ${legacyVersion}, and resumes a synthetic v5 save offline${won ? ' as a completed board: green hand entries, still 10 points, clear disabled, no repeated settlement or cheer' : ' with the current board controls'}; private routes and Authorization bypass the cache`);
   } finally {
     servingV3 = false;
     allowLegacyIndex = false;
