@@ -15,7 +15,7 @@ const legacyDist = process.env.PUBLIC_OFFLINE_LEGACY_DIST;
 const legacyWorkerPath = process.env.PUBLIC_OFFLINE_V3_WORKER ?? (legacyDist && legacyDist + '/games-common.js');
 const legacyWorker = legacyWorkerPath && await readFile(legacyWorkerPath);
 const legacyVersion = legacyWorker && /cachePrefix \+ '(v\d+):'/.exec(legacyWorker.toString())[1];
-const currentVersion = 'v5';
+const currentVersion = 'v6';
 let servingV3 = false;
 let allowLegacyIndex = false;
 let invalidAsset;
@@ -86,6 +86,11 @@ async function cacheEntries(page, version) {
     const cache = await caches.open(name);
     return (await cache.keys()).map(request => new URL(request.url).pathname).sort();
   }, `star-garden-offline-${version}:${base}`);
+}
+
+async function cachedText(page, version, path) {
+  return page.evaluate(async ([name, path]) => (await (await caches.open(name)).match(path))?.text(),
+    [`star-garden-offline-${version}:${base}`, path]);
 }
 
 async function assertCanonicalCache(page) {
@@ -173,7 +178,8 @@ async function assertV3Upgrade() {
     assert.equal(entries.length, 103);
     assert.equal(entries.includes('/index.html'), legacyVersion === 'v3');
     assert.equal(entries.includes('/'), legacyVersion !== 'v3');
-    if (legacyDist) assert.equal(await page.locator('#sudoku-start').count(), 1, 'legacy build is installed');
+    if (legacyDist) assert.equal(await cachedText(page, legacyVersion, '/game.js'),
+      await readFile(legacyDist + '/game.js', 'utf8'), 'legacy build is installed');
     // Keep a reference to the incumbent controller so activation in this open tab is observable.
     await page.evaluate(() => {
       window.originalController = navigator.serviceWorker.controller;
