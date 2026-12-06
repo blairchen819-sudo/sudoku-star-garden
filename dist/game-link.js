@@ -1,0 +1,668 @@
+import { dayMs, shanghaiDate } from './events.js';
+import { clearProfileQueues, createGameQueue, directFamily, localGrantClosed, privateApi, profilePrefix } from './client.js';
+
+const eventTypes = {
+  item_presented: 'present', preview_started: 'preview', preview_hidden: 'hide',
+  route_review: 'review', step: 'step', hint: 'hint', trial_presented: 'present',
+  trial_result: 'answer', answer: 'answer', item_interrupted: 'answer', round_end: 'end',
+};
+const outcomes = {
+  correct: 'correct', incorrect: 'incorrect', order_error: 'incorrect',
+  omission: 'unanswered', commission: 'incorrect', invalid_timing: 'missing', interrupted: 'interrupted',
+};
+const reasons = {
+  completed: 'completed', timeout: 'timeout', manual_exit: 'manual',
+  page_hidden: 'hidden', parent_pause: 'manual', reload: 'recovered', unsafe_resume: 'recovered',
+};
+
+export function mapRendererEvent(event, { plan, item }) {
+  const observation = plan.mode === 'observation';
+  const common = {
+    bank_version: plan.bank_version, condition: plan.condition, difficulty: plan.difficulty,
+    item_id: event.item_id ?? event.interrupted_item ?? item,
+    presentation_order: event.trial ?? event.presentation_order ?? plan.presentation_order ?? 1,
+    phase: observation ? 'formal' : 'practice', category: observation ? 'observation' : 'play',
+    ...(observation ? { frozen_ref: event.pair_id ?? plan.pair_id ?? item } : {}),
+    event_type: eventTypes[event.event_type], occurred_at_utc: event.occurred_at_utc,
+    outcome: outcomes[event.outcome], end_reason: reasons[event.end_reason], active_ms: event.active_ms,
+    ...(event.hint === 'not_applicable' ? { hint: { status: 'not_applicable' } }
+      : event.event_type === 'hint' || event.event_type === 'route_review'
+        ? { hint: { status: 'shown', type: 'visual', ...(event.event_type === 'route_review' ? { reviewed: true } : {}) } } : {}),
+  };
+  const compact = record => Object.fromEntries(Object.entries(record).filter(([, value]) => value != null));
+  let details;
+  if (event.game === 'egg-delivery') {
+    details = { route: common.item_id, route_length: event.route_length, turns: event.turns,
+      branches: event.branches, step: event.step, expected_direction: event.expected, direction: event.response,
+      sequence_error: event.event_type === 'step' ? event.outcome === 'order_error' : undefined,
+      correct_steps: event.correct_steps };
+    if (event.response) common.response = { action: 'select', choice: event.response };
+  } else if (event.game === 'insect-light') {
+    details = { trial: event.trial, target: event.target === 'stop' ? 'no_go' : event.target,
+      opportunity: event.effective_opportunity, clicked: event.response == null ? undefined : event.response === 'tap',
+      presentation_ms: event.presentation_ms, window_ms: event.response_window_ms, reaction_ms: event.reaction_ms };
+    if (event.response) common.response = { action: event.response };
+  } else {
+    const kinds = { quantity: 'quantity_match', comparison: 'comparison', 'number-line': 'number_line' };
+    details = { kind: kinds[event.question_type], min: event.range?.[0], max: event.range?.[1],
+      ticks: event.labels, distractors: event.options?.filter(value => value !== event.answer),
+      target: event.target ?? event.answer, selection: event.response, absolute_error: event.absolute_error };
+    if (event.response != null) common.response = { action: 'select', selection: event.response };
+  }
+  return { ...compact(common), details: compact(details) };
+}
+
+export const grantKey = 'synthetic-game-grant';
+export const pairedGrantKey = 'synthetic-paired-device';
+const pairedPrefix = grant => profilePrefix(grant.profile) + 'paired:' + grant.queue_scope + ':';
+export function clearGameGrant(grant, { discardQueue = true } = {}) {
+  const scope = grant.queue_scope;
+  if (discardQueue) {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('private-synthetic-v1:' + scope + ':')) localStorage.removeItem(key);
+    }
+  }
+  for (const key of Object.keys(sessionStorage)) {
+    if (key === 'synthetic-rounds:' + scope || key === 'synthetic-limits:' + scope ||
+        key === 'synthetic-paused:' + scope || key.startsWith('synthetic-game:' + scope + ':')) {
+      sessionStorage.removeItem(key);
+    }
+  }
+  if (grant.paired) {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(pairedPrefix(grant))) localStorage.removeItem(key);
+    }
+    const saved = JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null');
+    if (saved?.queue_scope === scope) localStorage.removeItem(pairedGrantKey);
+  } else sessionStorage.removeItem(grantKey);
+}
+
+const interruptedRequest = error => error.status == null &&
+  (['TimeoutError', 'AbortError'].includes(error.name) ||
+    /^(?:fetch is aborted|the operation was aborted|the (?:fetch|operation) was aborted due to timeout|signal timed out)\.?$/i.test(error.message));
+const networkFailed = error => interruptedRequest(error) || (error.status == null && error instanceof TypeError);
+const syncStatus = '正在同步家庭档案…';
+const retryDelays = [350, 1000];
+const retryableSyncRequest = path => ['/game/limits', '/game/play-state', '/game/check', '/game/events', '/game/rounds'].includes(path) ||
+  /^\/game\/rounds\/[^/]+\/attach$/.test(path);
+
+async function prepareOfflineShell() {
+  const workers = navigator.serviceWorker;
+  if (!workers) throw new Error('offline_shell_unavailable');
+  if (workers.controller?.scriptURL === new URL('/play/offline-worker.js', location.href).href) return;
+  const registration = await workers.register('/play/offline-worker.js', { updateViaCache: 'none' });
+  const worker = registration.installing ?? registration.waiting ?? registration.active;
+  if (!worker || worker.state === 'activated') return;
+  await new Promise((resolve, reject) => {
+    function changed() {
+      if (!['activated', 'redundant'].includes(worker.state)) return;
+      worker.removeEventListener('statechange', changed);
+      if (worker.state === 'activated') resolve();
+      else reject(new Error('offline_shell_unavailable'));
+    }
+    worker.addEventListener('statechange', changed);
+    changed();
+  });
+}
+
+async function launch(status) {
+  if (!globalThis.isSecureContext) {
+    status.textContent = '局域网私库游戏需要设备信任的 HTTPS，才可在此设备保存并续传流水。';
+    return;
+  }
+  const grant = JSON.parse(sessionStorage.getItem(grantKey) ?? localStorage.getItem(pairedGrantKey) ?? 'null');
+  if (!grant) {
+    status.textContent = directFamily() ? '请登录已获授权的家庭玩法账号。' : '请从家长私库发游戏会话。';
+    return;
+  }
+  const shell = document.getElementById('private-shell');
+  const send = privateApi({ token: grant.token, timeout: 5000 });
+  let revoked = false;
+  let assetUnavailable = false;
+  let retrying = 0;
+  let statusBeforeRetry;
+  const closed = () => revoked || localGrantClosed(localStorage, grant) || Date.parse(grant.expires_at) <= Date.now() ||
+    (grant.paired && JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null')?.queue_scope !== grant.queue_scope);
+
+  async function request(path, method, body) {
+    if (directFamily() && path === '/game/play-state' && method === 'PUT') body = { ...body, epoch: grant.epoch };
+    if (!grant.account || !retryableSyncRequest(path)) return send(path, method, body);
+    // Save writes and event batches keep their original IDs and payloads when a receipt is lost.
+    let retry = 0;
+    try {
+      for (;;) {
+        try { return await send(path, method, body); }
+        catch (error) {
+          if ((!interruptedRequest(error) && error.message !== 'store_busy') || retry === retryDelays.length || !navigator.onLine || closed()) throw error;
+          if (retry === 0 && retrying++ === 0) {
+            statusBeforeRetry = status.textContent;
+            if (!assetUnavailable) status.textContent = syncStatus;
+          }
+          const delay = retryDelays[retry++];
+          await new Promise(resolve => setTimeout(resolve, delay));
+          if (!navigator.onLine || closed()) throw error;
+        }
+      }
+    } finally {
+      if (retry && --retrying === 0 && status.textContent === syncStatus) status.textContent = statusBeforeRetry;
+    }
+  }
+  const savePrefix = grant.profile
+    ? profilePrefix(grant.profile) + (grant.account ? 'account:' : '')
+    : 'synthetic-game:' + grant.queue_scope + ':';
+  const stableSaveKey = savePrefix + 'sudoku-star-garden-v6';
+  let accountSync;
+  const grantStorage = grant.paired ? localStorage : sessionStorage;
+  const prefix = grant.paired ? pairedPrefix(grant) : '';
+  const pauseKey = prefix + 'synthetic-paused:' + grant.queue_scope;
+  const slotKey = prefix + 'slots';
+  const ticketKey = roundId => prefix + 'ticket:' + roundId;
+  const spentKey = slot => prefix + 'spent:' + slot.slot_id;
+  const availableSlot = game => {
+    if (!grant.paired || !navigator.locks) return;
+    const now = new Date().toISOString();
+    return JSON.parse(localStorage.getItem(slotKey) ?? '[]').find(slot =>
+      slot.game === game && slot.day === shanghaiDate(now) && now >= slot.issued_at &&
+      !localStorage.getItem(spentKey(slot)));
+  };
+  let paused = JSON.parse(grantStorage.getItem(pauseKey) ?? '{}');
+  let limits;
+  let offline = false;
+  function setOffline(value, pauseChanged = false) {
+    const changed = offline !== value;
+    offline = value;
+    if (grant.account && (changed || pauseChanged)) window.dispatchEvent(new Event('account-availability'));
+  }
+  const recordLimits = value => {
+    limits = value;
+    const next = Object.fromEntries(Object.entries(value.games).map(([game, row]) => [game, row.paused]));
+    const pauseChanged = Object.keys(next).some(game => Boolean(next[game]) !== Boolean(paused[game]));
+    paused = next;
+    grantStorage.setItem(pauseKey, JSON.stringify(paused));
+    setOffline(false, pauseChanged);
+  };
+  const stateKey = prefix + "synthetic-rounds:" + grant.queue_scope;
+  const readTicket = id => JSON.parse(localStorage.getItem(ticketKey(id)) ?? "null");
+  const expiredRounds = new Set();
+  const expiryNotice = () => expiredRounds.size ? " · " + expiredRounds.size + " 局离家待送已过期，已丢弃" : "";
+  const queue = createGameQueue({ request, storage: localStorage, scope: grant.queue_scope, expiresAt: grant.expires_at,
+    profile: grant.profile, epoch: grant.epoch, recoverProfile: grant.account && grant.collect,
+    roundKeepUntil(id) {
+      if (!grant.paired) return;
+      const ticket = readTicket(id);
+      if (ticket) return Date.parse(ticket.started_at) + 7 * dayMs;
+      const states = JSON.parse(grantStorage.getItem(stateKey) ?? "[]");
+      return states.find(([, state]) => state.round.round_id === id)?.[1].keepUntil;
+    },
+    onExpiredRound(id) {
+      const saved = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
+      for (const [localId, state] of saved) {
+        if (state.round.round_id !== id) continue;
+        state.ended = true;
+        rounds.set(localId, state);
+        grantStorage.setItem(stateKey, JSON.stringify([...saved]));
+        break;
+      }
+      localStorage.removeItem(ticketKey(id));
+      expiredRounds.add(id);
+    },
+    async beforeBatch(events, discardRound) {
+      if (grant.account) {
+        for (const id of new Set(events.map(event => event.round_id))) {
+          try {
+            const attached = await request('/game/rounds/' + id + '/attach', 'POST');
+            if (attached.collect === false) discardRound(id);
+          } catch (error) {
+            if (error.status !== 404) throw error;
+            discardRound(id);
+          }
+        }
+        return;
+      }
+      if (!grant.paired) return;
+      for (const id of new Set(events.map(event => event.round_id))) {
+        const key = ticketKey(id);
+        const ticket = readTicket(id);
+        if (!ticket) continue;
+        let receipt;
+        try {
+          receipt = await request('/game/away-rounds', 'POST', ticket);
+        } catch (error) {
+          if (error.status !== 409 || error.message !== "away_window_expired") throw error;
+          discardRound(id);
+          continue;
+        }
+        if (receipt.round_id !== id) throw new Error('inconsistent_round_receipt');
+        localStorage.removeItem(key);
+      }
+    },
+  });
+  try {
+    if (localGrantClosed(localStorage, grant) || Date.parse(grant.expires_at) <= Date.now()) {
+      throw Object.assign(new Error('consent_revoked'), { status: 403 });
+    }
+    if (grant.account && navigator.onLine) status.textContent = syncStatus;
+    recordLimits(await request('/game/limits'));
+  } catch (error) {
+    if ([401, 403].includes(error.status)) {
+      queue.discard();
+      clearGameGrant(grant);
+      if (grant.account && error.message === 'session_revoked') {
+        clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch + 1 });
+        status.textContent = '会话已撤回，旧待送改动已丢弃。请返回家长私库。';
+        return;
+      }
+    }
+    if (!networkFailed(error) || !grantStorage.getItem(pauseKey)) {
+      status.textContent = grant.account && ![401, 403].includes(error.status) && !networkFailed(error)
+        ? syncFailure(error) : '无法确认游戏会话。请联网后刷新，或向家长重新申请。';
+      return;
+    }
+    setOffline(true);
+  }
+  let shellReady = true;
+  if (!offline) {
+    try { await prepareOfflineShell(); }
+    catch { shellReady = false; }
+  }
+  document.getElementById('paired-entry').hidden = !grant.paired;
+  const rounds = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
+  const sudokuPreviews = new Map();
+  function saveState(id) {
+    const saved = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
+    saved.set(id, rounds.get(id));
+    grantStorage.setItem(stateKey, JSON.stringify([...saved]));
+  }
+  function getRound(id) {
+    if (grant.paired) {
+      const saved = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]')).get(id);
+      const cached = rounds.get(id);
+      if (saved && (!cached || saved.seq > cached.seq || (saved.ended && !cached.ended))) rounds.set(id, saved);
+    }
+    return rounds.get(id);
+  }
+  const pendingStarts = new Set();
+  function revoke() {
+    revoked = true;
+    accountSync?.clear();
+    queue.discard();
+    clearGameGrant(grant);
+    shell.hidden = shell.inert = true;
+    status.textContent = directFamily() ? '会话已失效。请切换玩法账号后重新登录。'
+      : grant.account ? '会话已失效，旧待送改动已丢弃。请返回家长私库。' : '会话已失效，请返回家长私库。';
+  }
+  let readingLimits;
+  let quotaVersion = 0;
+
+  function updateQuota(game, state) {
+    const { daily_limit, observation_limit, paused, remaining, shanghai_date } = state;
+    recordLimits({ shanghai_date, games: { ...limits?.games, [game]: { daily_limit, observation_limit, paused, remaining } } });
+    quotaVersion++;
+  }
+  function refreshLimits() {
+    const version = quotaVersion;
+    readingLimits ??= request('/game/limits').then(value => {
+      if (version !== quotaVersion) return;
+      recordLimits(value);
+    })
+      .catch(error => {
+        if ([401, 403].includes(error.status)) revoke();
+        else if (networkFailed(error)) setOffline(true);
+        throw error;
+      })
+      .finally(() => { readingLimits = undefined; });
+    return readingLimits;
+  }
+
+  let refreshingSlots;
+  let slotsRefreshed = 0;
+  function refreshSlots() {
+    if (!grant.paired || (slotsRefreshed && Date.now() - slotsRefreshed < 60_000)) return;
+    refreshingSlots ??= request('/game/away-slots', 'POST').then(slots => {
+      if (closed()) return;
+      localStorage.setItem(slotKey, JSON.stringify(slots));
+      slotsRefreshed = Date.now();
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(prefix + 'ticket:')) {
+          const ticket = JSON.parse(localStorage.getItem(key) ?? 'null');
+          if (ticket && Date.parse(ticket.started_at) + 7 * dayMs < Date.now()) localStorage.removeItem(key);
+        }
+        if (key.startsWith(prefix + 'spent:') && localStorage.getItem(key) < shanghaiDate(new Date().toISOString())) {
+          localStorage.removeItem(key);
+        }
+      }
+    }).finally(() => { refreshingSlots = undefined; });
+    return refreshingSlots;
+  }
+
+  function offlineStatus() {
+    if (accountSync) return '设备离线 · 可继续已缓存的普通局 · 档案和积分待联网确认';
+    return (grant.paired ? '私库离线 · 已配对设备可按今日额度开普通局' : '私库离线 · 请联网后开新局') +
+      (queue.pending() ? ' · ' + queue.pending() + ' 条事件待送' : '');
+  }
+
+  function syncFailure(error) {
+    return '私库同步失败 · ' + (interruptedRequest(error) ? '连接超时，请检查网络后重试。' : error.message);
+  }
+
+  async function flush() {
+    if (closed()) { revoke(); return; }
+    try {
+      const skipQueue = grant.account && (!grant.collect || (directFamily() && !queue.pending()));
+      // A Sudoku first edit must reach the account transaction before later
+      // local events can attach or the allowance can reflect the new round.
+      const syncBeforeEvents = directFamily() && grant.account;
+      if (syncBeforeEvents) await accountSync?.sync();
+      const result = skipQueue ? { revoked: false } : await queue.flush();
+      if (result.revoked) {
+        revoke();
+        return;
+      } else {
+        await refreshSlots();
+        await refreshLimits();
+        if (!syncBeforeEvents) await accountSync?.sync();
+      }
+      if (!assetUnavailable) {
+        status.textContent = accountSync ? (accountSync.notice() || (accountSync.pending() ? '档案待同步' :
+          '家庭档案已同步' + (grant.collect ? ' · 行为采集已同意' : ' · 行为采集关闭'))) :
+          (queue.pending() ? '私库事件待送' : '私库已连接 · 流水已同步' +
+          (shellReady ? '' : ' · 离线资源未就绪，请保持联网')) + expiryNotice();
+      }
+    } catch (error) {
+      if ([401, 403].includes(error.status)) { revoke(); return; }
+      if (!navigator.onLine) setOffline(true);
+      if (!closed() && networkFailed(error) && !interruptedRequest(error) && !offline) {
+        try { await refreshLimits(); } catch { /* Keep the last authenticated quota during an outage. */ }
+      }
+      if (!closed() && !assetUnavailable) status.textContent =
+        (networkFailed(error) && (!navigator.onLine || (offline && !interruptedRequest(error)))
+          ? offlineStatus() : syncFailure(error)) + expiryNotice();
+    }
+  }
+
+  function emit(localId, event) {
+    const state = getRound(localId);
+    if (closed() || !state || state.ended || state.keepUntil < Date.now()) return;
+    if (state.provisional && !state.firstMove) {
+      state.firstMove = true;
+      state.seq = state.collect ? 3 : 0;
+      saveState(localId);
+      void flush();
+      return state.firstEventId; // The account write persists the first action and its opening events.
+    }
+    if (grant.account && (!grant.collect || state.collect === false)) {
+      if (event.event_type === 'end') {
+        state.ended = true;
+        saveState(localId);
+      }
+      return;
+    }
+    const { round } = state;
+    const seq = state.seq + 1;
+    const envelope = {
+      ...(state.observation ?? { phase: 'practice', category: 'play' }), bank_version: state.bankVersion,
+      ...(round.game === 'sudoku' && event.item_id && { presentation_order: 1 }),
+      occurred_at_utc: new Date().toISOString(), ...event,
+      round_id: round.round_id,
+      event_id: grant.account ? crypto.randomUUID() : round.round_id + '-' + seq,
+      seq, schema_version: 1,
+    };
+    try {
+      queue.enqueue(envelope, round, { keepUntil: state.keepUntil });
+      state.seq = seq;
+      state.ended = event.event_type === 'end';
+      saveState(localId);
+      if (grant.paired) status.textContent = (offline ? '私库离线' : '私库') + ' · ' + queue.pending() + ' 条事件待送';
+      void flush();
+      return envelope.event_id;
+    } catch (error) {
+      status.textContent = '私库事件未保存 · ' + error.message;
+    }
+  }
+
+  const priorSave = sessionStorage.getItem('synthetic-game:' + grant.queue_scope + ':sudoku-star-garden-v6');
+  if (grant.profile && !grant.account && priorSave && !localStorage.getItem(stableSaveKey)) {
+    localStorage.setItem(stableSaveKey, priorSave);
+  }
+
+  function remember(localId, result, { plan, item, bankVersion, keepUntil } = {}) {
+    const { round_id, game, mode } = result;
+    if (rounds.has(localId)) return;
+    plan = result.plan ?? plan;
+    item = plan?.item_id ?? plan?.route?.id ?? item;
+    const observation = mode === 'observation' && plan ? {
+      phase: 'formal', category: 'observation', difficulty: plan.difficulty, condition: plan.condition,
+      item_id: item, frozen_ref: plan.pair_id ?? item, presentation_order: plan.presentation_order ?? 1,
+    } : null;
+    rounds.set(localId, { round: { round_id, game, mode }, seq: result.last_seq ?? 0,
+      ended: result.ended, collect: result.collect, ...(result.provisional && { provisional: true }), deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
+      ...(result.first_event_id && { firstEventId: result.first_event_id }),
+      bankVersion: plan?.bank_version ?? bankVersion, observation, keepUntil,
+      ...(plan ? { plan, item } : {}) });
+    if (!result.provisional) saveState(localId);
+  }
+
+  async function attachSaved(saved) {
+    const active = (saved?.protection?.rounds ?? []).filter(row => !row.end_reason && !row.migrated && !row.imported_play &&
+      (row.plan || row.round_id === saved.dino?.run?.id ||
+        Object.values(saved.rounds ?? {}).some(round => round?.id === row.round_id) ||
+        (grant.account && Object.values(saved.queuedRounds ?? {}).flat().some(round => round.id === row.round_id))));
+    if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id)).map(async row => {
+      try {
+        const roundId = 'ui-' + row.round_id.replaceAll(':', '-');
+        const result = await request('/game/rounds/' + roundId + '/attach', 'POST');
+        remember(row.round_id, result, { plan: row.plan ?? row.observation_plan, item: row.item_ids?.[0] ?? row.observation_plan?.item,
+          bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : 'dino-v10' });
+      } catch (error) {
+        if (grant.account) throw error;
+      }
+    }));
+  }
+  if (grant.account) {
+    if (!navigator.locks) throw new Error('当前浏览器无法安全同步档案。');
+    const { createAccountSync } = await import('/account-sync.js');
+    accountSync = createAccountSync({ request, grant, key: stableSaveKey, beforeAdopt: attachSaved,
+      changed: () => {
+        if (accountSync.notice()) status.textContent = accountSync.notice();
+        window.dispatchEvent(new Event('family-sync'));
+      } });
+    if (!offline) {
+      try {
+        await accountSync.sync();
+        await attachSaved(JSON.parse(accountSync.storage.getItem(stableSaveKey)));
+      } catch (error) {
+        if ([401, 403].includes(error.status)) { revoke(); return; }
+        if (!networkFailed(error) || !accountSync.storage.getItem(stableSaveKey)) throw error;
+        setOffline(true);
+      }
+    }
+    if (offline && !accountSync.storage.getItem(stableSaveKey)) throw new Error('请联网加载此家庭档案。');
+  }
+  let saved;
+  if (!grant.account) {
+    try { saved = JSON.parse(localStorage.getItem(stableSaveKey)); } catch { /* Save validation runs in game.js. */ }
+    await attachSaved(saved);
+  }
+
+  function importedStarts(game) {
+    if (!saved?.protection?.rounds.some(row => row.imported_play)) return 0;
+    const day = shanghaiDate(new Date().toISOString());
+    return saved.protection.rounds.filter(row => row.imported_play && row.game === game &&
+      row.started_shanghai_date === day).length;
+  }
+
+  globalThis.syntheticGame = {
+    savePrefix,
+    storage: accountSync?.storage,
+    account: grant.account,
+    collecting: grant.collect,
+    sync: accountSync?.sync,
+    async redeem(update, change) {
+      try {
+        if (!await accountSync.sync()) return accountSync.notice();
+      } catch {
+        return '请联网后兑换礼物。';
+      }
+      const result = await update(change);
+      if (result) return result;
+      try {
+        return await accountSync.sync() ? null : accountSync.notice();
+      } catch {
+        return '兑换待联网确认。';
+      }
+    },
+    closed,
+    offline: () => offline,
+    observationSaveKey: 'synthetic-game:' + grant.queue_scope + ':sudoku-observation',
+    canResume: id => {
+      const state = getRound(id);
+      return !closed() && state && !state.ended && (state.keepUntil == null || state.keepUntil >= Date.now());
+    },
+    deadline: id => getRound(id)?.deadline,
+    quota(game, mode) {
+      const row = limits?.games[game];
+      const held = mode !== 'observation' && Boolean(availableSlot(game)) ? 1 : 0;
+      const online = limits?.shanghai_date === shanghaiDate(new Date().toISOString())
+        ? (mode === 'observation' ? row?.remaining.observation : row?.remaining.total) : 0;
+      const available = Math.max(0, (offline ? held : held + (online ?? 0)) - importedStarts(game));
+      return { ...row, paused: closed() || Boolean(paused[game]), available };
+    },
+    atomicSudoku: directFamily() && grant.account,
+    hasReservation: id => pendingStarts.has(id) || sudokuPreviews.has(id),
+    consumeReservation(id) {
+      const preview = sudokuPreviews.get(id);
+      if (preview) remember(id, preview, { bankVersion: 'sudoku-catalog' });
+      pendingStarts.delete(id);
+    },
+    async updateLobby(update, change, options) {
+      if (closed()) return '会话已失效，请返回家长私库。';
+      if (options?.checkpoint !== false) return update(change, options);
+      if (!closed() && !offline) {
+        try { await refreshLimits(); } catch { /* Check the previously authorized device slots. */ }
+      }
+      return update((family, at, rollback) => {
+        // Egg observation selection is authoritative on the server. Let the
+        // local planner supply a draft without reusing the browser's seen set.
+        const eggRows = family.protection.rounds.filter(row => row.game === 'egg-delivery' &&
+          row.mode === 'observation' && row.item_ids);
+        const items = eggRows.map(row => row.item_ids);
+        eggRows.forEach(row => { row.item_ids = []; });
+        try { return change(family, at, rollback); }
+        finally { eggRows.forEach((row, index) => { row.item_ids = items[index]; }); }
+      }, options);
+    },
+    async reserve(localId, game, { plan, item, bankVersion, duration, mode, difficulty, signature } = {}) {
+      if (closed()) return '会话已失效，请返回家长私库。';
+      if (importedStarts(game) && !this.quota(game, mode ?? plan?.mode).available) return '今天的开局次数已用完。';
+      const ticket = {
+        round_id: 'ui-' + localId.replaceAll(':', '-'), game,
+        mode: mode ?? (plan?.mode === 'observation' ? 'observation' : 'play'),
+        ...(difficulty || plan?.difficulty ? { difficulty: String(difficulty ?? plan.difficulty) } : {}),
+        ...(duration ? { duration_ms: duration } : {}),
+        ...(signature ? { signature } : {}),
+      };
+      const reserveHeld = async () => {
+        if (!grant.paired || ticket.mode !== 'play' || !navigator.locks) return false;
+        return navigator.locks.request(prefix + 'reserve', () => {
+          if (closed() || paused[game] || queue.pending() >= 500) return false;
+          const slot = availableSlot(game);
+          if (!slot) return false;
+          const started_at = new Date().toISOString();
+          if (shanghaiDate(started_at) !== slot.day) return false;
+          localStorage.setItem(spentKey(slot), slot.day);
+          localStorage.setItem(ticketKey(ticket.round_id), JSON.stringify({
+            slot_id: slot.slot_id, round_id: ticket.round_id, started_at, ...(duration ? { duration_ms: duration } : {}),
+          }));
+          remember(localId, { ...ticket, deadline_utc: duration ? new Date(Date.parse(started_at) + duration).toISOString() : null },
+            { plan, item, bankVersion, keepUntil: Date.parse(started_at) + 7 * dayMs });
+          const start = plan ? mapRendererEvent({ game }, rounds.get(localId)) : {};
+          emit(localId, { ...start, event_type: 'start', occurred_at_utc: started_at });
+          if (!rounds.get(localId).seq) throw new Error('away_start_not_saved');
+          pendingStarts.add(localId);
+          return true;
+        });
+      };
+      try {
+        if (accountSync) await accountSync.sync();
+        if (await reserveHeld()) return null;
+        if (offline) return '私库离线 · 今日离家额度不足，或此模式需要联网。';
+        const result = await request('/game/rounds', 'POST', ticket);
+        if (result.provisional && directFamily() && game === 'sudoku') {
+          sudokuPreviews.clear();
+          sudokuPreviews.set(localId, result);
+          return null;
+        }
+        updateQuota(game, result);
+        if (grant.account || !result.resumed) pendingStarts.add(localId);
+        if (result.plan && plan) Object.assign(plan, result.plan);
+        remember(localId, result, { plan, item, bankVersion });
+        if (!result.resumed) {
+          if (plan && ['egg-delivery', 'insect-light', 'number-detective'].includes(game)) {
+            const start = mapRendererEvent({ game }, rounds.get(localId));
+            emit(localId, { ...start, event_type: 'start' });
+          } else {
+            emit(localId, { event_type: 'start' });
+          }
+        }
+        return null;
+      } catch (error) {
+        try { await refreshLimits(); } catch { /* Keep last confirmed quota while offline. */ }
+        return ({ daily_limit: '私库今天的开局次数已用完。', game_paused: '这款游戏已由家长暂停。',
+          observation_unavailable: '这一难度暂无可分配的未见观察题。',
+          observation_seen: '这道观察题已在另一设备分配，请重试。' })[error.message]
+          ?? '私库暂时无法开局，请联网后再试。';
+      }
+    },
+    async dinoSeen() { return (await request('/game/dino-seen')).seen; },
+    async claimDino(id, signature) {
+      const state = getRound(id);
+      if (!state || closed()) throw new Error('round_not_found');
+      return request('/game/rounds/' + state.round.round_id + '/dino-seen', 'POST', { signature });
+    },
+    roundPlan: id => rounds.get(id)?.plan,
+    setupSudokuObservation: (await import('/sudoku-observation.js')).setupSudokuObservation,
+    emit,
+    renderer(localId, event) {
+      const state = getRound(localId);
+      if (state) emit(localId, mapRendererEvent(event, state));
+    },
+    interrupt(localId, reason) {
+      pendingStarts.delete(localId);
+      const state = getRound(localId);
+      if (state?.plan) this.renderer(localId, {
+        game: state.round.game, event_type: 'round_end', end_reason: reason, outcome: 'interrupted',
+      });
+    },
+  };
+  window.addEventListener('online', flush);
+  if (grant.account) window.addEventListener('offline', flush);
+  window.addEventListener('focus', flush);
+  window.addEventListener('storage', event => {
+    if ([pairedGrantKey, profilePrefix(grant.profile) + 'revocation'].includes(event.key) && closed()) {
+      revoke();
+    }
+  });
+  document.getElementById('limits-open').hidden = true;
+  if (grant.account && !grant.collect) {
+    document.querySelector('#new-game-mode option[value="observation"]')?.remove();
+    document.querySelector('#dino-variant option[value="observation"]')?.remove();
+  }
+  setInterval(() => {
+    if (!directFamily() || !document.hidden) void flush();
+  }, directFamily() ? 30_000 : 5000);
+  if (offline && accountSync) status.textContent = offlineStatus() + expiryNotice();
+  else void flush();
+  try {
+    await import('/play/game.js');
+    if (!closed()) shell.hidden = shell.inert = false;
+  } catch (error) {
+    if (!offline && !networkFailed(error)) throw error;
+    assetUnavailable = true;
+    if (!closed()) status.textContent = '游戏资源暂不可用，请联网后刷新。';
+  }
+}
+
+const status = globalThis.document?.getElementById('private-status');
+if (status) launch(status).catch(error => {
+  status.textContent = '无法进入私库游戏 · ' + (interruptedRequest(error) ? '连接超时，请联网后刷新。' : error.message);
+});

@@ -1,0 +1,1310 @@
+import { LEVELS } from './puzzles.js';
+import { loadLibrary, loadSavedPuzzle, preloadLibraries } from './library.js';
+import {
+  LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, V4_SAVE_KEY, SAVE_KEY, STICKERS,
+  puzzleForRound, ensureRound, advanceRound, resumeSavedRound, libraryUsage, editCell, undoEdit, awardCompletion,
+  clearEntries, handEntries,
+} from './progress.js';
+import { setupRewards } from './reward-view.js';
+import { createFamilyClock, FAMILY_SAVE_KEY, gameSetting, localId, readFamily, reserveStart, serializeFamily } from './family.js';
+import { dinoObservationEvents, dinoObservationPlan, finishDino, settleExpired } from './dino.js';
+import { setupDino } from './dino-view.js';
+import { setupLobby, startMessage } from './lobby-host.js';
+
+import { activeClock, dinoQuestionKey, sudokuEvidence, sudokuObservationCompletion } from './account-evidence.js';
+
+const privateGame = globalThis.syntheticGame;
+const collecting = privateGame?.account && privateGame.collecting;
+const evidenceEligible = (gameId, route) => location.hash === route && navigator.onLine && !privateGame.offline() &&
+  !get('private-shell').hidden && !document.querySelector('dialog[open]') &&
+  !privateGame.quota(gameId).paused && !gameSetting(game, gameId).paused;
+const sudokuTrace = collecting ? sudokuEvidence(privateGame, id =>
+  activeRound()?.id === id && evidenceEligible('sudoku', '#sudoku')) : null;
+const dinoClock = collecting ? activeClock(() => evidenceEligible('dino-ten', '#dino')) : null;
+const saveStorage = privateGame?.storage ?? localStorage;
+const saveKey = (privateGame?.savePrefix ?? '') + FAMILY_SAVE_KEY;
+const familyClock = createFamilyClock();
+void preloadLibraries();
+// The private shell, its offline manifest and the staged Edge bundle carry only playAssets.
+const starsLoading = privateGame ? Promise.resolve(null) : loadStars();
+let stars = null;
+let starView = null;
+
+async function loadStars() {
+  try {
+    const [album, view] = await Promise.all([import('./star-album.js'), import('./star-view.js')]);
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = new URL('./star-cards.css', import.meta.url).href;
+    document.head.append(sheet);
+    return { ...album, ...view };
+  } catch {
+    return null;
+  }
+}
+
+const get = (id) => document.getElementById(id);
+const board = get('board');
+const levels = get('levels');
+const modes = get('modes');
+const keypad = get('keypad');
+const modal = get('modal');
+const status = get('status');
+
+let game;
+let rawSave = null;
+let familySaved = false;
+const saveKeys = privateGame ? [saveKey] : [saveKey, SAVE_KEY, V4_SAVE_KEY, V3_SAVE_KEY, V2_SAVE_KEY, LEGACY_SAVE_KEY];
+function loadSnapshot() {
+  for (const key of saveKeys) {
+    const snapshot = saveStorage.getItem(key);
+    if (snapshot !== null) return { snapshot, legacy: key !== saveKey };
+  }
+  return { snapshot: null, legacy: true };
+}
+try {
+  const { snapshot, legacy } = loadSnapshot();
+  rawSave = snapshot;
+  game = readFamily(snapshot, legacy);
+  familySaved = !legacy;
+} catch {
+  rawSave = null;
+  game = readFamily(null, true);
+  get('save-warning').hidden = false;
+}
+
+let selected;
+let pencil;
+let showCheck;
+let cells;
+let focusAfterModal;
+let confirmAction;
+let ready = false;
+let levelRequest = 0;
+
+const activeRound = () => game.rounds[game.level];
+const activePuzzle = () => activeRound() && puzzleForRound(game.level, activeRound());
+const locks = navigator.locks;
+// Shared by the write-lock fallback and the public album's card seed; the private shell needs it only without locks.
+const writeDatabase = locks && privateGame ? null : openWriteDatabase();
+const database = locks ? null : writeDatabase;
+let safeWrites = Boolean(locks);
+let serializedWrite = false;
+database?.then(connection => {
+  safeWrites = Boolean(connection);
+  refreshRewards();
+});
+
+function openWriteDatabase() {
+  return new Promise((resolve) => {
+    try {
+      const request = indexedDB.open('sudoku-star-garden-writes', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('writes');
+      request.onsuccess = () => resolve(request.result);
+      request.onblocked = () => resolve(null);
+      request.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function write(action) {
+  function run(serialized) {
+    serializedWrite = serialized;
+    try { return action(serialized); }
+    finally { serializedWrite = false; }
+  }
+
+  if (locks) return locks.request(V2_SAVE_KEY, () => run(true));
+  const connection = await database;
+  if (!connection) return run(false);
+  // A readwrite transaction keeps the localStorage read and write in one
+  // turn across tabs, including on HTTP where Web Locks is unavailable.
+  return new Promise((resolve, reject) => {
+    try {
+      const transaction = connection.transaction('writes', 'readwrite');
+      const request = transaction.objectStore('writes').get(V2_SAVE_KEY);
+      request.onsuccess = () => {
+        try { resolve(run(true)); }
+        catch (error) { reject(error); }
+      };
+      request.onerror = () => resolve(run(false));
+    } catch {
+      resolve(run(false));
+    }
+  });
+}
+
+async function prepareLevel(key, saved = []) {
+  try {
+    void preloadLibraries();
+    await Promise.all([loadLibrary(key), ...saved.map(({ id }) => loadSavedPuzzle(key, id))]);
+    return true;
+  } catch {
+    say('题库暂时无法加载，请稍后再试。');
+    return false;
+  }
+}
+
+async function switchLevel(key) {
+  refreshFromStorage();
+  const request = ++levelRequest;
+  const round = game.rounds[key];
+  if (!(await prepareLevel(key, round ? [round] : []))) return;
+  await write(() => {
+    if (request !== levelRequest || !refreshFromStorage()) return;
+    if (key === game.level && ready) return;
+    ensureRound(game, key);
+    game.level = key;
+    const { size } = LEVELS[key];
+    if (size !== 4) game.lastLevels[size] = key;
+    save();
+    setupRound();
+  });
+}
+
+const modeButtons = [[4, '热身'], [6, '6×6'], [9, '9×9']].map(([size, label]) => {
+  const button = makeButton(label);
+  button.addEventListener('click', () => {
+    refreshFromStorage();
+    switchLevel(size === 4 ? 'warmup' : game.lastLevels[size]);
+  });
+  modes.append(button);
+  return { size, button };
+});
+const levelButtons = Object.entries(LEVELS).map(([key, { label }]) => {
+  if (key === 'warmup') return null;
+  const button = makeButton(label);
+  button.dataset.level = key;
+  button.addEventListener('click', () => switchLevel(key));
+  levels.append(button);
+  return { key, button };
+}).filter(Boolean);
+
+function makeButton(label) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  return button;
+}
+
+function save() {
+  try {
+    if (privateGame?.closed()) throw new Error('Private game grant closed');
+    if (!serializedWrite) throw new Error('Cross-tab storage unavailable');
+    const current = saveStorage.getItem(saveKey);
+    if ((current !== null || familySaved) && current !== rawSave) throw new Error('Current family save could not be read');
+    const snapshot = serializeFamily(game);
+    saveStorage.setItem(saveKey, snapshot, { sudokuOpening: openingSudoku });
+    familySaved = true;
+    rawSave = snapshot;
+    get('save-warning').hidden = true;
+    if (stars && pendingStars().length) queueMicrotask(() => void settlePendingStars());
+    return true;
+  } catch {
+    get('save-warning').hidden = false;
+    return false;
+  }
+}
+
+function refreshFromStorage() {
+  try {
+    const { snapshot: incoming, legacy } = loadSnapshot();
+    if (familySaved && legacy) {
+      get('save-warning').hidden = false;
+      return false;
+    }
+    if (incoming && incoming !== rawSave) {
+      const updated = readFamily(incoming, legacy);
+      familySaved = !legacy;
+      const boardChanged = updated.level !== game.level ||
+        JSON.stringify(updated.rounds) !== JSON.stringify(game.rounds) ||
+        JSON.stringify(updated.queuedRounds) !== JSON.stringify(game.queuedRounds) ||
+        updated.completed.length !== game.completed.length;
+      if (!boardChanged) {
+        game = updated;
+        rawSave = incoming;
+        return true;
+      }
+      const sameRound = ready && updated.level === game.level && updated.rounds[updated.level]?.id === activeRound()?.id;
+      const incomingRound = updated.rounds[updated.level];
+      const validatedSameRound = sameRound && ensureRound(updated, updated.level) === incomingRound;
+      sudokuTrace?.reset();
+      game = updated;
+      rawSave = incoming;
+      if (modal.open) modal.close();
+      showCheck = false;
+      if (validatedSameRound) {
+        if (activeRound().award) pencil = false;
+        render();
+        say(activeRound().award ? victoryMessage(activeRound()) : '已同步另一个页面的进度。');
+      } else {
+        showActiveRound({ synced: true });
+      }
+      renderLibrary();
+      return false;
+    }
+  } catch {
+    get('save-warning').hidden = false;
+    return true;
+  }
+  return true;
+}
+
+function refreshFamilyView({ key }) {
+  if (key === null || key === saveKey || (saveKeys.includes(key) && !saveStorage.getItem(saveKey))) {
+    const previousRewards = JSON.stringify(game.rewards);
+    const albumBefore = game.constellations;
+    refreshFromStorage();
+    if (JSON.stringify(game.rewards) !== previousRewards) refreshRewards();
+    dinoView.refresh();
+    lobbyView?.refresh();
+    if (JSON.stringify(game.constellations ?? null) !== JSON.stringify(albumBefore ?? null)) {
+      starView?.refresh();
+      replayPeerStar(albumBefore);
+      if (pendingStars().length) void settlePendingStars();
+    }
+    retryOwedStars();
+  }
+}
+window.addEventListener('storage', refreshFamilyView);
+window.addEventListener('family-sync', () => refreshFamilyView({ key: saveKey }));
+
+function say(message) {
+  if (status.textContent !== message) status.textContent = message;
+}
+
+function place(index, { size, boxRows, boxCols }) {
+  const row = Math.floor(index / size);
+  const col = index % size;
+  return { row, col, house: Math.floor(row / boxRows) * (size / boxCols) + Math.floor(col / boxCols) };
+}
+
+const exhausted = '这档题已全部完成';
+
+function renderLevelChoice(size) {
+  for (const mode of modeButtons) mode.button.setAttribute('aria-pressed', String(mode.size === size));
+  for (const { key, button } of levelButtons) {
+    button.hidden = LEVELS[key].size !== (size === 4 ? 9 : size);
+    button.setAttribute('aria-pressed', String(key === game.level));
+  }
+  get('score').textContent = game.score;
+}
+
+function renderNoRound(message) {
+  ready = false;
+  selected = -1;
+  board.hidden = true;
+  delete board.dataset.puzzleId;
+  delete board.dataset.level;
+  board.replaceChildren();
+  keypad.replaceChildren();
+  get('progress').parentElement.hidden = true;
+  for (const id of ['undo', 'erase', 'clear', 'notes', 'check']) get(id).disabled = true;
+  get('new').classList.remove('primary');
+  document.body.classList.remove('victory');
+  board.classList.remove('complete');
+  renderLevelChoice(LEVELS[game.level].size);
+  syncSudokuAccess();
+  say(message);
+}
+
+async function showActiveRound({ synced = false } = {}) {
+  const key = game.level;
+  const round = activeRound();
+  const id = round?.id;
+  if (synced || !activePuzzle()) renderNoRound('题库加载中…');
+  if (!(await prepareLevel(key, round ? [round] : []))) return;
+  await write(() => {
+    if (!refreshFromStorage() || game.level !== key || activeRound()?.id !== id) return;
+    const previous = activeRound();
+    if (ensureRound(game, key) !== previous && rawSave) save();
+    setupRound({ synced });
+    renderLibrary();
+  });
+}
+
+function setupRound({ synced = false } = {}) {
+  const geometry = LEVELS[game.level];
+  const { size, boxRows, boxCols } = geometry;
+  const round = activeRound();
+  const puzzle = activePuzzle();
+  if (!puzzle) {
+    renderNoRound(libraryUsage(game, game.level).remaining === 0 ? exhausted : '题库暂时无法加载，请点「换一题」重试。');
+    return;
+  }
+  const { clues } = puzzle;
+  ready = true;
+  board.hidden = false;
+  board.dataset.puzzleId = puzzle.id;
+  board.dataset.level = game.level;
+  get('progress').parentElement.hidden = false;
+  const givens = clues.filter(Boolean).length;
+  const givenCount = get('given-count');
+  givenCount.hidden = size !== 6;
+  givenCount.textContent = game.level === 'easy6' && givens === 19
+    ? '给定 19 个数字 · 容易上手' : `给定 ${givens} 个数字`;
+  selected = synced ? clues.findIndex(Boolean) : round.values.indexOf(0);
+  if (selected < 0) selected = Math.max(0, clues.indexOf(0));
+  pencil = false;
+  showCheck = false;
+  document.body.classList.remove('victory');
+  board.dataset.size = keypad.dataset.size = String(size);
+  board.style.setProperty('--size', size);
+  board.style.setProperty('--box-rows', boxRows);
+  board.style.setProperty('--box-cols', boxCols);
+  board.replaceChildren();
+  keypad.replaceChildren();
+  cells = clues.map((clue, index) => {
+    const { row, col } = place(index, geometry);
+    const button = makeButton('');
+    button.className = 'cell';
+    button.dataset.index = index;
+    button.classList.toggle('fixed', Boolean(clue));
+    button.classList.toggle('box-right', (col + 1) % boxCols === 0);
+    button.classList.toggle('box-bottom', (row + 1) % boxRows === 0);
+    button.classList.toggle('edge-right', col === size - 1);
+    button.classList.toggle('edge-bottom', row === size - 1);
+    button.addEventListener('focus', () => {
+      if (index !== selected) select(index);
+    });
+    button.addEventListener('click', () => select(index));
+    return button;
+  });
+  board.append(...cells);
+  for (let number = 1; number <= size; number += 1) {
+    const button = makeButton(number);
+    button.addEventListener('click', () => queueBoardAction(() => enterNumber(number), editable));
+    keypad.append(button);
+  }
+  render();
+  syncSudokuAccess();
+  say(sudokuBlock() ?? (round.award ? victoryMessage(round) : synced
+    ? '题目已在另一个页面更新，请先选一个空格。' : '点一个空格，就可以填数字啦。'));
+}
+
+function related(a, b) {
+  return a.row === b.row || a.col === b.col || a.house === b.house;
+}
+
+function conflictsFor(index, places, values) {
+  return Boolean(values[index]) && values.some((value, peer) =>
+    peer !== index && value === values[index] && related(places[index], places[peer]));
+}
+
+function renderCell(cell, index, location, clue, value, marks, conflict, peer, match) {
+  const { row, col } = location;
+  const notes = Array.from({ length: LEVELS[game.level].size }, (_, i) => marks & (1 << i) ? String(i + 1) : '');
+  const description = clue ? `题目给出的 ${clue}` : value ? `我填的 ${value}`
+    : marks ? `笔记 ${notes.filter(Boolean).join('、')}` : '空格';
+  cell.setAttribute('aria-label', `第 ${row + 1} 行第 ${col + 1} 列，${description}${conflict ? '，需要检查' : ''}`);
+  cell.setAttribute('aria-pressed', String(index === selected));
+  cell.tabIndex = index === selected ? 0 : -1;
+  cell.classList.toggle('filled', !clue && Boolean(value));
+  cell.classList.toggle('noted', !clue && !value && Boolean(marks));
+  cell.classList.toggle('peer', peer);
+  cell.classList.toggle('match', match);
+  cell.classList.toggle('conflict', conflict);
+  if (marks) {
+    const list = document.createElement('span');
+    list.className = 'marks';
+    list.setAttribute('aria-hidden', 'true');
+    for (const number of notes) {
+      const item = document.createElement('span');
+      item.textContent = number;
+      list.append(item);
+    }
+    cell.replaceChildren(list);
+  } else {
+    cell.textContent = value || '';
+  }
+}
+
+function render() {
+  sudokuTrace?.sync();
+  const geometry = LEVELS[game.level];
+  const { size } = geometry;
+  const { clues, solution } = activePuzzle();
+  const { values, marks, undo, award } = activeRound();
+  const places = clues.map((_, i) => place(i, geometry));
+  for (const [i, cell] of cells.entries()) {
+    const wrong = showCheck && Boolean(values[i]) && values[i] !== solution[i];
+    renderCell(cell, i, places[i], clues[i], values[i], marks[i], wrong || conflictsFor(i, places, values),
+      related(places[i], places[selected]), Boolean(values[i]) && values[i] === values[selected]);
+  }
+  renderLevelChoice(size);
+  const locked = !editable();
+  for (const button of keypad.children) button.disabled = locked;
+  get('undo').disabled = Boolean(award) || !undo.length;
+  get('erase').disabled = locked || (!values[selected] && !marks[selected]);
+  get('clear').disabled = Boolean(award) || !handEntries(activeRound(), clues).length;
+  board.classList.toggle('complete', Boolean(award));
+  get('notes').disabled = Boolean(award);
+  get('notes').setAttribute('aria-pressed', String(pencil));
+  get('check').disabled = Boolean(award);
+  get('new').classList.toggle('primary', Boolean(award));
+  const blanks = clues.filter((value) => !value).length;
+  const filled = blanks - values.filter((value) => !value).length;
+  get('progress').max = blanks;
+  get('progress').value = filled;
+  get('progress-text').textContent = award ? '已完成' : `已填 ${filled} / ${blanks}`;
+}
+
+function editable() {
+  return ready && !activeRound().award && !activePuzzle().clues[selected];
+}
+
+function select(index, focus = false) {
+  if (!ready) return;
+  selected = index;
+  render();
+  if (focus) cells[index].focus();
+  if (activeRound().award) return;
+  if (cells[index].classList.contains('fixed')) say('这个数字是题目给的，试试旁边的空格。');
+  else if (cells[index].classList.contains('conflict')) say('看看这格和同一行、列或小宫里的数字。');
+  else say(pencil ? '笔记打开了，可以记下几个可能的数字。' : '选一个数字填进去。');
+}
+
+// Awarded rounds still owed a card: the album module was not loaded yet, or the award save failed.
+function pendingStars() {
+  const pending = game.constellations?.pending;
+  return Array.isArray(pending) ? pending.filter(id => typeof id === 'string' && game.completed.includes(id)) : [];
+}
+
+function markPendingStar(id) {
+  game.constellations = { ...game.constellations, pending: [...new Set([...pendingStars(), id])] };
+}
+
+// Another tab settled the active round's owed card: read the same card back into the victory text, without a dialog.
+function replayPeerStar(albumBefore) {
+  const round = ready ? activeRound() : null;
+  if (!stars || !round?.award || albumBefore?.draws?.[round.id] || !game.constellations?.draws?.[round.id]) return;
+  say(victoryMessage(round));
+}
+
+// The family's card seed. Web Locks only serialize writes; another tab's localStorage can still return a save
+// without the seed, so the authoritative copy lives in IndexedDB, whose readwrite transactions are serialized
+// and visible across tabs once committed. Boards are settled only after this seed is known.
+const STAR_SEED_KEY = 'star-seed';
+let starSeed = null;
+let seedEnsuring = null;
+let seedRetry = null;
+let seedRetryDelay = 500;
+
+async function resolveStarSeed(hint) {
+  const connection = await writeDatabase;
+  if (!connection) return { unavailable: true, seed: null };
+  return new Promise(resolve => {
+    const failed = () => resolve({ unavailable: false, seed: null });
+    try {
+      const transaction = connection.transaction('writes', 'readwrite');
+      const store = transaction.objectStore('writes');
+      let seed = null;
+      const request = store.get(STAR_SEED_KEY);
+      request.onsuccess = () => {
+        seed = stars.validStarSeed(request.result);
+        if (seed) return;
+        seed = stars.validStarSeed(hint) ?? stars.randomStarSeed();
+        store.put(seed, STAR_SEED_KEY);
+      };
+      transaction.oncomplete = () => resolve({ unavailable: false, seed });
+      transaction.onerror = failed;
+      transaction.onabort = failed;
+    } catch {
+      failed();
+    }
+  });
+}
+
+// Concurrent calls share one attempt.
+function ensureStarSeed() {
+  seedEnsuring ??= resolveSeed().finally(() => { seedEnsuring = null; });
+  return seedEnsuring;
+}
+
+// Owed cards retry the seed after a won board, a synced save, the page showing again, and on a backoff timer
+// after a failed attempt, so a board left on its victory screen still gets its card.
+function retryOwedStars() {
+  if (stars && !starSeed && pendingStars().length) void ensureStarSeed();
+}
+
+function retrySeedLater() {
+  if (seedRetry || starSeed || !pendingStars().length) return;
+  seedRetry = setTimeout(() => {
+    seedRetry = null;
+    retryOwedStars();
+  }, seedRetryDelay);
+  seedRetryDelay = Math.min(seedRetryDelay * 2, 30000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') retryOwedStars();
+});
+window.addEventListener('focus', retryOwedStars);
+
+// Only when IndexedDB cannot be opened at all is the save's own seed read and written inside the serialized
+// write. A failed seed transaction on an open database leaves the seed unknown, so owed cards stay owed.
+async function resolveSeed() {
+  if (starSeed) return;
+  try {
+    const { unavailable, seed: authoritative } = await resolveStarSeed(game.constellations?.seed);
+    if (!unavailable && !authoritative) {
+      get('save-warning').hidden = false;
+      retrySeedLater();
+      return;
+    }
+    await write(serialized => {
+      if (!serialized) return;
+      refreshFromStorage();
+      const seed = authoritative ?? stars.validStarSeed(game.constellations?.seed) ?? stars.randomStarSeed();
+      if (game.constellations?.seed !== seed) {
+        const before = game.constellations;
+        game.constellations = stars.withStarSeed(game.constellations, seed);
+        if (!save()) {
+          game.constellations = before;
+          if (!authoritative) return;
+        }
+      }
+      starSeed = seed;
+    });
+  } catch {
+    get('save-warning').hidden = false;
+  }
+  if (!starSeed) return retrySeedLater();
+  clearTimeout(seedRetry);
+  seedRetry = null;
+  if (pendingStars().length) void settlePendingStars();
+}
+
+// Background settlement: callers do not await it, so it never rejects; a failed read keeps the marker for a later try.
+function settlePendingStars() {
+  if (!stars || !starSeed) return Promise.resolve();
+  return write(serialized => {
+    if (!serialized) return;
+    const albumBefore = game.constellations;
+    refreshFromStorage();
+    replayPeerStar(albumBefore);
+    const pending = pendingStars();
+    if (!pending.length) return;
+    let stored;
+    try {
+      stored = loadSnapshot().snapshot;
+    } catch {
+      get('save-warning').hidden = false;
+      return;
+    }
+    if (stored !== rawSave) return;
+    const before = game.constellations;
+    game.constellations = stars.withStarSeed(game.constellations, starSeed);
+    const draws = new Map(pending.map(id => [id, stars.settleStarDraw(game, id)]));
+    if (!save()) {
+      game.constellations = before;
+      return;
+    }
+    starView.refresh();
+    const round = ready ? activeRound() : null;
+    if (!round?.award) return;
+    say(victoryMessage(round));
+    const draw = draws.get(round.id);
+    if (draw && !draw.replayed && !get('sudoku').hidden && !document.querySelector('dialog[open]')) {
+      starView.showDraw(draw, cells[selected]);
+    }
+  }).catch(() => {
+    get('save-warning').hidden = false;
+  });
+}
+
+function victoryMessage(round) {
+  const stickers = round.unlocked.length ? ` 获得贴纸「${round.unlocked.join('」「')}」！` : '';
+  const star = stars?.describeStarDraw(game.constellations?.draws?.[round.id]);
+  return `过关啦！获得 ${round.award} 分。${stickers}${star ? ` ${star}` : ''}`;
+}
+
+function applyMove(changed, message, eventType = "edit", changedCells = [selected], evidence = {}) {
+  if (!changed) return;
+  const round = activeRound();
+  showCheck = false;
+  const places = round.values.map((_, i) => place(i, LEVELS[game.level]));
+  const won = awardCompletion(game, game.level, activePuzzle().solution);
+  const albumBefore = game.constellations;
+  let draw = null;
+  if (won) {
+    const reservation = sudokuReservation(round.id);
+    if (reservation) reservation.end_reason = "completed";
+    pencil = false;
+    document.body.classList.add('victory');
+    // Same save as the award; keyed by round id so refreshes and peer tabs read it back.
+    // Before the seed is known the card stays owed, so the first card shown always comes from that seed.
+    if (stars && starSeed) {
+      game.constellations = stars.withStarSeed(game.constellations, starSeed);
+      for (const id of pendingStars()) stars.settleStarDraw(game, id);
+      draw = stars.settleStarDraw(game, round.id);
+    } else if (!privateGame) markPendingStar(round.id);
+  }
+  const saved = save();
+  if (won && !privateGame && !saved) {
+    // Only a stored award may carry its card; the marker rides along if a later save stores the award.
+    game.constellations = albumBefore;
+    markPendingStar(round.id);
+    draw = null;
+  }
+  if (won) retryOwedStars();
+  if (saved && privateGame) {
+    if (sudokuTrace) {
+      sudokuTrace.move(round, eventType, changedCells, { ...evidence, first: openingSudoku });
+      if (won) sudokuTrace.end(round, 'completed');
+    } else {
+      // Keep the account bridge's opening-save and terminal state transitions.
+      for (const cell of changedCells) privateGame.emit(round.id, {
+        event_type: eventType, item_id: round.id.replaceAll(':', '-'),
+        details: { cell, digit: round.values[cell] },
+      });
+      if (won) privateGame.emit(round.id, { event_type: 'end', end_reason: 'completed' });
+    }
+  }
+  lobbyView?.refresh();
+  render();
+  if (won) renderLibrary();
+  if (won) {
+    say(victoryMessage(round));
+    // Keypad buttons are disabled once the board is won, so closing returns to the board cell.
+    if (draw) starView?.showDraw(draw, cells[selected]);
+  } else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
+  else say(message);
+}
+
+function enterNumber(number) {
+  if (!refreshFromStorage() || !editable()) return;
+  const round = activeRound();
+  if (pencil && round.values[selected]) {
+    say('先擦除这格的数字，就能写笔记。');
+    return;
+  }
+  const marks = pencil ? round.marks[selected] ^ (1 << (number - 1)) : 0;
+  applyMove(editCell(round, selected, pencil ? 0 : number, marks), pencil ? '笔记已更新。' : '数字填好了。',
+    pencil ? (marks & (1 << (number - 1)) ? 'note_add' : 'note_remove') : 'edit', [selected], { digit: pencil ? number : undefined });
+}
+
+function sudokuReservation(id) {
+  return game.protection.rounds.find(row => row.game === "sudoku" && row.round_id === id &&
+    (!privateGame || row.imported_play || privateGame.canResume(id)));
+}
+
+let sudokuStarting = null;
+
+// A board is reserved by its first edit. Until then, show why it cannot start
+// instead of a board that looks playable.
+function sudokuBlock() {
+  const round = ready && activeRound();
+  if (!round || round.award) return null;
+  if (gameSetting(game, 'sudoku').paused) return '这款游戏已由家长暂停。';
+  if (sudokuReservation(round.id) || sudokuStarting?.id === round.id) return null;
+  const message = startMessage(game, 'sudoku', effectiveNow());
+  return message && `${message}这道题还没开始，暂时不能填。`;
+}
+
+function syncSudokuAccess() {
+  const blocked = sudokuBlock();
+  const notice = get('sudoku-blocked');
+  if (notice.textContent !== (blocked ?? '')) notice.textContent = blocked ?? '';
+  notice.hidden = !blocked;
+  board.classList.toggle('locked', Boolean(blocked));
+  for (const id of ['board', 'keypad', 'undo', 'erase', 'clear', 'notes', 'check']) get(id).inert = Boolean(blocked);
+}
+
+let sudokuView = 0;
+let openingSudoku = false;
+window.addEventListener('hashchange', () => { sudokuView++; });
+window.addEventListener('pagehide', () => { sudokuView++; });
+
+function writeFirstAccountMove(action) {
+  const previous = game;
+  const saved = rawSave;
+  game = structuredClone(game);
+  if (allowSudoku(activeRound(), true)) {
+    openingSudoku = true;
+    try { action(); }
+    finally { openingSudoku = false; }
+  }
+  if (rawSave === saved) {
+    game = previous;
+    render();
+  }
+}
+
+function allowSudoku(round, deferSave = false) {
+  if (gameSetting(game, "sudoku").paused) {
+    say("这款游戏已由家长暂停。");
+    return false;
+  }
+  if (sudokuReservation(round.id)) return true;
+  const { now, wall, rollback } = familyClock(game.clockFloor, game.wallFloor);
+  const error = rollback ? "设备时间往回调了，请家长核对时间。" : !privateGame && startMessage(game, "sudoku", now);
+  if (error) {
+    say(error);
+    return false;
+  }
+  if (!serializedWrite) {
+    say("这台浏览器暂时无法安全保存。");
+    return false;
+  }
+  const previous = game;
+  game = { ...game, protection: structuredClone(game.protection), clockFloor: now, wallFloor: wall };
+  const reserved = reserveStart(game, "sudoku", "practice", now, round.id, { level: game.level });
+  if (!reserved || (!deferSave && !save())) {
+    game = previous;
+    if (!reserved) say("这道题暂时没能开始，请再点一次。");
+    return false;
+  }
+  if (!deferSave) privateGame?.emit(round.id, { event_type: 'present', item_id: round.id.replaceAll(':', '-'), presentation_order: 1 });
+  lobbyView?.refresh();
+  return true;
+}
+
+// Taps made while the private start is pending wait for it. The start is
+// recorded only on the board it was requested for.
+function startPrivateSudoku(roundId) {
+  if (sudokuStarting?.id === roundId) return sudokuStarting.promise;
+  if (sudokuStarting) return Promise.resolve('正在开始上一道题，请稍等。');
+  const blocked = sudokuBlock();
+  if (blocked) return Promise.resolve(blocked);
+  say('正在开始这道题…');
+  const promise = (async () => {
+    const error = await privateGame.reserve(roundId, 'sudoku', { bankVersion: 'sudoku-catalog' });
+    if (error || privateGame.atomicSudoku) return error;
+    await write(() => {
+      if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award) return;
+      if (!sudokuReservation(roundId)) allowSudoku(activeRound());
+    });
+    return null;
+  })().finally(() => {
+    sudokuStarting = null;
+    syncSudokuAccess();
+  });
+  sudokuStarting = { id: roundId, promise };
+  return promise;
+}
+
+// `canAct` keeps taps that would change nothing from using a daily start.
+// A queued tap applies to the cell that was selected when it was made.
+function queueBoardAction(action, canAct) {
+  if (!ready) return;
+  const roundId = activeRound().id;
+  const index = selected;
+  const view = sudokuView;
+  const apply = () => write(() => {
+    if (privateGame?.atomicSudoku && (view !== sudokuView || location.hash !== "#sudoku")) return;
+    if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award || get('sudoku').hidden) return;
+    if (gameSetting(game, 'sudoku').paused) return say('这款游戏已由家长暂停。');
+    const shown = selected;
+    selected = index;
+    if (canAct()) {
+      if (sudokuReservation(roundId)) action();
+      else if (privateGame?.atomicSudoku) writeFirstAccountMove(action);
+      else if (allowSudoku(activeRound())) action();
+      syncSudokuAccess();
+    }
+    if (selected === index && shown !== index) {
+      selected = shown;
+      render();
+    }
+  });
+  if (!privateGame || activeRound().award || sudokuReservation(roundId)) return apply();
+  if (!canAct()) return;
+  return startPrivateSudoku(roundId).then(error => {
+    if (!error) return apply();
+    if (ready && activeRound()?.id === roundId) say(error);
+  });
+}
+
+function erase() {
+  if (refreshFromStorage() && editable()) applyMove(editCell(activeRound(), selected, 0), '这一格擦干净了。', 'erase');
+}
+const canErase = () => editable() && Boolean(activeRound().values[selected] || activeRound().marks[selected]);
+const canClear = () => handEntries(activeRound(), activePuzzle().clues).length > 0;
+
+get('undo').addEventListener('click', () => queueBoardAction(() => {
+  if (!refreshFromStorage()) return;
+  const round = activeRound();
+  const undoBefore = [...round.undo];
+  const previousUndo = undoBefore.length;
+  const index = undoEdit(round);
+  if (index === null) return;
+  const changedCells = undoBefore.slice(round.undo.length).reverse().map(entry => entry.index);
+  selected = index;
+  applyMove(true, '已撤销刚才的操作。', 'undo', changedCells, { previousUndo });
+}, () => activeRound().undo.length > 0));
+get('erase').addEventListener('click', () => queueBoardAction(erase, canErase));
+get('clear').addEventListener('click', () => queueBoardAction(() => {
+  if (!refreshFromStorage()) return;
+  const cleared = clearEntries(activeRound(), activePuzzle().clues);
+  applyMove(cleared.length > 0, '手填的数字和笔记都清空了，点「撤销」可以找回。', 'erase', cleared);
+}, canClear));
+get('notes').addEventListener('click', () => {
+  pencil = !pencil;
+  render();
+  say(pencil ? '笔记打开了，可以记下几个可能的数字。' : '笔记关上了，现在可以填数字。');
+});
+get('check').addEventListener('click', () => {
+  if (!refreshFromStorage()) return;
+  const round = activeRound();
+  showCheck = true;
+  render();
+  const wrong = activePuzzle().solution.some((value, i) => round.values[i] && round.values[i] !== value);
+  say(wrong ? '带下划线的格子需要再看看。' : '目前填的都对，继续填空格吧！');
+  sudokuTrace?.check(round, wrong);
+});
+
+function openModal(title, message, confirmLabel, onConfirm) {
+  get('modal-title').textContent = title;
+  const content = get('modal-content');
+  const paragraph = document.createElement('p');
+  paragraph.textContent = message;
+  content.replaceChildren(paragraph);
+  confirmAction = onConfirm;
+  get('close').textContent = confirmAction ? '继续这题' : '关闭';
+  get('confirm').hidden = !confirmAction;
+  get('confirm').textContent = confirmLabel || '';
+  focusAfterModal = document.activeElement;
+  modal.showModal();
+  get('close').focus();
+  return content;
+}
+
+get('close').addEventListener('click', () => modal.close());
+get('confirm').addEventListener('click', () => {
+  const action = confirmAction;
+  modal.close();
+  action?.();
+});
+modal.addEventListener('close', () => {
+  if (modal.open) return;
+  confirmAction = null;
+  if (focusAfterModal instanceof HTMLElement) focusAfterModal.focus();
+});
+
+async function replaceRound(level, id, replace = advanceRound) {
+  if (privateGame?.account) {
+    try {
+      if (!await privateGame.sync()) return;
+    } catch {
+      return say('请联网同步后再换题。');
+    }
+  }
+  const queued = replace === resumeSavedRound ? game.queuedRounds[level] : [];
+  if (!(await prepareLevel(level, queued))) return;
+  await write(() => {
+    if (!refreshFromStorage() || game.level !== level || activeRound()?.id !== id) return;
+    const previous = activeRound();
+    if (replace(game, level)) {
+      const discarded = !game.queuedRounds[level]?.some(round => round.id === id);
+      if (discarded) {
+        const reservation = sudokuReservation(id);
+        if (reservation) reservation.end_reason ??= "replaced";
+      }
+      if (save() && discarded && previous && !previous.award) sudokuTrace?.end(previous, 'manual');
+      setupRound();
+    } else {
+      say(libraryUsage(game, level).remaining === 0 ? exhausted : '这档只剩这道题了。');
+    }
+    renderLibrary();
+  });
+}
+
+get('new').addEventListener('click', () => {
+  if (!refreshFromStorage()) return;
+  const level = game.level;
+  const id = activeRound()?.id;
+  const replace = () => replaceRound(level, id);
+  const hasSavedRound = Boolean(game.queuedRounds[level]?.length);
+  const six = LEVELS[level].size === 6;
+  if (hasSavedRound && (six || (ready && !activeRound().award))) {
+    const hasUnfinishedBoard = ready && !activeRound().award;
+    const content = openModal('继续哪道题？', hasUnfinishedBoard
+      ? '换一题会清掉当前进度。继续存档题会保留当前进度。' : '这一档还有其他存档题，你也可以换一题。',
+      six ? '换新题' : '放弃这题并换题', replace);
+    const resume = makeButton(hasUnfinishedBoard ? '保留这题并继续另一题' : '继续存档题');
+    resume.id = 'resume-saved';
+    resume.addEventListener('click', () => {
+      modal.close();
+      replaceRound(level, id, resumeSavedRound);
+    });
+    content.append(resume);
+    return;
+  }
+  if (!ready) {
+    replace();
+    return;
+  }
+  const { award, values, marks, hints } = activeRound();
+  const { clues } = activePuzzle();
+  const hasWork = hints || activeRound().undo.length ||
+    values.some((value, i) => !clues[i] && value) || marks.some(Boolean);
+  if (hasWork && !award) {
+    openModal('要换一题吗？', '这道题还没做完，换题会清掉这题的进度。', '换新题', replace);
+  } else replace();
+});
+
+const libraryDialog = get('library-dialog');
+
+function renderLibrary() {
+  if (!libraryDialog.open) return;
+  get('library-history').hidden = !game.legacyHistoryIncomplete;
+  const tiers = ['warmup', 'easy6', 'medium6', 'hard6', 'easy', 'medium', 'hard'];
+  const rows = tiers.map(level => {
+    const { size, label, givenRange } = LEVELS[level];
+    const { total, solved, remaining } = libraryUsage(game, level);
+    const row = document.createElement('tr');
+    row.dataset.level = level;
+    const heading = document.createElement('th');
+    heading.scope = 'row';
+    heading.textContent = `${size}×${size} ${label}`;
+    if (givenRange) heading.append(`（给定 ${givenRange}）`);
+    row.append(heading);
+    for (const number of [total, solved, remaining]) {
+      const count = document.createElement('td');
+      count.textContent = String(number);
+      row.append(count);
+    }
+    return row;
+  });
+  get('library-usage').replaceChildren(...rows);
+}
+
+get('library').addEventListener('click', () => {
+  refreshFromStorage();
+  libraryDialog.showModal();
+  renderLibrary();
+  get('library-close').focus();
+});
+get('library-close').addEventListener('click', () => libraryDialog.close());
+libraryDialog.addEventListener('close', () => get('library').focus());
+get('help').addEventListener('click', () => {
+  const { size, boxRows, boxCols, points } = LEVELS[game.level];
+  const scoring = size === 4 ? `新开一局热身题，完成得 ${points} 分。` : `完成这档题得 ${points} 分。`;
+  openModal('怎么玩？', `点一个空格，再填 1 到 ${size}。每一行、每一列、每个 ${boxRows}×${boxCols} 的小宫里，数字都只能出现一次。笔记可以记下猜测。${scoring}`);
+});
+get('collection').addEventListener('click', () => {
+  refreshFromStorage();
+  const earned = STICKERS.filter(({ field, target }) => game[field] >= target).length;
+  const content = openModal('贴纸册', `已收集 ${earned} / ${STICKERS.length} 张 · ${game.score} 积分`);
+  const list = document.createElement('ul');
+  list.className = 'sticker-list';
+  for (const { icon, name, target, field, goal } of STICKERS) {
+    const unlocked = game[field] >= target;
+    const item = document.createElement('li');
+    item.classList.toggle('earned', unlocked);
+    const picture = document.createElement('span');
+    picture.className = 'sticker-icon';
+    picture.setAttribute('aria-hidden', 'true');
+    picture.textContent = unlocked ? icon : '◇';
+    const label = document.createElement('strong');
+    label.textContent = name;
+    const detail = document.createElement('small');
+    detail.textContent = unlocked ? '已收集' : goal;
+    item.append(picture, label, detail);
+    list.append(item);
+  }
+  content.append(list);
+});
+
+board.addEventListener('keydown', (event) => {
+  if (!ready || event.metaKey || event.altKey || event.ctrlKey) return;
+  const geometry = LEVELS[game.level];
+  const { size } = geometry;
+  const { row, col } = place(selected, geometry);
+  const next = {
+    ArrowUp: row > 0 ? selected - size : selected,
+    ArrowDown: row < size - 1 ? selected + size : selected,
+    ArrowLeft: col > 0 ? selected - 1 : selected,
+    ArrowRight: col < size - 1 ? selected + 1 : selected,
+  };
+  if (Object.hasOwn(next, event.key)) {
+    event.preventDefault();
+    select(next[event.key], true);
+  } else if (event.key === 'Backspace' || event.key === 'Delete') {
+    event.preventDefault();
+    queueBoardAction(erase, canErase);
+  } else if (/^[1-9]$/.test(event.key) && Number(event.key) <= size) {
+    event.preventDefault();
+    queueBoardAction(() => enterNumber(Number(event.key)), editable);
+  }
+});
+
+async function updateFamily(change, { checkpoint = true, dinoSubmission } = {}) {
+  return write(serialized => {
+    if (!serialized) return '这台浏览器暂时无法安全保存，请稍后再试。';
+    refreshFromStorage();
+    try {
+      // Never act on a cached snapshot after a storage or validation failure.
+      if (loadSnapshot().snapshot !== rawSave) return '存档暂时无法读取，请刷新后重试。';
+      const previous = game;
+      const next = { ...game, dino: structuredClone(game.dino), parent: structuredClone(game.parent),
+        rewards: structuredClone(game.rewards), protection: structuredClone(game.protection) };
+      const { now, wall, rollback } = familyClock(next.clockFloor, next.wallFloor);
+      if (checkpoint || next.dino.run) {
+        next.clockFloor = now;
+        next.wallFloor = wall;
+      }
+      const priorDino = next.dino.run;
+      settleExpired(next, now, rollback);
+      const result = change(next, now, rollback);
+      if (next.dino.run && gameSetting(next, "dino-ten").paused) finishDino(next, now, "ended");
+      if (priorDino && !next.dino.run) {
+        const round = next.protection.rounds.find(row => row.game === "dino-ten" && row.round_id === priorDino.id);
+        if (round) {
+          round.end_reason = next.dino.last?.reason ?? "ended";
+        }
+      }
+      if (next.clockFloor === previous.clockFloor && next.wallFloor === previous.wallFloor &&
+        JSON.stringify(next.dino) === JSON.stringify(previous.dino) &&
+        JSON.stringify(next.parent) === JSON.stringify(previous.parent) &&
+        JSON.stringify(next.protection) === JSON.stringify(previous.protection) &&
+        JSON.stringify(next.rewards) === JSON.stringify(previous.rewards) &&
+        saveStorage.getItem(saveKey) === serializeFamily(previous)) return result;
+      game = next;
+      if (!save()) {
+        game = previous;
+        return '这台浏览器暂时无法保存，请稍后再试。';
+      }
+      if (privateGame) tracePrivateDino(previous.dino, next.dino, dinoSubmission?.());
+      if (next.dino.run?.observationEvents) next.dino.run.observationEvents = [];
+      if (next.dino.last?.observationEvents) delete next.dino.last.observationEvents;
+      if (JSON.stringify(next.rewards) !== JSON.stringify(previous.rewards)) refreshRewards();
+      return result;
+    } catch {
+      return '这台浏览器暂时无法保存，请稍后再试。';
+    }
+  });
+}
+
+const effectiveNow = () => familyClock(game.clockFloor, game.wallFloor).now;
+const rewardView = setupRewards({
+  getFamily: () => game,
+  synchronize: refreshFromStorage,
+  canRedeem: () => safeWrites,
+  update: updateFamily,
+  account: privateGame?.account,
+  redeem: privateGame?.account ? change => privateGame.redeem(updateFamily, change) : undefined,
+  localId,
+});
+const refreshRewards = rewardView.refresh;
+let lobbyView;
+
+let dinoPresented;
+function tracePrivateDino(before, after, submission) {
+  const prior = before.run;
+  const run = after.run;
+  const active = run ?? prior;
+  if (!active) return;
+  const emit = event => privateGame.emit(active.id, event);
+  if (dinoObservationPlan(active)) {
+    for (const event of dinoObservationEvents(before, after)) {
+      if (event.event_type === 'present') dinoPresented = dinoQuestionKey(active.id, event.presentation_order);
+      if (event.event_type === 'answer') {
+        const { active_ms, ...answer } = event;
+        const reported = submission?.id === active.id && submission.answer.presentation_order === event.presentation_order;
+        // The observation closing screen displays a summary, without per-answer correctness.
+        emit({ ...answer, details: { ...answer.details, combination: [...answer.details.combination].sort((a, b) => a - b) },
+          ...(!run && { feedback: { status: 'none' } }),
+          ...(reported && submission.ms !== undefined && { active_ms: submission.ms }),
+        });
+      } else emit(event);
+    }
+    return;
+  }
+  const question = run?.questions.at(-1);
+  if (submission?.id === prior?.id && submission) {
+    emit({ ...submission.answer, ...(submission.ms !== undefined && { active_ms: submission.ms }) });
+  }
+  if (question && (!prior || run.questions.length > prior.questions.length)) {
+    dinoPresented = dinoQuestionKey(run.id, run.questions.length);
+    emit({ event_type: 'present', item_id: question.puzzleId, presentation_order: run.questions.length,
+      details: { cards: question.cards, card_count: run.count, signature: [...question.cards].sort((a, b) => a - b) } });
+  }
+  if (prior && !run) {
+    const reason = after.last?.reason;
+    emit({ event_type: 'end', end_reason: reason === 'completed' ? 'completed' : reason === 'time' ? 'timeout' : 'manual',
+      ...(reason === 'completed' ? {} : { outcome: 'interrupted' }) });
+  }
+}
+
+const importedDino = id => game.protection.rounds.some(row =>
+  row.game === 'dino-ten' && row.round_id === id && row.imported_play);
+
+async function updatePrivateDino(change, options) {
+  const before = game.dino;
+  const original = before.run;
+  if (original && !importedDino(original.id) && !privateGame.canResume(original.id)) return '游戏会话未确认，请联网后刷新。';
+  if ((original && !dinoObservationPlan(original)) || options?.checkpoint === false) return updateDino(change, options);
+  const { now, rollback } = familyClock(game.clockFloor, game.wallFloor);
+  function stage(seen = []) {
+    const staged = { ...game, rewards: structuredClone(game.rewards), dino: structuredClone(before) };
+    staged.dino.seenWide = [...new Set([...staged.dino.seenWide, ...seen])];
+    // Private starts use the family rule on the server.
+    staged.dino.observationDay = null;
+    if (staged.dino.usage) staged.dino.usage.completes = 0;
+    return { staged, result: change(staged, now, rollback) };
+  }
+  let { staged, result } = stage();
+  if (original && (!staged.dino.run || staged.dino.run.questions.length === original.questions.length)) {
+    return updateDino(change, options);
+  }
+  const observing = original || get('dino-variant').value === 'observation';
+  if (observing) {
+    try {
+      ({ staged, result } = stage(await privateGame.dinoSeen()));
+    } catch {
+      return '请联网后继续分配未见观察题。';
+    }
+  }
+  const run = staged.dino.run;
+  if (!original && !run) return updateDino(change, options);
+  const plan = dinoObservationPlan(run);
+  const question = run?.questions.at(-1);
+  const signature = plan && [...question.cards].sort((a, b) => a - b).join('+');
+  if (!original) {
+    const blocked = startMessage(game, 'dino-ten', now, plan?.mode);
+    if (blocked) return blocked;
+    const error = await privateGame.reserve(run.id, 'dino-ten', {
+      bankVersion: 'dino-v10', duration: run.settings.seconds * 1000, plan, item: plan?.item, signature,
+    });
+    if (error) return error;
+    run.deadline = privateGame.deadline(run.id) ?? run.deadline;
+  } else if (signature && run.questions.length > original.questions.length) {
+    try { await privateGame.claimDino(run.id, signature); }
+    catch { return '暂时无法确认这道题仍未见，请联网后重试。'; }
+  }
+  return updateDino(family => {
+    if (JSON.stringify(family.dino) !== JSON.stringify(before)) return '游戏已更新，请再试。';
+    family.dino = staged.dino;
+    return result;
+  }, options);
+}
+
+function updateDino(change, options) {
+  return updateFamily((family, at, rollback) => {
+    if (family.dino.run) {
+      if (gameSetting(family, "dino-ten").paused && !get("dino-album").open) return "这款游戏已由家长暂停。";
+      const result = change(family, at, rollback);
+      const run = family.dino.run;
+      const round = family.protection.rounds.find(row => row.game === "dino-ten" &&
+        row.round_id === (run ?? family.dino.last)?.id);
+      if (run && round) round.questions = run.questions;
+      return result;
+    }
+    if (options?.checkpoint === false) return null;
+    const before = structuredClone(family.dino);
+    const result = change(family, at, rollback);
+    const run = family.dino.run;
+    if (!run) return result;
+    const blocked = !privateGame && startMessage(family, "dino-ten", at);
+    if (blocked) {
+      family.dino = before;
+      return blocked;
+    }
+    const observationPlan = dinoObservationPlan(run);
+    reserveStart(family, "dino-ten", observationPlan?.mode ?? "practice", at, run.id, {
+      difficulty: run.count, deadline: run.deadline, questions: run.questions,
+      ...(observationPlan ? { observation_plan: observationPlan } : {}),
+    });
+    return result;
+  }, options).finally(() => lobbyView?.refresh());
+}
+
+const dinoView = setupDino({
+  getDino: () => privateGame ? {
+    ...game.dino,
+    ...(game.dino.usage ? { usage: { ...game.dino.usage, completes: 0 } } : {}),
+    ...(game.dino.run && !importedDino(game.dino.run.id) && !privateGame.canResume(game.dino.run.id) ? { run: null } : {}),
+  } : game.dino,
+  now: effectiveNow,
+  update: privateGame ? updatePrivateDino : updateDino,
+  presented: key => { if (key === dinoPresented) dinoClock?.begin(key); },
+  activeTime: key => dinoClock?.read(key),
+  syncClock: () => dinoClock?.sync(),
+  lockSettings: rewardView.dismiss,
+});
+lobbyView = setupLobby({
+  getFamily: () => game,
+  update: privateGame ? (change, options) => privateGame.updateLobby(updateFamily, change, options) : updateFamily,
+  now: effectiveNow,
+  dismiss: () => {
+    rewardView.dismiss();
+    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  },
+  exitDino: () => {
+    const id = game.dino.run?.id;
+    if (id) return updateFamily((family, at) => {
+      if (family.dino.run?.id === id) finishDino(family, at, "ended");
+    });
+  },
+  suspendSudoku: () => {
+    const id = activeRound()?.id;
+    sudokuTrace?.boundary(activeRound(), 'manual');
+    if (id && sudokuReservation(id)) return updateFamily((family, at) => {
+      const round = family.protection.rounds.find(row => row.game === 'sudoku' && row.round_id === id);
+      if (round && !round.end_reason) round.last_suspended_at = at;
+      return null;
+    });
+  },
+  privateGame,
+  syncLegacy: dinoView.refresh,
+  syncSudoku: syncSudokuAccess,
+});
+// The board never waits for the album; settlements made before it loads are drawn here.
+void starsLoading.then(loaded => {
+  if (!loaded) return;
+  starView = loaded.setupStars({
+    getAlbum: () => loaded.normalizeStarAlbum(game.constellations),
+    onOpenChange: open => {
+      if (open) rewardView.dismiss();
+    },
+  });
+  starView.setOpener(get('star-album-open'));
+  starView.refresh();
+  stars = loaded;
+  get('star-album-open').dataset.ready = '';
+  if (ready && activeRound()?.award) say(victoryMessage(activeRound()));
+  void ensureStarSeed();
+});
+await updateFamily(() => null, { checkpoint: false });
+dinoView.refresh();
+await showActiveRound();
+
+if (sudokuTrace) {
+  const resume = () => {
+    if (evidenceEligible('sudoku', '#sudoku')) sudokuTrace.boundary(activeRound());
+  };
+  window.addEventListener('hashchange', resume);
+  window.addEventListener('offline', () => sudokuTrace.boundary(activeRound(), 'offline'));
+  window.addEventListener('online', resume);
+  window.addEventListener('account-availability', () => {
+    if (privateGame.offline()) sudokuTrace.boundary(activeRound(), 'offline');
+    else if (privateGame.quota('sudoku').paused) sudokuTrace.boundary(activeRound(), 'manual');
+    else resume();
+  });
+  window.addEventListener('pagehide', () => sudokuTrace.boundary(activeRound(), 'hidden'));
+  window.addEventListener('pageshow', resume);
+}
+lobbyView.refresh();
+
+if (privateGame) {
+  if (!privateGame.account || privateGame.collecting) privateGame.setupSudokuObservation(() => game.level,
+    collecting ? { activeClock, sudokuObservationCompletion } : null);
+  get('dino-quota').hidden = true;
+  get('dino-limits').hidden = true;
+  const variant = get('dino-variant');
+  const balance = document.createElement('p');
+  variant.parentElement.after(balance);
+  function syncPrivateDinoQuota() {
+    const quota = privateGame.quota('dino-ten', variant.value);
+    const observation = variant.value === 'observation';
+    balance.textContent = quota.paused ? '家长已暂停' : `当前模式今日剩余 ${quota.available} 次开局。` +
+      (observation ? '观察 60 秒、4 道未见题，0 分，无提示。' : '');
+  }
+  variant.addEventListener('change', syncPrivateDinoQuota);
+  window.setInterval(syncPrivateDinoQuota, 500);
+  syncPrivateDinoQuota();
+}

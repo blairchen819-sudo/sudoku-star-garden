@@ -1,0 +1,230 @@
+import { DINO_CARD_POOL } from './dino-album.js';
+
+// Public-only constellation album files. Listed here rather than imported from
+// star-album.js because the private shell and Edge bundle ship games-common.js without it.
+export const PUBLIC_STAR_ASSETS = Object.freeze([
+  'star-album.js', 'star-view.js', 'star-cards.css',
+  ...['ori', 'cas', 'cru', 'uma', 'umi', 'cyg', 'lyr', 'aql', 'sco', 'tau', 'gem', 'leo']
+    .map(code => `media/constellations/constellation-${code}.webp`),
+]);
+
+export const DAILY_LIMIT = 3;
+export const OBSERVATION_LIMIT = 1;
+export const MODES = Object.freeze(['practice', 'observation']);
+export const DIFFICULTIES = Object.freeze(['low', 'high']);
+
+export function validateSelection(mode, difficulty) {
+  if (!MODES.includes(mode) || !DIFFICULTIES.includes(difficulty)) {
+    throw new RangeError('Unknown game mode or difficulty');
+  }
+}
+
+export function shanghaiDate(time = Date.now()) {
+  return new Date(time + 8 * 3600000).toISOString().slice(0, 10);
+}
+
+export function allowance(rounds, { game, mode, date, dailyLimit = DAILY_LIMIT, paused = false }) {
+  const today = rounds.filter(round => round.game === game && round.started_shanghai_date === date);
+  const total = Math.max(0, dailyLimit - today.length);
+  const observation = Math.max(0, OBSERVATION_LIMIT - today.filter(round => round.mode === 'observation').length);
+  return paused ? 0 : mode === 'observation' ? Math.min(total, observation) : total;
+}
+
+// Stable order for the versioned bank. The host persists reservations before presenting a round.
+export function shuffled(items, seed) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const index = seed % (i + 1);
+    [copy[i], copy[index]] = [copy[index], copy[i]];
+  }
+  return copy;
+}
+
+export function createSession(game, plan, {
+  roundId = globalThis.crypto.randomUUID(),
+  onEvent,
+  onFinish,
+  now = Date.now,
+  sequence = 0,
+} = {}) {
+  let seq = sequence;
+  let terminal = false;
+  function emit(event_type, fields = {}) {
+    const time = now();
+    onEvent?.({
+      schema_version: 1, game, round_id: roundId, event_id: `${roundId}-${++seq}`, seq,
+      mode: plan.mode, phase: 'formal', difficulty: plan.difficulty,
+      condition: plan.condition, bank_version: plan.bank_version,
+      occurred_at_utc: new Date(time).toISOString(), shanghai_date: shanghaiDate(time),
+      event_type, ...fields,
+    });
+  }
+  return {
+    emit,
+    finish(end_reason, fields = {}) {
+      if (terminal) return false;
+      terminal = true;
+      const completed = end_reason === 'completed';
+      const summary = {
+        game, round_id: roundId, mode: plan.mode, difficulty: plan.difficulty,
+        condition: plan.condition, bank_version: plan.bank_version, end_reason, completed,
+        award_eligible: completed && plan.mode === 'practice',
+        include_in_game_stats: completed && plan.mode === 'practice',
+        ...fields,
+      };
+      if (plan.mode === 'observation') summary.points = 0;
+      emit('round_end', { end_reason, outcome: completed ? 'completed' : 'interrupted', ...fields });
+      onFinish?.(summary);
+      return true;
+    },
+  };
+}
+
+export function button(label, action) {
+  const node = document.createElement('button');
+  node.type = 'button';
+  node.textContent = label;
+  node.addEventListener('click', action);
+  return node;
+}
+
+export function gameFrame(root, title, onExit) {
+  const section = document.createElement('section');
+  section.className = 'edu-game';
+  const heading = document.createElement('h2');
+  heading.textContent = title;
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  const body = document.createElement('div');
+  const exit = button('结束本局', onExit);
+  section.append(heading, status, body, exit);
+  root.replaceChildren(section);
+  return { status, body, exit };
+}
+
+
+// Keep the existing worker script URL so installed public tabs can update in place.
+export function prepareOfflineGames() {
+  const status = document.getElementById('public-offline-status');
+  const worker = navigator.serviceWorker;
+  if (!status) return;
+  const script = new URL('./games-common.js', import.meta.url).href;
+  status.hidden = false;
+  if (!worker) return;
+  const checkController = () => {
+    if (worker.controller?.scriptURL === script) worker.controller.postMessage('public-offline-status');
+  };
+  worker.addEventListener('message', ({ data, source }) => {
+    if (source === worker.controller && data === 'public-offline-ready') {
+      status.textContent = '离线游戏文件已就绪。此浏览器保留游戏文件和存档时，断网可以刷新并继续。首次打开需要联网。';
+    }
+  });
+  worker.addEventListener('controllerchange', checkController);
+  checkController();
+  void worker.register(script, { type: 'module', updateViaCache: 'none' })
+    .catch(() => { /* The initial message explains the online requirement. */ });
+}
+
+if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
+  const scope = self.registration.scope;
+  const cachePrefix = 'star-garden-offline-';
+  const cacheName = cachePrefix + 'v7:' + scope;
+  const paths = [
+    '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
+    'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
+    'dino.js', 'dino-view.js', 'dino-album.js',
+    'egg-delivery.js', 'egg-delivery-view.js', 'insect-light.js', 'insect-light-view.js',
+    'number-detective.js', 'number-detective-view.js',
+    ...[
+      'manifest', 'membership', 'membership6-new', 'warmup', 'easy', 'medium', 'hard',
+      'easy6', 'medium6', 'hard6', 'easy6-new', 'medium6-new', 'hard6-new',
+      'dino-two', 'dino-three', 'dino-wide', 'dino-two-ext', 'dino-three-ext',
+      'dino-two-observe', 'dino-three-observe', 'egg-routes', 'insect-sequences', 'detective-questions',
+    ].map(name => `library/${name}.js`),
+    ...[...DINO_CARD_POOL.shared, ...DINO_CARD_POOL.exclusive].flatMap(id => [
+      `media/dino/${id}.webp`, `media/dino/voice/${id}.mp3`,
+    ]),
+    ...PUBLIC_STAR_ASSETS,
+  ];
+  const assets = new Set(paths.map(path => new URL(path, scope).href));
+  const index = new URL('index.html', scope).href;
+  const mime = {
+    html: /^text\/html$/, css: /^text\/css$/, js: /^(text|application)\/javascript$/,
+    webp: /^image\/webp$/, mp3: /^audio\/mpeg$/,
+  };
+
+  async function fetchAsset(url) {
+    const response = await fetch(url, { credentials: 'omit', redirect: 'error', cache: 'reload' });
+    const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+    const extension = url === scope ? 'html' : url.split('.').at(-1);
+    if (response.status !== 200 || !mime[extension].test(type) ||
+        (url === scope && !(await response.clone().text()).includes('id="public-offline-status"'))) {
+      throw new Error('Invalid public game asset: ' + url);
+    }
+    return response;
+  }
+
+  self.addEventListener('install', event => event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    try {
+      const writes = await Promise.allSettled([...assets].map(async url => cache.put(url, await fetchAsset(url))));
+      for (const result of writes) if (result.status === 'rejected') throw result.reason;
+    } catch (error) {
+      await caches.delete(cacheName);
+      throw error;
+    }
+    await self.skipWaiting();
+  })()));
+
+  self.addEventListener('activate', event => event.waitUntil((async () => {
+    for (const name of await caches.keys()) {
+      if (name.startsWith(cachePrefix) && name.slice(name.indexOf(':') + 1) === scope && name !== cacheName) {
+        await caches.delete(name);
+      }
+    }
+    await self.clients.claim();
+  })()));
+
+  self.addEventListener('message', event => {
+    if (event.data !== 'public-offline-status') return;
+    event.waitUntil((async () => {
+      const cache = await caches.open(cacheName);
+      if ((await cache.keys()).length === assets.size) event.source?.postMessage('public-offline-ready');
+    })());
+  });
+
+  self.addEventListener('fetch', event => {
+    const { request } = event;
+    if (request.method !== 'GET' || request.headers.has('Authorization')) return;
+    const url = new URL(request.url);
+    url.hash = '';
+    const shell = request.mode === 'navigate' && (url.href === scope || url.href === index);
+    if (!shell && !assets.has(url.href)) return;
+    event.respondWith((async () => {
+      const asset = shell ? scope : url.href;
+      const response = await (await caches.open(cacheName)).match(asset) ?? await fetchAsset(asset);
+      const range = request.headers.get('Range');
+      return range && asset.endsWith('.mp3') ? audioRange(response, range) : response;
+    })());
+  });
+}
+
+async function audioRange(response, range) {
+  const body = await response.arrayBuffer();
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  const start = match?.[1] ? Number(match[1]) : Math.max(0, body.byteLength - Number(match?.[2]));
+  const end = match?.[1] && match[2] ? Math.min(Number(match[2]), body.byteLength - 1) : body.byteLength - 1;
+  if (!match || !(start <= end && end < body.byteLength)) {
+    return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${body.byteLength}` } });
+  }
+  return new Response(body.slice(start, end + 1), {
+    status: 206,
+    headers: {
+      'Content-Type': 'audio/mpeg',
+      'Content-Length': String(end - start + 1),
+      'Content-Range': `bytes ${start}-${end}/${body.byteLength}`,
+      'Accept-Ranges': 'bytes',
+    },
+  });
+}
