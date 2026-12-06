@@ -194,8 +194,10 @@ try {
   assert.equal(settled.dino.last.base, 200);
   pass(`device B finishes the retry: one more settlement (${retry.points} points) and one more card, server balance zero`);
 
-  await a.locator('#dino-two').click();
-  await waitText(a, 'dino-notice', /开局次数已用完/);
+  assert.ok(await sync(a));
+  await waitQuota(a, 0);
+  await a.locator('#dino-two[disabled]').waitFor({ state: 'attached' });
+  assert.equal(await a.locator('#dino-three').isDisabled(), true);
   assert.equal((await state(a)).dino.run, null);
   const direct = await api(one, '/game/rounds', 'POST', { round_id: 'ui-blocked-direct', game: 'dino-ten', mode: 'play', duration_ms: 200_000 }, grant.token);
   assert.equal(direct.status, 409);

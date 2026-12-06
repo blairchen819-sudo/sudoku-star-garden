@@ -212,3 +212,32 @@ test('the private server releases a normal Dino start on a timeout or manual end
   advance(Date.parse('2026-12-06T16:00:05Z') - Date.parse(clock()));
   assert.equal(await remaining('dino-ten'), 3);
 });
+
+test('lowering the daily limit counts released normal Dino starts as free', () => {
+  let clock = Date.parse('2026-12-05T15:00:00Z');
+  const store = openStore(':memory:', () => clock);
+  try {
+    const { profile } = store.createFamily('synthetic-parent', 'fixture');
+    const parent = store.auth(store.login({ username: 'synthetic-parent', password: 'fixture' }).token, 'parent');
+    store.consent(parent, profile, { enabled: true });
+    store.setLimit(parent, profile, 'dino-ten', { daily_limit: 3, observation_limit: 1, paused: false });
+    const device = store.bindDevice(parent, profile, { device_secret: 'a'.repeat(64) });
+    const game = grant => store.auth(grant.token, 'game');
+    store.awaySlots(game(device));
+    const session = game(store.gameSession(parent, profile));
+    const round = (round_id, end_reason) => {
+      store.start(session, { game: 'dino-ten', mode: 'play', round_id, duration_ms: 200_000 });
+      store.submit(session, [{ round_id, event_id: round_id + '-end', seq: 1, phase: 'practice', category: 'play',
+        bank_version: 'dino-v10', schema_version: 1, event_type: 'end', end_reason, occurred_at_utc: new Date(clock).toISOString() }]);
+    };
+    round('ui-done', 'completed');
+    clock += 1000;
+    round('ui-timeout', 'timeout');
+    // One held away slot for today, one completed and one timed-out round: the timeout is not spent.
+    assert.throws(() => store.setLimit(parent, profile, 'dino-ten', { daily_limit: 1, observation_limit: 0, paused: false }),
+      { message: 'away_quota_reserved' });
+    store.setLimit(parent, profile, 'dino-ten', { daily_limit: 2, observation_limit: 1, paused: false });
+  } finally {
+    store.close();
+  }
+});

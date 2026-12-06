@@ -39,6 +39,7 @@
 - 本地与公开入口：`dist/games-common.js` 的 `chargesStart` 判断一局是否占次数，`allowance` 只统计占次数的局。迁移来的 `legacy` 局仍计入。
 - 服务器：`private/store-core.js` 的 `quota()` 对恐龙凑十扣回已结束未完成的普通局。依据是该局的 `end` 事件（结束原因不是 `completed`），或家庭账户存档里保护局的结束原因（不是 `completed` 或 `legacy`）。任一来源记为完成的局都照常计入。家庭账户的已结束局不能改回进行中，也不能再结算，所以归还次数不会多发积分或卡片。Supabase 函数共用同一 `store-core.js`，无需改表。
 - 客户端：家庭账户在恐龙局未完成结束后，以及开新局前，先送出结束记录与存档，再读一次额度（`syntheticGame.refreshQuota`）。这样大厅显示和开局检查都看到归还后的次数，服务器开局时仍会再核一次。
+- 家长收紧上限的预检（`setLimit`）与 `quota()` 用同一口径：已用次数减去已归还的普通凑十局。复审提示修正（`private/store-core.js`），测试 `lowering the daily limit counts released normal Dino starts as free`：一局完成、一局超时、今天有一个未核销离家槽位时，上限可以调到 2，调到 1 仍被 `away_quota_reserved` 挡住（修复前两者都被拒）。
 - 并发与去重沿用原路径：进行中的局占次数，开局在写锁和服务器事务内判定；完成结算仍由 `finishDino` 幂等和服务器每天 3 局完成上限把关，每局只记一次积分和一张卡。
 
 额度归零时，公开入口的开局按钮变为禁用；家庭账户的开局提示「今天的开局次数已用完。」，直接调用服务器开局也返回 409 `daily_limit`。家长把次数调为 2 时，次数归零会先于每天 3 局完成上限挡住开局（见单元测试）。

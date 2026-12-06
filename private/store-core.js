@@ -201,9 +201,14 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
         WHERE profile_id = ? AND game = ? AND day >= ? AND ticket IS NULL
           AND epoch = (SELECT epoch FROM profiles WHERE id = ?) GROUP BY day`, profile, game, shanghaiDate(now()), profile));
       for (const { day, held } of reservedDays) {
-        const used = (yield get(`SELECT COUNT(*) AS count FROM rounds
+        // Same accounting as quota(): released normal Dino starts are not spent.
+        const counts = (yield get(`SELECT COUNT(*) AS count FROM rounds
           WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`, profile, game, day)).count;
-        requireThat(body.daily_limit >= held + used, 'away_quota_reserved', 409);
+        const extra = (yield get(`SELECT COUNT(*) AS count FROM play_rounds p
+          WHERE p.profile_id = ? AND p.game = ? AND p.day = ? AND NOT EXISTS
+            (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`, profile, game, day)).count;
+        const released = game === 'dino-ten' ? (yield releasedDino(profile, day)) : 0;
+        requireThat(body.daily_limit >= held + counts + extra - released, 'away_quota_reserved', 409);
       }
       (yield run(`INSERT INTO game_limits VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile_id, game) DO UPDATE
         SET daily_limit = excluded.daily_limit, observation_limit = excluded.observation_limit, paused = excluded.paused`,
