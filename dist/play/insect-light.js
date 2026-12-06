@@ -6,6 +6,9 @@ import {
 } from './library/insect-sequences.js';
 import { recordCompletion } from './rewards.js';
 
+// Rounds saved by the previous bank keep their original completion award.
+const LEGACY_COMPLETION_POINTS = 10;
+
 export const INSECT_GAME = 'insect-light';
 export { INSECT_BANK_VERSION, insectLevelRules, insectSignature, recomputeInsectLevels };
 
@@ -67,12 +70,7 @@ export function settleExpiredInsect(family, at, { excludeRoundId = null, onEvent
     const recomputed = Array.isArray(recordedLevels) && recordedLevels.length
       ? recomputeInsectLevels(recordedLevels)
       : null;
-    const passed = recomputed?.valid
-      ? recomputed.passed
-      : Math.max(
-        Number.isInteger(row.plan?.passed) ? row.plan.passed : 0,
-        Number.isInteger(row.snapshot?.passed) ? row.snapshot.passed : 0,
-      );
+    const passed = recomputed?.valid ? recomputed.passed : 0;
     if (onEvent && row.plan?.sequence) {
       const session = createInsectLight(row.plan, {
         roundId: row.round_id,
@@ -97,24 +95,6 @@ export function settleExpiredInsect(family, at, { excludeRoundId = null, onEvent
   return changed;
 }
 
-function rebuildLegacyResponses(goals, count, hits, falseAlarms) {
-  let gLeft = hits;
-  let rLeft = falseAlarms;
-  let out = '';
-  for (let i = 0; i < count && i < goals.length; i++) {
-    if (goals[i] === 'go') {
-      if (gLeft > 0) { out += 'T'; gLeft--; }
-      else out += 'N';
-    } else if (rLeft > 0) {
-      out += 'T';
-      rLeft--;
-    } else {
-      out += 'N';
-    }
-  }
-  return out;
-}
-
 export function createInsectLight(plan, options = {}) {
   const currentPlan = structuredClone(plan);
   const session = createSession(INSECT_GAME, currentPlan, options);
@@ -129,7 +109,6 @@ export function createInsectLight(plan, options = {}) {
     interruptions: 0,
     hits: 0,
     falseAlarms: 0,
-    responses: '',
     levels: structuredClone(currentPlan.levels ?? []),
     active: null,
     nextAt: 0,
@@ -142,14 +121,6 @@ export function createInsectLight(plan, options = {}) {
   }
   if (snapIn && snapIn.falseAlarms == null && state.totals) {
     state.falseAlarms = state.totals.commissions;
-  }
-  if (typeof state.responses !== 'string' || state.responses.length !== state.index) {
-    state.responses = rebuildLegacyResponses(
-      currentPlan.sequence?.goals ?? [],
-      state.index,
-      state.hits,
-      state.falseAlarms,
-    );
   }
   if (!Array.isArray(state.levels)) state.levels = structuredClone(currentPlan.levels ?? []);
   if (state.presented == null || state.presented < state.index) state.presented = state.index;
@@ -167,7 +138,9 @@ export function createInsectLight(plan, options = {}) {
     if (ended) return;
     ended = true;
     state.phase = 'done';
-    const points = currentPlan.mode === 'observation' ? 0 : state.passed;
+    const legacy = !Number.isInteger(currentPlan.level) || currentPlan.bank_version !== INSECT_BANK_VERSION;
+    const points = currentPlan.mode === 'observation' ? 0
+      : legacy ? (reason === 'completed' ? LEGACY_COMPLETION_POINTS : 0) : state.passed;
     session.finish(reason, {
       item_id: currentPlan.sequence.id,
       level: state.level,
@@ -277,7 +250,6 @@ export function createInsectLight(plan, options = {}) {
         state.interruptions++;
         return true;
       }
-      state.responses += tapped ? 'T' : 'N';
       state.index++;
       state.attempt = 0;
       if (state.index === currentPlan.sequence.goals.length) {
@@ -294,7 +266,8 @@ export function createInsectLight(plan, options = {}) {
             level: state.level,
             item_id: currentPlan.sequence.id,
             signature: insectSignature(currentPlan.sequence),
-            responses: state.responses,
+            hits: state.hits,
+            false_alarms: state.falseAlarms,
           });
           currentPlan.levels = structuredClone(state.levels);
           if (cleared) {
@@ -320,7 +293,6 @@ export function createInsectLight(plan, options = {}) {
       state.attempt = 0;
       state.hits = 0;
       state.falseAlarms = 0;
-      state.responses = '';
       state.levels = priorLevels;
       state.active = null;
       state.nextAt = 0;

@@ -359,7 +359,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
 
   function validSnapshot(round) {
     const { plan, snapshot } = round;
-    if (!snapshot) return false;
+    if (!snapshot) return round.game === 'insect-light' && round.mode !== 'observation' && Boolean(plan?.sequence);
     if (round.game === 'egg-delivery') {
       const { step, errors, reviews, hints, phase, readyAt } = snapshot;
       return [step, errors, reviews, hints].every(count) && step < plan.route?.length &&
@@ -404,9 +404,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         active.id = round.round_id;
       } else {
         const verifiedPassed = round.game === 'insect-light' && round.mode !== 'observation' && reason === 'parent_pause'
-          ? (Array.isArray(round.plan?.levels) && round.plan.levels.length
-            ? recomputeInsectLevels(round.plan.levels).passed
-            : (round.plan?.passed ?? 0))
+          ? recomputeInsectLevels(round.plan?.levels).passed
           : 0;
         const session = createSession(round.game, round.plan, {
           roundId: round.round_id, now,

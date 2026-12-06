@@ -310,7 +310,7 @@ export function mountInsectLight(root, hostArg, optionsArg = {}) {
         const goTotal = stats?.go_opportunities ?? 0;
         const stopTotal = stats?.stop_opportunities ?? 0;
         const complete24 = goTotal === 18 && stopTotal === 6;
-        if (stats && (complete24 || goTotal > 0 || stopTotal > 0)) {
+        if (stats) {
           if (!complete24 && !localNote) {
             hint = '这次观察提前结束（未完成全部 24 次），不计分。';
           }

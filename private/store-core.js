@@ -471,8 +471,9 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       if (existing) {
         requireThat(existing.epoch === session.epoch, 'round_revoked', 403);
         const duration = existing.deadline_utc ? Date.parse(existing.deadline_utc) - Date.parse(existing.started_at_utc) : null;
+        const dayDeadline = existing.game === 'insect-light' && mode === 'play';
         requireThat(existing.game === body.game && canonicalMode(existing.mode) === mode &&
-          duration === (body.duration_ms ?? null), 'round_conflict', 409);
+          (dayDeadline || duration === (body.duration_ms ?? null)), 'round_conflict', 409);
         if (!preview) yield allowRound(session, body.round_id);
         const saved = yield get('SELECT difficulty, plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?', profile, body.round_id);
         requireThat(!saved || body.difficulty === saved.difficulty, 'round_conflict', 409);
@@ -562,13 +563,21 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
           : row.presentation_order === plan.presentation_order), 'observation_context_conflict', 409);
     }
     const previous = yield get('SELECT * FROM events WHERE profile_id = ? AND event_id = ?', row.profile_id, row.event_id);
-    if (assignment && round.game === 'insect-light' && row.event_type === 'answer' && !previous) {
+    if (assignment && round.game === 'insect-light' && ['present', 'answer'].includes(row.event_type) && !previous) {
       const goals = JSON.parse(assignment.plan).sequence?.goals ?? [];
-      const answered = (yield all(`SELECT details FROM events WHERE profile_id = ? AND round_id = ? AND event_type = 'answer'`,
-        round.profile_id, round.round_id));
-      const effective = answered.filter(prior => JSON.parse(prior.details ?? '{}')?.opportunity === true).length;
+      const earlier = (yield all(`SELECT event_type, details FROM events WHERE profile_id = ? AND round_id = ?
+        AND event_type IN ('present', 'answer')`, round.profile_id, round.round_id))
+        .map(prior => ({ type: prior.event_type, details: JSON.parse(prior.details ?? '{}') }));
+      const effective = earlier.filter(prior => prior.type === 'answer' && prior.details?.opportunity === true).length;
       const expected = goals[effective] === 'stop' ? 'no_go' : goals[effective] === 'go' ? 'go' : null;
-      requireThat(expected && event.details?.target === expected, 'observation_context_conflict', 409);
+      const trial = event.details?.trial;
+      requireThat(expected && event.details?.target === expected && Number.isInteger(trial) &&
+        (row.event_type === 'present'
+          ? !earlier.some(prior => prior.type === 'present' && prior.details?.trial === trial)
+          : earlier.some(prior => prior.type === 'present' && prior.details?.trial === trial &&
+            prior.details?.target === expected) &&
+            !earlier.some(prior => prior.type === 'answer' && prior.details?.trial === trial)),
+      'observation_context_conflict', 409);
     }
     if (previous) {
       row.received_at_utc = previous.received_at_utc;

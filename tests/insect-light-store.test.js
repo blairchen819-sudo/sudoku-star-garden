@@ -60,7 +60,7 @@ test('insect-light server limits, away slots, cross-device observation deduplica
       item_id: obs1.plan.item_id, bank_version: obs1.plan.bank_version, difficulty: 'normal',
       condition: obs1.plan.condition, presentation_order: 1, frozen_ref: obs1.plan.item_id,
       occurred_at_utc: new Date(clock()).toISOString(), time_source: 'client',
-      event_type: 'present', schema_version: 1,
+      event_type: 'present', details: { trial: 1, target: obs1.plan.sequence.goals[0] === 'stop' ? 'no_go' : 'go' }, schema_version: 1,
     },
     {
       round_id: 'ui-insect-obs1', event_id: 'obs1-a1', seq: 2, phase: 'formal', category: 'observation',
@@ -80,7 +80,7 @@ test('insect-light server limits, away slots, cross-device observation deduplica
       item_id: obs1.plan.item_id, bank_version: obs1.plan.bank_version, difficulty: 'normal',
       condition: obs1.plan.condition, presentation_order: 2, frozen_ref: obs1.plan.item_id,
       occurred_at_utc: new Date(clock() + 2250).toISOString(), time_source: 'client',
-      event_type: 'present', schema_version: 1,
+      event_type: 'present', details: { trial: 2, target: obs1.plan.sequence.goals[1] === 'stop' ? 'no_go' : 'go' }, schema_version: 1,
     },
   ]);
   assert.equal(receipts.length, 3);
@@ -125,17 +125,8 @@ test('insect-light server limits, away slots, cross-device observation deduplica
 // A genuine level record: hits on every green, no red taps (pass) or a chosen miss count.
 function levelRecord(level, { misses = 0, falseTaps = 0 } = {}) {
   const { sequence } = planInsect({ mode: 'practice', level });
-  let m = misses;
-  let f = falseTaps;
-  const responses = sequence.goals.map(goal => {
-    if (goal === 'go') {
-      if (m > 0) { m--; return 'N'; }
-      return 'T';
-    }
-    if (f > 0) { f--; return 'T'; }
-    return 'N';
-  }).join('');
-  return { level, item_id: sequence.id, signature: sequence.signature, responses };
+  const greens = sequence.goals.filter(goal => goal === 'go').length;
+  return { level, item_id: sequence.id, signature: sequence.signature, hits: greens - misses, false_alarms: falseTaps };
 }
 
 function levelsDuration(count) {
@@ -186,6 +177,14 @@ test('insect-light play-state recomputes points from level records, cross-midnig
     },
     wrongSignature: snap => { snap.protection.rounds[0].plan.levels[0].signature = 'G'.repeat(12); },
     mismatchedItems: snap => { snap.protection.rounds[0].item_ids = snap.protection.rounds[0].item_ids.slice(0, 2); },
+    missingItems: snap => { delete snap.protection.rounds[0].item_ids; },
+    tooManyHits: snap => { snap.protection.rounds[0].plan.levels[5].hits = 99; },
+    legacyClaim: snap => {
+      const row = snap.protection.rounds[0];
+      row.plan.bank_version = 'insect-1';
+      row.summary.points = 10;
+      Object.values(snap.rewards.months).flatMap(month => month.completions)[0].points = 10;
+    },
   };
   for (const [name, forge] of Object.entries(forgeries)) {
     const attempt = structuredClone(snap1);
@@ -195,6 +194,9 @@ test('insect-light play-state recomputes points from level records, cross-midnig
       { status: 409, message: 'invalid_settlement' }, name,
     );
   }
+
+  // Retrying the same start request is idempotent even though the server set its own deadline.
+  assert.equal(store.start(dev1, { round_id: 'ui-insect-lvl6', game: 'insect-light', mode: 'play', duration_ms: 1 }).resumed, true);
 
   // Valid settlement (5 points) and idempotent replay on device 2.
   const ok = store.accountWrite(dev1, { operation_id: 'op-lvl6-ok', revision: base.revision, snapshot: snap1 });
@@ -263,6 +265,14 @@ test('insect-light play-state recomputes points from level records, cross-midnig
   store.setLimit(parent, profile.id, 'insect-light', { daily_limit: 3, observation_limit: 1, paused: true });
   advance(levelsDuration(2));
 
+  // While paused, a progress write cannot add level records.
+  const d4More = structuredClone(d4Progress);
+  d4More.protection.rounds.at(-1).plan.levels = [...day4Levels, levelRecord(3)];
+  assert.throws(
+    () => store.accountWrite(dev2, { operation_id: 'op-day4-more', revision: savedD4.revision, snapshot: d4More }),
+    { status: 409, message: 'game_paused' },
+  );
+
   const d4Forge = structuredClone(d4Progress);
   const forgedLevels = [...day4Levels, levelRecord(3)];
   delete d4Forge.protection.rounds.at(-1).snapshot;
@@ -301,12 +311,58 @@ test('insect-light observation pool falls back to reproducible unseen sequences 
         occurred_at_utc: new Date(clock()).toISOString(), event_type: 'answer', outcome: 'correct',
         response: { action: target === 'go' ? 'tap' : 'no_tap' },
         details: { trial: n, target, opportunity: true, clicked: target === 'go', presentation_ms: 1800, window_ms: 1800 } });
+      const present = (n, target) => ({ ...common, event_id: 'obs129-p' + n, seq: 100 + n, presentation_order: n,
+        occurred_at_utc: new Date(clock()).toISOString(), event_type: 'present',
+        details: { trial: n, target, presentation_ms: 1800, window_ms: 1800 } });
       const first = plan.sequence.goals[0] === 'go' ? 'go' : 'no_go';
       const wrong = first === 'go' ? 'no_go' : 'go';
+      assert.throws(() => store.submit(dev1, [present(1, wrong)]), { status: 409, message: 'observation_context_conflict' });
+      assert.throws(() => store.submit(dev1, [answer(1, first)]), { status: 409, message: 'observation_context_conflict' });
+      assert.equal(store.submit(dev1, [present(1, first)])[0].duplicate, false);
       assert.throws(() => store.submit(dev1, [answer(1, wrong)]), { status: 409, message: 'observation_context_conflict' });
       assert.equal(store.submit(dev1, [answer(1, first)])[0].duplicate, false);
       assert.equal(store.submit(dev1, [answer(1, first)])[0].duplicate, true);
     }
     advance(dayMs);
   }
+});
+
+test('insect-light rounds reserved by the previous server keep their 10-point completion; new rounds cannot claim it', async t => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'insect-legacy-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'store.db');
+  let now = Date.parse('2026-12-01T02:00:00.000Z');
+  const store = openStore(file, () => now, { accountSync: true });
+  t.after(() => store.close());
+  await seedSynthetic(store, now, { accountSync: true });
+  const parent = store.auth(store.login(roles[0]).token, 'parent');
+  const [profile] = store.profiles(parent);
+  const dev = store.auth(store.accountSession(parent, profile.id).token, 'game');
+
+  const legacyPlan = { mode: 'practice', bank_version: 'insect-1', difficulty: 'low', item_id: 'insect-0101010101',
+    window_ms: 1800, gap_ms: 450, sequence: { id: 'insect-0101010101', goals: Array(10).fill('go') } };
+  const settle = (roundId, operation) => {
+    const base = store.accountRead(dev);
+    const snap = structuredClone(base.snapshot);
+    snap.protection.rounds.push({ round_id: roundId, game: 'insect-light', mode: 'practice',
+      started_shanghai_date: '2026-12-01', plan: legacyPlan, item_ids: [legacyPlan.item_id],
+      end_reason: 'completed', summary: { points: 10 } });
+    now += 60_000;
+    recordCompletion(snap.rewards, roundId, 10, now, 'insect-light');
+    return () => store.accountWrite(dev, { operation_id: operation, revision: base.revision, snapshot: snap });
+  };
+
+  store.start(dev, { round_id: 'ui-insect-new', game: 'insect-light', mode: 'play', duration_ms: 1 });
+  assert.throws(settle('insect-new', 'op-new'), { status: 409, message: 'invalid_settlement' });
+
+  // Previous server: deadline = start + client duration.
+  const db = new DatabaseSync(file);
+  db.prepare('UPDATE play_rounds SET deadline_utc = ? WHERE round_id = ?')
+    .run(new Date(now + 600_000).toISOString(), 'ui-insect-new');
+  db.close();
+  assert.equal(settle('insect-new', 'op-old')().duplicate, false);
 });

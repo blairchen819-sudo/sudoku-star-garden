@@ -453,8 +453,22 @@ async function runPublicMatrix(engine) {
       [afterResume.snapshot.index, afterResume.snapshot.interruptions, afterResume.snapshot.attempt, afterResume.plan.sequence.goals.length],
       [0, 1, 1, 12],
     );
+
+    // A fresh challenge saved before its first snapshot resumes after a refresh instead of ending as unsafe.
+    await legacyPage.evaluate(k => {
+      const save = JSON.parse(localStorage.getItem(k));
+      const round = save.protection.rounds.findLast(r => r.game === 'insect-light');
+      delete round.snapshot;
+      localStorage.setItem(k, JSON.stringify(save));
+    }, FAMILY_SAVE_KEY);
+    await legacyPage.reload();
+    await legacyPage.locator('.insect-target[data-live]').waitFor();
+    assert.equal(await legacyPage.getByText('上一局无法安全恢复，已结束。').count(), 0);
+    const resumedFresh = await legacyPage.evaluate(k =>
+      JSON.parse(localStorage.getItem(k)).protection.rounds.findLast(r => r.game === 'insect-light'), FAMILY_SAVE_KEY);
+    assert.ok(!resumedFresh.end_reason);
     await ctxLegacy.close();
-    console.log(`PASS ${engine} · legacy save + 4 other games + mid-trial pause replacement`);
+    console.log(`PASS ${engine} · legacy save + 4 other games + mid-trial pause replacement + fresh-round refresh`);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

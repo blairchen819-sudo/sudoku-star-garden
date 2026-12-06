@@ -6,7 +6,10 @@ import { LEVELS } from '../dist/puzzles.js';
 import { puzzleForRound } from '../dist/progress.js';
 import { DINO_DAILY_COMPLETE_ROUNDS, DINO_ROUND_POINTS } from '../dist/dino.js';
 import { setGift, setGiftActive, monthKey, weekKey, monthlyProgress, redemptionOffer, redeemGift } from '../dist/rewards.js';
-import { recomputeInsectLevels } from '../dist/games-common.js';
+import { recomputeInsectLevels, shanghaiDayEnd } from '../dist/games-common.js';
+
+const LEGACY_INSECT_BANK = 'insect-1';
+const LEGACY_INSECT_POINTS = 10;
 import { games, id, isUtc, requireThat, shape, shanghaiDate } from './events.js';
 import { flow } from './sql-flow.js';
 
@@ -108,6 +111,11 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       round.started_shanghai_date = trusted.day;
       if (trusted.started_at_utc) round.started_at = Date.parse(trusted.started_at_utc);
       if (trusted.deadline_utc) round.deadline = Date.parse(trusted.deadline_utc);
+      // While paused, the last level record saved before the pause bounds the settlement.
+      if (round.game === 'insect-light' && round.mode !== 'observation' &&
+        (round.plan?.levels?.length ?? 0) > (prev?.plan?.levels?.length ?? 0)) {
+        requireThat(!(yield limits(profile)).games['insect-light'].paused, 'game_paused', 409);
+      }
     }
     requireThat([...priorRounds.keys()].every(id => nextRounds.has(id)), 'round_history_changed', 409);
     if (snapshot.dino.run) requireThat(nextRounds.get(snapshot.dino.run.id)?.game === 'dino-ten', 'unreserved_play_round', 409);
@@ -186,17 +194,28 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
           last.score === entry.points && entry.points === DINO_ROUND_POINTS &&
           last.base + last.bonus === entry.points && last.credited === true, 'invalid_settlement', 409);
       } else if (game === 'insect-light') {
-        const check = recomputeInsectLevels(round.plan?.levels, round.item_ids);
         const startedAt = round.started_at;
-        requireThat(entry.source === 'insect-light' && round.mode !== 'observation' &&
+        const firstToday = entry.source === 'insect-light' && round.mode !== 'observation' &&
           !priorRounds.get(entry.roundId)?.end_reason &&
           !prior.protection.rounds.some(row => row.game === 'insect-light' && row.round_id !== entry.roundId &&
             row.mode !== 'observation' && row.started_shanghai_date === round.started_shanghai_date &&
-            (row.summary?.points ?? 0) > 0) &&
-          check.valid && check.passed >= 1 && round.plan?.passed === check.passed &&
-          round.summary?.points === check.passed && entry.points === check.passed &&
-          (!Number.isFinite(startedAt) || acceptance >= startedAt + check.minDurationMs),
-        'invalid_settlement', 409);
+            (row.summary?.points ?? 0) > 0);
+        // The previous server set the deadline from the client duration; this
+        // one always uses the Shanghai day end. Only rounds it reserved keep
+        // the previous completion award.
+        const legacy = round.plan?.bank_version === LEGACY_INSECT_BANK && Number.isFinite(startedAt) &&
+          Number.isFinite(round.deadline) && round.deadline !== shanghaiDayEnd(startedAt);
+        if (legacy) {
+          requireThat(firstToday && round.end_reason === 'completed' && entry.points === LEGACY_INSECT_POINTS &&
+            round.summary?.points === LEGACY_INSECT_POINTS, 'invalid_settlement', 409);
+        } else {
+          const check = recomputeInsectLevels(round.plan?.levels, round.item_ids ?? []);
+          const earliest = Number.isFinite(startedAt) ? startedAt + check.minDurationMs : -Infinity;
+          requireThat(firstToday && check.valid && check.passed >= 1 && round.plan?.passed === check.passed &&
+            round.summary?.points === check.passed && entry.points === check.passed &&
+            acceptance >= earliest && entry.at + 5000 >= earliest,
+          'invalid_settlement', 409);
+        }
       } else {
         requireThat(entry.source === game && entry.points === 10 && round.summary?.points === 10, 'invalid_settlement', 409);
       }

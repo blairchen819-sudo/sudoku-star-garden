@@ -181,13 +181,14 @@ export function recomputeInsectLevels(levels, itemIds = null) {
     if (entry.level !== lvl) return { valid: false, passed: 0, failedLast: false, minDurationMs: 0 };
     const rules = insectLevelRules(lvl, 'practice');
     const sig = entry.signature;
-    const res = entry.responses;
+    const { hits, false_alarms: falseAlarms } = entry;
     if (typeof entry.item_id !== 'string' || !entry.item_id ||
         typeof sig !== 'string' || sig.length !== rules.trials || !validInsectSignature(sig, rules.maxRun) ||
-        typeof res !== 'string' || res.length !== rules.trials || !/^[TN]+$/.test(res)) {
+        !Number.isInteger(hits) || hits < 0 || hits > rules.go ||
+        !Number.isInteger(falseAlarms) || falseAlarms < 0 || falseAlarms > rules.stop) {
       return { valid: false, passed: 0, failedLast: false, minDurationMs: 0 };
     }
-    if (itemIds && itemIds[i] !== entry.item_id) {
+    if (itemIds !== null && (!Array.isArray(itemIds) || itemIds[i] !== entry.item_id)) {
       return { valid: false, passed: 0, failedLast: false, minDurationMs: 0 };
     }
     const expectedPrefix = lvl === 1 && /^insect-[GR]+$/.test(entry.item_id) ? 'insect-' : `insect-l${lvl}-`;
@@ -198,19 +199,8 @@ export function recomputeInsectLevels(levels, itemIds = null) {
     if (levelSet.has(sig)) return { valid: false, passed: 0, failedLast: false, minDurationMs: 0 };
     levelSet.add(sig);
     seenByLevel.set(lvl, levelSet);
-    let greens = 0;
-    let reds = 0;
-    let hits = 0;
-    let falseAlarms = 0;
-    for (let j = 0; j < rules.trials; j++) {
-      if (sig[j] === 'G') {
-        greens++;
-        if (res[j] === 'T') hits++;
-      } else {
-        reds++;
-        if (res[j] === 'T') falseAlarms++;
-      }
-    }
+    const greens = [...sig].filter(mark => mark === 'G').length;
+    const reds = sig.length - greens;
     if (greens !== rules.go || reds !== rules.stop) {
       return { valid: false, passed: 0, failedLast: false, minDurationMs: 0 };
     }
@@ -219,7 +209,7 @@ export function recomputeInsectLevels(levels, itemIds = null) {
     if (cleared) passed++;
     else failedLast = true;
   }
-  if (itemIds) {
+  if (itemIds !== null) {
     const validItems = Array.isArray(itemIds) &&
       (itemIds.length === levels.length || (!failedLast && itemIds.length === levels.length + 1));
     if (!validItems) return { valid: false, passed: 0, failedLast: false, minDurationMs: 0 };

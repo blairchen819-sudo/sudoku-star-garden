@@ -243,12 +243,17 @@ test('settleExpiredInsect credits passed levels onto the starting Shanghai day a
   const at = Date.parse('2026-11-30T15:50:00.000Z'); // 23:50 CST on 2026-11-30
   const deadline = shanghaiDayEnd(at); // 2026-12-01 CST 00:00
   const family = readFamily(null, true);
+  const levels = [1, 2, 3].map(level => {
+    const { sequence } = planInsect({ mode: 'practice', level });
+    return { level, item_id: sequence.id, signature: sequence.signature,
+      hits: sequence.goals.filter(goal => goal === 'go').length, false_alarms: 0 };
+  });
   const round = reserveStart(family, 'insect-light', 'practice', at, 'insect:cross-month', {
     deadline,
-    plan: { ...planInsect({ mode: 'practice', level: 4 }), passed: 3 },
+    plan: { ...planInsect({ mode: 'practice', level: 4 }), passed: 3, levels },
   });
   assert.ok(round);
-  round.snapshot = { passed: 3, level: 4, phase: 'run', index: 2 };
+  round.snapshot = { passed: 3, level: 4, phase: 'run', index: 2, levels };
   assert.equal(settleExpiredInsect(family, deadline), true);
   assert.equal(round.end_reason, 'timeout');
   assert.equal(round.summary.points, 3);
@@ -276,7 +281,7 @@ test('settlement time stays inside the starting day, observation rows survive gl
   assert.ok(family.rounds[0].snapshot, 'observation snapshot kept for its own resume path');
   assert.equal(family.rounds[0].end_reason, undefined);
 
-  // A round saved by the previous bank (insect-1: 10 trials, 5 green) resumes and finishes with no points.
+  // A round saved by the previous bank (insect-1: 10 trials, 5 green) resumes and keeps its 10-point completion.
   const goals = ['go', 'stop', 'go', 'stop', 'go', 'stop', 'go', 'stop', 'go', 'stop'];
   const legacy = { mode: 'practice', bank_version: 'insect-1', difficulty: 'low', item_id: 'insect-0101010101',
     window_ms: 1800, gap_ms: 450, sequence: { id: 'insect-0101010101', goals } };
@@ -293,7 +298,7 @@ test('settlement time stays inside the starting day, observation rows survive gl
     clock += 450;
   }
   assert.equal(game.ended, true);
-  assert.equal(summary.points, 0);
+  assert.equal(summary.points, 10);
 });
 
 test('observation sequences keep coming unseen and reproducible after the 128-entry bank', () => {
