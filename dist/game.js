@@ -242,13 +242,14 @@ function refreshFromStorage() {
 function refreshFamilyView({ key }) {
   if (key === null || key === saveKey || (saveKeys.includes(key) && !saveStorage.getItem(saveKey))) {
     const previousRewards = JSON.stringify(game.rewards);
-    const previousAlbum = JSON.stringify(game.constellations ?? null);
+    const albumBefore = game.constellations;
     refreshFromStorage();
     if (JSON.stringify(game.rewards) !== previousRewards) refreshRewards();
     dinoView.refresh();
     lobbyView?.refresh();
-    if (JSON.stringify(game.constellations ?? null) !== previousAlbum) {
+    if (JSON.stringify(game.constellations ?? null) !== JSON.stringify(albumBefore ?? null)) {
       starView?.refresh();
+      replayPeerStar(albumBefore);
       if (pendingStars().length) void settlePendingStars();
     }
   }
@@ -453,13 +454,31 @@ function markPendingStar(id) {
   game.constellations = { ...game.constellations, pending: [...new Set([...pendingStars(), id])] };
 }
 
+// Another tab settled the active round's owed card: read the same card back into the victory text, without a dialog.
+function replayPeerStar(albumBefore) {
+  const round = ready ? activeRound() : null;
+  if (!stars || !round?.award || albumBefore?.draws?.[round.id] || !game.constellations?.draws?.[round.id]) return;
+  say(victoryMessage(round));
+}
+
+// Background settlement: callers do not await it, so it never rejects; a failed read keeps the marker for a later try.
 function settlePendingStars() {
-  if (!stars) return;
+  if (!stars) return Promise.resolve();
   return write(serialized => {
     if (!serialized) return;
+    const albumBefore = game.constellations;
     refreshFromStorage();
+    replayPeerStar(albumBefore);
     const pending = pendingStars();
-    if (!pending.length || loadSnapshot().snapshot !== rawSave) return;
+    if (!pending.length) return;
+    let stored;
+    try {
+      stored = loadSnapshot().snapshot;
+    } catch {
+      get('save-warning').hidden = false;
+      return;
+    }
+    if (stored !== rawSave) return;
     const before = game.constellations;
     const draws = new Map(pending.map(id => [id, stars.settleStarDraw(game, id)]));
     if (!save()) {
@@ -474,6 +493,8 @@ function settlePendingStars() {
     if (draw && !draw.replayed && !get('sudoku').hidden && !document.querySelector('dialog[open]')) {
       starView.showDraw(draw, cells[selected]);
     }
+  }).catch(() => {
+    get('save-warning').hidden = false;
   });
 }
 

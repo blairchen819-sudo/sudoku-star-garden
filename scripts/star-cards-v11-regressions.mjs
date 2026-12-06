@@ -1,5 +1,7 @@
 // Regressions from the independent review of 7785c53: a slow album module must not hold the board,
 // a failed family save must not show a card, and cross-tab syncs must not drop album focus.
+// From the re-audit of 2094207: a tab that loses the race to settle an owed card still reads the card back,
+// and a failed storage read during that settlement stays handled.
 // Synthetic saves only. STAR_DIST serves another dist (for example an older commit) to confirm the failures.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -94,6 +96,21 @@ async function enter(page, index, digit, stored = true) {
   }
 }
 
+// A won round whose card is still owed: the album module is held while the board is completed.
+async function pendingRound() {
+  holdAlbum();
+  const context = await open();
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(base + '#sudoku', { waitUntil: 'commit' });
+  await page.waitForFunction(() => document.getElementById('board').dataset.puzzleId);
+  const board = await startBoard(page);
+  for (const index of board.blanks) await enter(page, index, board.solution[index]);
+  await page.locator('#status').getByText(/过关啦！获得/).waitFor();
+  assert.deepEqual((await save(page)).constellations, { pending: [board.id] });
+  return { context, page, board };
+}
+
 const cases = {
   async startup() {
     holdAlbum();
@@ -133,6 +150,77 @@ const cases = {
     assert.equal(await dialogOpen(page), false);
     assert.deepEqual((await save(page)).constellations, state.constellations);
     note('PASS album loads after a reload · the owed card is drawn once for the same round · later reloads replay it');
+    await context.close();
+  },
+
+  async pendingPeer() {
+    const { context, page, board } = await pendingRound();
+    const peer = await context.newPage();
+    peer.on('pageerror', error => errors.push(error.message));
+    await peer.goto(base + '#sudoku', { waitUntil: 'commit' });
+    await peer.locator('#status').getByText(/过关啦！获得/).waitFor();
+    // Both tabs mount the album before either takes the write lock, so they race to settle the same marker.
+    for (const tab of [page, peer]) {
+      await tab.evaluate(() => {
+        const native = navigator.locks.request.bind(navigator.locks);
+        navigator.locks.request = async (...args) => {
+          await new Promise(resolve => setTimeout(resolve, 750));
+          return native(...args);
+        };
+      });
+    }
+    releaseAlbum();
+    await Promise.all([page, peer].map(tab => tab.locator('#star-album-open:visible').waitFor()));
+    await page.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellations?.draws?.[id],
+      { key: FAMILY_SAVE_KEY, id: board.id });
+    const synced = await Promise.all([page, peer].map(tab => tab.locator('#status').getByText(/发现了星座卡/)
+      .waitFor({ timeout: 3000 }).then(() => true, () => false)));
+    const state = await save(page);
+    const statuses = await Promise.all([page, peer].map(tab => tab.locator('#status').innerText()));
+    const dialogs = await Promise.all([page, peer].map(dialogOpen));
+    note(JSON.stringify({ statuses, dialogs, draws: state.constellations.draws }));
+    assert.equal(Object.values(state.constellations.counts).reduce((sum, count) => sum + count, 0), 1);
+    assert.equal(state.constellations.pending, undefined);
+    assert.deepEqual(synced, [true, true], 'both tabs must read back the same card without reloading');
+    assert.equal(statuses[0], statuses[1]);
+    assert.equal(dialogs.filter(Boolean).length, 1, 'only the tab that stored the draw shows the dialog');
+    note('PASS two tabs race to settle one marker · one card stored · both victory texts name the same card · one dialog');
+    await context.close();
+  },
+
+  async pendingRead() {
+    const { context, page, board } = await pendingRound();
+    const before = errors.length;
+    await page.evaluate(key => {
+      const native = Storage.prototype.getItem;
+      window.restoreGetItem = () => { Storage.prototype.getItem = native; };
+      window.storedSave = () => JSON.parse(native.call(localStorage, key));
+      Storage.prototype.getItem = function (name) {
+        if (name === key) throw new DOMException('synthetic read failure', 'SecurityError');
+        return native.call(this, name);
+      };
+    }, FAMILY_SAVE_KEY);
+    releaseAlbum();
+    await page.locator('#star-album-open:visible').waitFor();
+    await page.waitForTimeout(750);
+    const pageErrors = errors.slice(before);
+    errors.length = before;
+    note(JSON.stringify({ errors: pageErrors }));
+    assert.deepEqual(pageErrors, [], 'a failed read during settlement must not escape as an unhandled error');
+    assert.deepEqual((await page.evaluate(() => window.storedSave())).constellations, { pending: [board.id] });
+    assert.equal(await dialogOpen(page), false);
+    assert.equal(await page.locator('#save-warning').isVisible(), true);
+    note('PASS storage read fails during settlement · no unhandled error · marker kept · v11 save warning shown');
+
+    await page.evaluate(() => window.restoreGetItem());
+    await page.locator('#new').tap();
+    await page.waitForFunction(id => document.getElementById('board').dataset.puzzleId !== id, board.id);
+    await page.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellations?.draws?.[id],
+      { key: FAMILY_SAVE_KEY, id: board.id });
+    const later = await save(page);
+    assert.equal(later.constellations.pending, undefined);
+    assert.equal(Object.keys(later.constellations.draws).length, 1);
+    note('PASS reads recover · the next save settles the kept marker once');
     await context.close();
   },
 
