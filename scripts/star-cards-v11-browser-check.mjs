@@ -226,7 +226,6 @@ try {
   await tab.waitForFunction(id => document.getElementById('board').dataset.puzzleId !== id, first.id);
   const peer = await page(upgrade, '#sudoku');
   await peer.locator('#board[data-puzzle-id]').waitFor({ state: 'attached' });
-  await tab.locator('#sudoku-start').tap();
   await tab.locator('#board[data-puzzle-id]:visible').waitFor();
   const second = await puzzle(tab);
   const open2 = second.clues.flatMap((digit, index) => digit ? [] : [index]);

@@ -116,14 +116,15 @@ try {
     await waitStatus(page, synced);
     assert.deepEqual(pageErrors, []);
   }
-  async function play(page, start = false) {
+  async function play(page) {
     await page.locator('#lobby a[href="#sudoku"]').click();
-    if (start) await page.locator('#sudoku-start').click();
     await page.locator('#board .cell:not(.fixed)').first().waitFor();
   }
   async function edit(page, cell, digit) {
     await page.locator('#board .cell:not(.fixed)').nth(cell).click();
     await page.locator('#keypad').getByRole('button', { name: String(digit), exact: true }).click();
+    // The first edit of a board waits for its private start.
+    await page.waitForFunction(() => /数字填好了|重复数字/.test(document.querySelector('#status').textContent));
   }
   async function pending({ page, key }) {
     await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.pending, key);
@@ -166,7 +167,7 @@ try {
         report[name].devices.push({ engine, viewport: page.viewportSize(), timeline, failures });
       }
       if (empty) {
-        await play(pair[0].page, true);
+        await play(pair[0].page);
         await edit(pair[0].page, 0, 1);
         assert.equal(await sync(pair[0].page), true);
         assert.ok(read(profile).snapshot.protection.rounds.length > 0);

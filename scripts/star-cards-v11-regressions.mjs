@@ -224,6 +224,46 @@ const cases = {
     await context.close();
   },
 
+  async boardTools() {
+    const { context, page, board } = await pendingRound();
+    const stored = () => page.evaluate(key => {
+      const state = JSON.parse(localStorage.getItem(key));
+      return { values: state.rounds[state.level].values, constellations: state.constellations };
+    }, FAMILY_SAVE_KEY);
+    const waitValues = (cells, filled) => page.waitForFunction(({ key, cells, filled }) => {
+      const { values } = JSON.parse(localStorage.getItem(key)).rounds[JSON.parse(localStorage.getItem(key)).level];
+      return cells.every(index => Boolean(values[index]) === filled);
+    }, { key: FAMILY_SAVE_KEY, cells, filled });
+    await page.locator('#new').tap();
+    await page.waitForFunction(id => document.getElementById('board').dataset.puzzleId !== id, board.id);
+    const next = await startBoard(page);
+    const cells = next.blanks.slice(0, 2);
+    for (const index of cells) await enter(page, index, next.solution[index]);
+    const useTools = async () => {
+      await page.locator('#clear:enabled').tap();
+      await waitValues(cells, false);
+      await page.locator('#undo:enabled').tap();
+      await waitValues(cells, true);
+    };
+    await useTools();
+    let state = await stored();
+    assert.deepEqual(state.constellations, { pending: [board.id] });
+    assert.equal(await dialogOpen(page), false);
+    note('PASS new board, clear hand entries and undo while a card is owed · no draw · marker kept');
+
+    releaseAlbum();
+    await page.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellations?.draws?.[id],
+      { key: FAMILY_SAVE_KEY, id: board.id });
+    await useTools();
+    state = await stored();
+    assert.deepEqual(Object.keys(state.constellations.draws), [board.id]);
+    assert.equal(state.constellations.pending, undefined);
+    assert.equal(Object.values(state.constellations.counts).reduce((sum, count) => sum + count, 0), 1);
+    assert.equal(await dialogOpen(page), false, 'the owed card for an earlier board is filed without a dialog');
+    note('PASS album loads on another board · owed card filed once, no dialog · clear and undo add nothing');
+    await context.close();
+  },
+
   async quota() {
     const context = await open();
     const page = await tab(context);

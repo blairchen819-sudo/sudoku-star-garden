@@ -234,8 +234,7 @@ try {
   // Block upstream event delivery without blocking the parent's same-origin API.
   await sameBrowser.route('**/api/game/events', route => route.abort());
   await newGrantTab.bringToFront();
-  await newGrantTab.locator('#sudoku-start').click();
-  await newGrantTab.locator('#board').waitFor().catch(async error => {
+  await newGrantTab.locator('#board .cell:not(.fixed)').first().waitFor().catch(async error => {
     console.error('Sudoku start', await newGrantTab.locator('#status').innerText(), await newGrantTab.locator('#private-status').innerText());
     throw error;
   });
@@ -243,7 +242,6 @@ try {
   await newGrantTab.locator('#keypad button').first().click();
   await newGrantTab.waitForFunction(profile => Object.values(localStorage).some(value =>
     value.includes('"profile":"' + profile + '"') && value.includes('"event"')), profiles[0].profile);
-  await betaTab.locator('#sudoku-start').click();
   await betaTab.locator('#board .cell:not(.fixed)').first().click();
   await betaTab.locator('#keypad button').first().click();
   await betaTab.waitForFunction(profile => Object.values(localStorage).some(value =>

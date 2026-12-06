@@ -3,6 +3,7 @@ import { loadLibrary, loadSavedPuzzle, preloadLibraries } from './library.js';
 import {
   LEGACY_SAVE_KEY, V2_SAVE_KEY, V3_SAVE_KEY, V4_SAVE_KEY, SAVE_KEY, STICKERS,
   puzzleForRound, ensureRound, advanceRound, resumeSavedRound, libraryUsage, editCell, undoEdit, awardCompletion,
+  clearEntries, handEntries,
 } from './progress.js';
 import { setupRewards } from './reward-view.js';
 import { createFamilyClock, FAMILY_SAVE_KEY, gameSetting, localId, readFamily, reserveStart, serializeFamily } from './family.js';
@@ -287,10 +288,11 @@ function renderNoRound(message) {
   board.replaceChildren();
   keypad.replaceChildren();
   get('progress').parentElement.hidden = true;
-  for (const id of ['undo', 'erase', 'notes', 'check']) get(id).disabled = true;
+  for (const id of ['undo', 'erase', 'clear', 'notes', 'check']) get(id).disabled = true;
   get('new').classList.remove('primary');
   document.body.classList.remove('victory');
   renderLevelChoice(LEVELS[game.level].size);
+  syncSudokuAccess();
   say(message);
 }
 
@@ -359,13 +361,13 @@ function setupRound({ synced = false } = {}) {
   board.append(...cells);
   for (let number = 1; number <= size; number += 1) {
     const button = makeButton(number);
-    button.addEventListener('click', () => queueBoardAction(() => enterNumber(number)));
+    button.addEventListener('click', () => queueBoardAction(() => enterNumber(number), editable));
     keypad.append(button);
   }
   render();
-  syncSudokuStart();
-  say(round.award ? victoryMessage(round) : synced
-    ? '题目已在另一个页面更新，请先选一个空格。' : '点一个空格，就可以填数字啦。');
+  syncSudokuAccess();
+  say(sudokuBlock() ?? (round.award ? victoryMessage(round) : synced
+    ? '题目已在另一个页面更新，请先选一个空格。' : '点一个空格，就可以填数字啦。'));
 }
 
 function related(a, b) {
@@ -380,10 +382,13 @@ function conflictsFor(index, places, values) {
 function renderCell(cell, index, location, clue, value, marks, conflict, peer, match) {
   const { row, col } = location;
   const notes = Array.from({ length: LEVELS[game.level].size }, (_, i) => marks & (1 << i) ? String(i + 1) : '');
-  const description = clue ? `题目给出的 ${clue}` : value || (marks ? `笔记 ${notes.filter(Boolean).join('、')}` : '空格');
+  const description = clue ? `题目给出的 ${clue}` : value ? `我填的 ${value}`
+    : marks ? `笔记 ${notes.filter(Boolean).join('、')}` : '空格';
   cell.setAttribute('aria-label', `第 ${row + 1} 行第 ${col + 1} 列，${description}${conflict ? '，需要检查' : ''}`);
   cell.setAttribute('aria-pressed', String(index === selected));
   cell.tabIndex = index === selected ? 0 : -1;
+  cell.classList.toggle('filled', !clue && Boolean(value));
+  cell.classList.toggle('noted', !clue && !value && Boolean(marks));
   cell.classList.toggle('peer', peer);
   cell.classList.toggle('match', match);
   cell.classList.toggle('conflict', conflict);
@@ -418,6 +423,7 @@ function render() {
   for (const button of keypad.children) button.disabled = locked;
   get('undo').disabled = Boolean(award) || !undo.length;
   get('erase').disabled = locked || (!values[selected] && !marks[selected]);
+  get('clear').disabled = Boolean(award) || !handEntries(activeRound(), clues).length;
   get('notes').disabled = Boolean(award);
   get('notes').setAttribute('aria-pressed', String(pencil));
   get('check').disabled = Boolean(award);
@@ -504,7 +510,7 @@ function victoryMessage(round) {
   return `过关啦！获得 ${round.award} 分。${stickers}${star ? ` ${star}` : ''}`;
 }
 
-function applyMove(changed, message, eventType = "edit") {
+function applyMove(changed, message, eventType = "edit", changedCells = [selected]) {
   if (!changed) return;
   const round = activeRound();
   showCheck = false;
@@ -531,9 +537,9 @@ function applyMove(changed, message, eventType = "edit") {
     draw = null;
   }
   if (saved && privateGame) {
-    privateGame.emit(round.id, {
+    for (const cell of changedCells) privateGame.emit(round.id, {
       event_type: eventType, item_id: round.id.replaceAll(':', '-'),
-      details: { cell: selected, digit: round.values[selected] },
+      details: { cell, digit: round.values[cell] },
     });
     if (won) privateGame.emit(round.id, { event_type: 'end', end_reason: 'completed' });
   }
@@ -565,16 +571,26 @@ function sudokuReservation(id) {
     (!privateGame || row.imported_play || privateGame.canResume(id)));
 }
 
-function syncSudokuStart() {
-  const button = get('sudoku-start');
-  const round = activeRound();
-  const paused = gameSetting(game, 'sudoku').paused;
-  const waiting = ready && !round.award && !sudokuReservation(round.id);
-  button.hidden = !waiting;
-  button.disabled = paused || Boolean(startMessage(game, 'sudoku', effectiveNow()));
-  board.hidden = !ready || waiting;
-  get('progress').parentElement.hidden = !ready || waiting;
-  for (const id of ['board', 'keypad', 'undo', 'erase', 'notes', 'check']) get(id).inert = waiting || paused;
+let sudokuStarting = null;
+
+// A board is reserved by its first edit. Until then, show why it cannot start
+// instead of a board that looks playable.
+function sudokuBlock() {
+  const round = ready && activeRound();
+  if (!round || round.award) return null;
+  if (gameSetting(game, 'sudoku').paused) return '这款游戏已由家长暂停。';
+  if (sudokuReservation(round.id) || sudokuStarting?.id === round.id) return null;
+  const message = startMessage(game, 'sudoku', effectiveNow());
+  return message && `${message}这道题还没开始，暂时不能填。`;
+}
+
+function syncSudokuAccess() {
+  const blocked = sudokuBlock();
+  const notice = get('sudoku-blocked');
+  if (notice.textContent !== (blocked ?? '')) notice.textContent = blocked ?? '';
+  notice.hidden = !blocked;
+  board.classList.toggle('locked', Boolean(blocked));
+  for (const id of ['board', 'keypad', 'undo', 'erase', 'clear', 'notes', 'check']) get(id).inert = Boolean(blocked);
 }
 
 function allowSudoku(round) {
@@ -595,9 +611,10 @@ function allowSudoku(round) {
   }
   const previous = game;
   game = { ...game, protection: structuredClone(game.protection), clockFloor: now, wallFloor: wall };
-  reserveStart(game, "sudoku", "practice", now, round.id, { level: game.level });
-  if (!save()) {
+  const reserved = reserveStart(game, "sudoku", "practice", now, round.id, { level: game.level });
+  if (!reserved || !save()) {
     game = previous;
+    if (!reserved) say("这道题暂时没能开始，请再点一次。");
     return false;
   }
   privateGame?.emit(round.id, { event_type: 'present', item_id: round.id.replaceAll(':', '-'), presentation_order: 1 });
@@ -605,42 +622,63 @@ function allowSudoku(round) {
   return true;
 }
 
-let privateSudokuStarting = false;
-get('sudoku-start').addEventListener('click', async () => {
-  if (!ready || privateSudokuStarting) return;
-  const id = activeRound().id;
-  if (privateGame) {
-    privateSudokuStarting = true;
-    try {
-      const error = await privateGame.reserve(id, 'sudoku', { bankVersion: 'sudoku-catalog' });
-      if (error) return say(error);
-    } finally {
-      privateSudokuStarting = false;
-    }
-  }
-  void write(() => {
-    if (!refreshFromStorage() || id !== activeRound()?.id || get('sudoku').hidden) return;
-    if (allowSudoku(activeRound())) {
-      syncSudokuStart();
-      cells[selected]?.focus();
-    }
+// Taps made while the private start is pending wait for it. The start is
+// recorded only on the board it was requested for.
+function startPrivateSudoku(roundId) {
+  if (sudokuStarting?.id === roundId) return sudokuStarting.promise;
+  if (sudokuStarting) return Promise.resolve('正在开始上一道题，请稍等。');
+  const blocked = sudokuBlock();
+  if (blocked) return Promise.resolve(blocked);
+  say('正在开始这道题…');
+  const promise = (async () => {
+    const error = await privateGame.reserve(roundId, 'sudoku', { bankVersion: 'sudoku-catalog' });
+    if (error) return error;
+    await write(() => {
+      if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award) return;
+      if (!sudokuReservation(roundId)) allowSudoku(activeRound());
+    });
+    return null;
+  })().finally(() => {
+    sudokuStarting = null;
+    syncSudokuAccess();
   });
-});
+  sudokuStarting = { id: roundId, promise };
+  return promise;
+}
 
-function queueBoardAction(action) {
+// `canAct` keeps taps that would change nothing from using a daily start.
+// A queued tap applies to the cell that was selected when it was made.
+function queueBoardAction(action, canAct) {
   if (!ready) return;
   const roundId = activeRound().id;
   const index = selected;
-  return write(() => {
-    if (!refreshFromStorage() || activeRound().id !== roundId || selected !== index) return;
-    if (!activeRound().award && !get('sudoku').hidden && sudokuReservation(roundId) &&
-      !gameSetting(game, 'sudoku').paused) action();
+  const apply = () => write(() => {
+    if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award || get('sudoku').hidden) return;
+    if (gameSetting(game, 'sudoku').paused) return say('这款游戏已由家长暂停。');
+    const shown = selected;
+    selected = index;
+    if (canAct() && (sudokuReservation(roundId) || allowSudoku(activeRound()))) {
+      syncSudokuAccess();
+      action();
+    }
+    if (selected === index && shown !== index) {
+      selected = shown;
+      render();
+    }
+  });
+  if (!privateGame || activeRound().award || sudokuReservation(roundId)) return apply();
+  if (!canAct()) return;
+  return startPrivateSudoku(roundId).then(error => {
+    if (!error) return apply();
+    if (ready && activeRound()?.id === roundId) say(error);
   });
 }
 
 function erase() {
   if (refreshFromStorage() && editable()) applyMove(editCell(activeRound(), selected, 0), '这一格擦干净了。', 'erase');
 }
+const canErase = () => editable() && Boolean(activeRound().values[selected] || activeRound().marks[selected]);
+const canClear = () => handEntries(activeRound(), activePuzzle().clues).length > 0;
 
 get('undo').addEventListener('click', () => queueBoardAction(() => {
   if (!refreshFromStorage()) return;
@@ -648,8 +686,13 @@ get('undo').addEventListener('click', () => queueBoardAction(() => {
   if (index === null) return;
   selected = index;
   applyMove(true, '已撤销刚才的操作。', 'undo');
-}));
-get('erase').addEventListener('click', () => queueBoardAction(erase));
+}, () => activeRound().undo.length > 0));
+get('erase').addEventListener('click', () => queueBoardAction(erase, canErase));
+get('clear').addEventListener('click', () => queueBoardAction(() => {
+  if (!refreshFromStorage()) return;
+  const cleared = clearEntries(activeRound(), activePuzzle().clues);
+  applyMove(cleared.length > 0, '手填的数字和笔记都清空了，点「撤销」可以找回。', 'erase', cleared);
+}, canClear));
 get('notes').addEventListener('click', () => {
   pencil = !pencil;
   render();
@@ -831,10 +874,10 @@ board.addEventListener('keydown', (event) => {
     select(next[event.key], true);
   } else if (event.key === 'Backspace' || event.key === 'Delete') {
     event.preventDefault();
-    queueBoardAction(erase);
+    queueBoardAction(erase, canErase);
   } else if (/^[1-9]$/.test(event.key) && Number(event.key) <= size) {
     event.preventDefault();
-    queueBoardAction(() => enterNumber(Number(event.key)));
+    queueBoardAction(() => enterNumber(Number(event.key)), editable);
   }
 });
 
@@ -1047,7 +1090,7 @@ lobbyView = setupLobby({
   },
   privateGame,
   syncLegacy: dinoView.refresh,
-  syncSudoku: syncSudokuStart,
+  syncSudoku: syncSudokuAccess,
 });
 // The board never waits for the album; settlements made before it loads are drawn here.
 void starsLoading.then(loaded => {

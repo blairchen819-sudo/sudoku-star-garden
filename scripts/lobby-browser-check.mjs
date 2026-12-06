@@ -49,7 +49,6 @@ try {
 
   assert.equal(await page.locator('#lobby a:visible').count(), 5);
   await open('sudoku');
-  await byId('sudoku-start').click();
   const cell = page.locator('#board .cell:not(.fixed)').first();
   await cell.click();
   await page.locator('#keypad button').first().click();

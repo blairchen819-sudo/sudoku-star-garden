@@ -114,7 +114,6 @@ async function verify(engine) {
     const guest = await context.newPage();
     await guest.goto(publicUrl);
     await guest.locator('#lobby a[href="#sudoku"]').click();
-    await guest.locator('#sudoku-start').click();
     await guest.locator('#board .cell:not(.fixed)').first().waitFor();
     assert.ok(await guest.evaluate(() => !Object.keys(localStorage).some(key => /synthetic-paired|private-synthetic/.test(key))));
     await guest.close();
@@ -125,7 +124,6 @@ async function verify(engine) {
     assert.equal(await page.evaluate(() => navigator.onLine), true);
 
     await open('sudoku');
-    await page.locator('#sudoku-start').click();
     await page.locator('#board .cell:not(.fixed)').first().click();
     await page.locator('#keypad button').first().click();
     await record('sudoku', 'edit');

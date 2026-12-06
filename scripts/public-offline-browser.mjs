@@ -10,10 +10,18 @@ const require = createRequire(import.meta.url);
 const playwright = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.env.PUBLIC_OFFLINE_BROWSER || 'chromium';
 const sitesRedirect = process.argv.includes('--sites-307');
-// Workers already installed in browsers: v11 caches index.html under v3, live v12 caches / under v4.
-const legacyWorkers = Object.fromEntries(await Promise.all(
-  [['v3', process.env.PUBLIC_OFFLINE_V3_WORKER], ['v4', process.env.PUBLIC_OFFLINE_V4_WORKER]]
-    .filter(([, path]) => path).map(async ([version, path]) => [version, await readFile(path)])));
+// Releases already installed in browsers, each upgraded in turn: v11 caches index.html under v3,
+// v12 caches / under v4, live v13 caches / under v5. A legacy dist serves every public asset from
+// that release; a legacy worker swaps only the worker script.
+const legacies = await Promise.all([
+  process.env.PUBLIC_OFFLINE_V3_WORKER && { worker: process.env.PUBLIC_OFFLINE_V3_WORKER },
+  process.env.PUBLIC_OFFLINE_V4_WORKER && { worker: process.env.PUBLIC_OFFLINE_V4_WORKER },
+  process.env.PUBLIC_OFFLINE_LEGACY_DIST && { dist: process.env.PUBLIC_OFFLINE_LEGACY_DIST },
+].filter(Boolean).map(async ({ worker, dist }) => {
+  const script = await readFile(worker ?? dist + '/games-common.js');
+  return { dist, script, version: /cachePrefix \+ '(v\d+):'/.exec(script.toString())[1] };
+}));
+const currentVersion = 'v6';
 let servingLegacy = null;
 let allowLegacyIndex = false;
 let invalidAsset;
@@ -52,8 +60,9 @@ const server = createServer(async (req, res) => {
   }
   try {
     if (!/^[\w./-]+$/.test(path) || path.includes('..')) throw new Error('Invalid path');
-    const body = servingLegacy && path === 'games-common.js'
-      ? servingLegacy : await readFile(new URL('../dist/' + path, import.meta.url));
+    const body = servingLegacy?.dist ? await readFile(servingLegacy.dist + '/' + path)
+      : servingLegacy && path === 'games-common.js' ? servingLegacy.script
+        : await readFile(new URL('../dist/' + path, import.meta.url));
     res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': validTypes[path.split('.').at(-1)] ?? 'application/octet-stream' });
     res.end(body);
   } catch {
@@ -87,7 +96,7 @@ async function cacheEntries(page, version) {
 }
 
 async function assertCanonicalCache(page) {
-  const entries = await cacheEntries(page, 'v5');
+  const entries = await cacheEntries(page, currentVersion);
   assert.equal(entries.length, 118);
   assert.ok(entries.includes('/'));
   assert.ok(!entries.includes('/index.html'));
@@ -125,10 +134,10 @@ async function disconnect(context) {
   if (engine === 'chromium') await context.setOffline(true);
 }
 
-async function waitForWorkerCondition(page, condition, label) {
+async function waitForWorkerCondition(page, condition, label, argument = base) {
   const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
-    if (await page.evaluate(condition, base)) return;
+    if (await page.evaluate(condition, argument)) return;
     await delay(50);
   }
   assert.fail(`${label}: ${JSON.stringify(await page.evaluate(async () => ({
@@ -155,7 +164,8 @@ async function assertInstallRejected(label) {
   }
 }
 
-async function assertUpgrade(version) {
+async function assertUpgrade(legacy) {
+  const { version } = legacy;
   const context = await newContext();
   try {
     const page = await context.newPage();
@@ -166,7 +176,7 @@ async function assertUpgrade(version) {
     legacySave.rounds.warmup = round;
     await page.goto(base + 'offline-test-probe.html');
     await page.evaluate(save => localStorage.setItem('sudoku-star-garden-v5', JSON.stringify(save)), legacySave);
-    servingLegacy = legacyWorkers[version];
+    servingLegacy = legacy;
     // v3 only installs where index.html answers 200.
     allowLegacyIndex = version === 'v3';
     await page.goto(base);
@@ -176,6 +186,7 @@ async function assertUpgrade(version) {
     assert.equal(entries.includes('/index.html'), version === 'v3');
     assert.equal(entries.includes('/'), version !== 'v3');
     assert.ok(!entries.some(path => path.includes('star-') || path.includes('constellation')));
+    if (legacy.dist) assert.equal(await page.locator('#star-album-open').count(), 0, 'legacy build is installed');
     // Keep a reference to the incumbent controller so activation in this open tab is observable.
     await page.evaluate(() => {
       window.originalController = navigator.serviceWorker.controller;
@@ -184,9 +195,9 @@ async function assertUpgrade(version) {
     servingLegacy = null;
     allowLegacyIndex = false;
     await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration()).update(); });
-    await waitForWorkerCondition(page, async base => navigator.serviceWorker.controller?.state === 'activated' &&
+    await waitForWorkerCondition(page, async name => navigator.serviceWorker.controller?.state === 'activated' &&
       navigator.serviceWorker.controller !== window.originalController &&
-      (await caches.keys()).join() === `star-garden-offline-v5:${base}`, 'v5 activation');
+      (await caches.keys()).join() === name, `${currentVersion} activation`, `star-garden-offline-${currentVersion}:${base}`);
     await assertCanonicalCache(page);
     await waitForCache(page);
 
@@ -203,11 +214,13 @@ async function assertUpgrade(version) {
 
     await disconnect(context);
     await page.goto(base + 'index.html#sudoku');
-    await page.locator('#sudoku-start').click();
     await page.locator(`#board[data-puzzle-id="${round.id}"]:visible`).waitFor();
     assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).rounds.warmup, key), round);
+    assert.equal(await page.locator('#sudoku-start').count(), 0);
+    assert.equal(await page.locator(`#board [data-index="${blank}"].filled`).count(), 1);
+    await page.locator('#clear:enabled').waitFor();
     await listen(port);
-    console.log(`PASS ${engine} · ${version}→v5 takes control in an open tab at the same script URL, removes ${version}, and resumes a synthetic v5 save offline; private routes and Authorization bypass the cache`);
+    console.log(`PASS ${engine} · ${version}${legacy.dist ? ' (full legacy dist)' : ''}→${currentVersion} takes control in an open tab at the same script URL, removes ${version}, and resumes a synthetic v5 save offline with the current board controls; private routes and Authorization bypass the cache`);
   } finally {
     servingLegacy = null;
     allowLegacyIndex = false;
@@ -379,7 +392,6 @@ try {
     let finish;
     let id;
     if (game === 'sudoku') {
-      await page.locator('#sudoku-start').click();
       const puzzle = await page.evaluate(async key => {
         const { loadLibrary } = await import('/library.js');
         const { puzzleForRound } = await import('/progress.js');
@@ -502,14 +514,16 @@ try {
     }
     invalidAsset = undefined;
     assert.ok(!network.has('/redirected-style.css'));
-    if (legacyWorkers.v3) {
-      servingLegacy = legacyWorkers.v3;
+    const v3 = legacies.find(legacy => legacy.version === 'v3');
+    if (v3) {
+      servingLegacy = v3;
       await assertInstallRejected('baseline v3 on Sites 307');
       servingLegacy = null;
-      assert.equal(indexRedirects, redirectsBeforeGameplay + 1);
     }
-    for (const version of Object.keys(legacyWorkers)) await assertUpgrade(version);
-    assert.equal(indexRedirects, redirectsBeforeGameplay + (legacyWorkers.v3 ? 1 : 0));
+    const rejected = v3 ? 1 : 0;
+    assert.equal(indexRedirects, redirectsBeforeGameplay + rejected);
+    for (const legacy of legacies) await assertUpgrade(legacy);
+    assert.equal(indexRedirects, redirectsBeforeGameplay + rejected);
   }
   const cold = await newContext();
   const probe = await cold.newPage();

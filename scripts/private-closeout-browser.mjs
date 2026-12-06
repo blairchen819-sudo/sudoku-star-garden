@@ -63,7 +63,6 @@ async function day() {
 }
 async function sudoku() {
   await open('sudoku');
-  await byId('sudoku-start').click();
   await page.locator('#board .cell:not(.fixed)').first().click();
   await page.locator('#keypad button').first().click();
   await page.waitForFunction(() => document.querySelector('#status').textContent.includes('数字填好了') || document.querySelector('#status').textContent.includes('重复数字'));

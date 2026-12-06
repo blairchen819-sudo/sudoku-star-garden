@@ -189,7 +189,6 @@ async function verify(engine) {
     const requestStart = requests.length;
     await publicPage.goto(publicUrl);
     await publicPage.locator('#lobby a[href="#sudoku"]').click();
-    await publicPage.locator('#sudoku-start').click();
     await publicPage.locator('#board .cell:not(.fixed)').first().waitFor();
     assert.deepEqual(await publicPage.evaluate(() => ({
       grant: sessionStorage.getItem('synthetic-game-grant'),

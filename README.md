@@ -18,7 +18,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory dist
 
 ## 玩法与积分
 
-点格子，再点数字。每一行、每一列、每个粗线小宫中的数字只能出现一次。题目数字固定，可以擦除、撤销、写笔记或检查。完成即结算，每题只得分一次。切换棋盘和难度时，各档会保留当前题目。6×6 只用数字 1–6，每宫为 2 行 × 3 列。
+点格子，再点数字。每一行、每一列、每个粗线小宫中的数字只能出现一次。题目数字固定，底色为淡紫；自己填的数字为蓝字浅蓝底；空格保持白底。可以擦除、撤销、写笔记或检查。「清空手填」一次清掉这题所有自己填的数字和笔记，题目数字不变，点「撤销」可以整盘找回。打开数独或换题后棋盘直接可填，第一次改动棋盘时才占用当天一次开局；暂停或今天次数用完时，棋盘上方会说明原因。完成即结算，每题只得分一次。切换棋盘和难度时，各档会保留当前题目。6×6 只用数字 1–6，每宫为 2 行 × 3 列。
 
 | 棋盘 | 难度 | 题数 | 给定数字数 | 通关积分 |
 | --- | --- | ---: | ---: | ---: |
@@ -80,8 +80,11 @@ node scripts/dino-puzzle-bank.mjs verify
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/dino-browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/dino-cards-browser-check.mjs
+PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/board-ux-browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-v11-browser-check.mjs
 ```
+
+数独换题直接可填、手填底色与「清空手填」的验收见[数独棋盘交互验收](docs/board-ux-verification.md)。
 
 浏览器验收使用独立上下文和临时 PIN，验证记录见[凑十工程验收](docs/dino-verification.md)、[图鉴题库验收](docs/dino-cards-verification.md)与[星座集卡 v11 集成](docs/star-cards-v11-integration.md)。

@@ -10,6 +10,7 @@ export const V4_SAVE_KEY = 'sudoku-star-garden-v4';
 // interpreting new IDs as missing and replacing them in the active snapshot.
 export const SAVE_KEY = 'sudoku-star-garden-v5';
 const LEGACY_HINT_LIMIT = 2;
+const UNDO_LIMIT = 150;
 const historicalPoints = { warmup: 10, easy: 20, medium: 35, hard: 50, easy6: 20, medium6: 35, hard6: 50 };
 const levels = Object.keys(LEVELS);
 export const STICKERS = [
@@ -84,10 +85,10 @@ function validRound(level, round, puzzle, maximum = Math.max(LEVELS[level].point
     integer(round.hints, LEGACY_HINT_LIMIT) && integer(round.award, maximum) &&
     (!round.award || (solution ? solution.every((value, i) => value === round.values[i]) : round.values.every(Boolean))) &&
     Array.isArray(round.unlocked) && round.unlocked.every((name) => STICKERS.some((sticker) => sticker.name === name)) &&
-    Array.isArray(round.undo) && round.undo.length <= 150 &&
+    Array.isArray(round.undo) && round.undo.length <= UNDO_LIMIT &&
     round.undo.every((entry) => entry && integer(entry.index, length - 1) &&
       !clues?.[entry.index] && validValue(entry.value, entry.index) && integer(entry.marks, maskLimit) &&
-      (!entry.value || !entry.marks));
+      (!entry.value || !entry.marks) && (entry.batch === undefined || integer(entry.batch)));
 }
 
 function validLegacyRound(level, round, maximum) {
@@ -271,23 +272,53 @@ export function libraryUsage(game, level) {
   return { total, solved, remaining: total - solved };
 }
 
+// Entries of one multi-cell edit share a `batch` number so undo restores them
+// together. Older readers ignore the field and undo those cells one at a time.
+function trimUndo(undo) {
+  while (undo.length > UNDO_LIMIT) {
+    const { batch } = undo.shift();
+    while (batch !== undefined && undo[0]?.batch === batch) undo.shift();
+  }
+}
+
 export function editCell(round, index, value, marks = 0) {
   if (round.award || (round.values[index] === value && round.marks[index] === marks)) return false;
   round.undo.push({ index, value: round.values[index], marks: round.marks[index] });
-  if (round.undo.length > 150) round.undo.shift();
+  trimUndo(round.undo);
   round.values[index] = value;
   round.marks[index] = marks;
   return true;
+}
+
+export function handEntries(round, clues) {
+  return round.values.flatMap((value, index) => !clues[index] && (value || round.marks[index]) ? [index] : []);
+}
+
+export function clearEntries(round, clues) {
+  if (round.award) return [];
+  const cells = handEntries(round, clues);
+  if (!cells.length) return [];
+  const batch = Math.max(0, ...round.undo.map(entry => entry.batch ?? 0)) + 1;
+  for (const index of cells) {
+    round.undo.push({ index, value: round.values[index], marks: round.marks[index], batch });
+    round.values[index] = 0;
+    round.marks[index] = 0;
+  }
+  trimUndo(round.undo);
+  return cells;
 }
 
 export function undoEdit(round) {
   if (round.award) return null;
   const entry = round.undo.pop();
   if (!entry) return null;
-  const { index, value, marks } = entry;
-  round.values[index] = value;
-  round.marks[index] = marks;
-  return index;
+  const restored = [entry];
+  while (entry.batch !== undefined && round.undo.at(-1)?.batch === entry.batch) restored.push(round.undo.pop());
+  for (const { index, value, marks } of restored) {
+    round.values[index] = value;
+    round.marks[index] = marks;
+  }
+  return Math.min(...restored.map(({ index }) => index));
 }
 
 export function awardCompletion(game, level, solution, at = Date.now()) {
