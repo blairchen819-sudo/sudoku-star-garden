@@ -1,0 +1,77 @@
+.constellation-ui {
+  --sky: #10182c;
+  --tile: #1b2941;
+  --ink: #fff5dc;
+  --muted: #c2d2e5;
+  --line: #475a77;
+  --honey: #ffda8e;
+  color: var(--ink);
+  background: var(--sky);
+  font: 17px/1.55 system-ui, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  min-height: 100vh;
+  padding: clamp(16px, 4vw, 42px);
+}
+body:has(> .constellation-ui) { margin: 0; background: #10182c; }
+.constellation-ui *, .constellation-ui *::before { box-sizing: border-box; }
+.constellation-ui :is(.star-header, .star-intro, .star-progress, .star-grid) { max-width: 960px; margin-inline: auto; }
+.star-header { display:flex; align-items: end; justify-content:space-between; gap:12px; }
+.star-game { color: var(--honey); margin: 0 0 .15rem; font-weight: 750; }
+.star-header h1 { margin: 0; font-size: clamp(2rem, 6vw, 3.45rem); line-height: 1.16; }
+.star-intro { color:var(--muted); margin-block: 8px 20px; }
+.star-progress { display:flex; align-items: center; flex-wrap:wrap; gap:10px 16px; padding: 12px 0 20px; }
+.star-progress progress { width:min(230px, 100%); accent-color:var(--honey); height: 16px; }
+.star-grid { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:clamp(10px, 2vw, 20px); }
+@media (min-width: 680px) { .star-grid { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+.star-tile {
+  min-width: 0; text-align:left; color:inherit; padding:0;
+  background:var(--tile); border-radius:17px; border:1px solid var(--line);
+  overflow:hidden; font:inherit; cursor:pointer;
+}
+.star-picture { display:block; width:100%; height:auto; aspect-ratio:3/2; object-fit:contain; background:#172139; }
+.star-tile[data-state="locked"] .star-picture { filter:saturate(.54) brightness(.81); }
+.star-tile[data-state="owned"] { border-color:#788eb1; }
+.star-caption { display:block; padding:10px 12px 14px; }
+.star-caption strong { display:block; font-size:1.14rem; line-height:1.35; }
+.star-english { display:block; color:var(--muted); font-size:.90rem; overflow-wrap:anywhere; }
+.star-state { display:inline-block; margin-top:7px; font-size:.85rem; font-weight:750; color:var(--honey); }
+[data-state="locked"] .star-state { color:var(--muted); }
+.star-action {
+  min-height:44px; padding:8px 13px; border-radius:11px; border:1px solid var(--line);
+  color:var(--ink); background:#253753; font:inherit; font-weight:700; cursor:pointer;
+}
+.constellation-ui :is(button,a):focus-visible { outline:3px solid var(--honey); outline-offset:3px; }
+.star-dialog {
+  width:min(610px, calc(100% - 28px)); max-height:calc(100dvh - 28px);
+  background:var(--tile); color:var(--ink); border:1px solid var(--line);
+  border-radius:20px; padding:clamp(14px, 3vw, 24px); overflow:auto;
+}
+.star-dialog::backdrop { background:#080d1cdd; }
+.star-dialog[data-state="drawn"] { border:2px solid var(--honey); }
+.star-close { display:block; margin:0 0 12px auto; }
+.star-dialog .star-picture { max-height:min(43dvh, 390px); border-radius:12px; }
+.star-dialog h2 { margin:4px 0 0; line-height:1.25; font-size:clamp(1.65rem, 5vw, 2.5rem); }
+.star-dialog h3 { margin:18px 0 2px; color:var(--honey); font-size:1rem; }
+.star-dialog p { margin:4px 0; }
+.star-copy-en { color:var(--muted); }
+.star-credits { margin-top:16px; color:var(--muted); }
+.star-credits a { display:inline-flex; align-items:center; min-height:44px; margin-right:12px; color:var(--honey); }
+
+/* Hosted inside the live game as dialogs (not a standalone page). */
+#star-album.star-album-shell {
+  width: min(960px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: clamp(14px, 3vw, 28px);
+  overflow: auto;
+  min-height: 0;
+}
+#star-album.star-album-shell::backdrop { background: #080d1cdd; }
+#star-album .star-header h2 { margin: 0; font-size: clamp(1.6rem, 5vw, 2.6rem); }
+.star-picture-zoom {
+  max-height: none !important;
+  width: 100%;
+  object-fit: contain;
+}
+.star-picture[data-locked="true"] { filter: saturate(.54) brightness(.81); }

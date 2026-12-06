@@ -7,6 +7,7 @@ import { LEVELS, puzzleFor } from '../dist/puzzles.js';
 import { catalogPuzzle, loadLibrary } from '../dist/library.js';
 import { FAMILY_SAVE_KEY } from '../dist/family.js';
 import { SAVE_KEY, V2_SAVE_KEY } from '../dist/progress.js';
+import { dismissStarCardDialog } from './star-dialog.mjs';
 
 const require = createRequire(import.meta.url);
 const { webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -88,6 +89,8 @@ async function solveSudoku(page) {
     await page.getByRole('group', { name: '数字键' }).getByRole('button', { name: String(puzzle.solution[index]), exact: true }).tap();
   }
   await observe(page, 'status', /过关啦/);
+  // Constellation draw modal steals pointer after first valid settlement.
+  await dismissStarCardDialog(page);
 }
 
 async function submit(page, indices) {

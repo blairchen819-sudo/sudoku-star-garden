@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { delimiter } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { newGame, newRound } from '../dist/progress.js';
 import { puzzleFor } from '../dist/puzzles.js';
@@ -10,13 +11,20 @@ const require = createRequire(import.meta.url);
 const playwright = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.env.PUBLIC_OFFLINE_BROWSER || 'chromium';
 const sitesRedirect = process.argv.includes('--sites-307');
+// Releases already installed in browsers, each upgraded in turn: v11 caches index.html under v3,
+// v12 caches / under v4, v13 caches / under v5, v14 caches / under v6, live v15 caches / under v7.
 // A legacy dist serves every public asset from that release; a legacy worker swaps only the worker script.
-const legacyDist = process.env.PUBLIC_OFFLINE_LEGACY_DIST;
-const legacyWorkerPath = process.env.PUBLIC_OFFLINE_V3_WORKER ?? (legacyDist && legacyDist + '/games-common.js');
-const legacyWorker = legacyWorkerPath && await readFile(legacyWorkerPath);
-const legacyVersion = legacyWorker && /cachePrefix \+ '(v\d+):'/.exec(legacyWorker.toString())[1];
-const currentVersion = 'v7';
-let servingV3 = false;
+// PUBLIC_OFFLINE_LEGACY_DIST lists full dists separated by ':', oldest first.
+const legacies = await Promise.all([
+  process.env.PUBLIC_OFFLINE_V3_WORKER && { worker: process.env.PUBLIC_OFFLINE_V3_WORKER },
+  process.env.PUBLIC_OFFLINE_V4_WORKER && { worker: process.env.PUBLIC_OFFLINE_V4_WORKER },
+  ...(process.env.PUBLIC_OFFLINE_LEGACY_DIST?.split(delimiter).filter(Boolean) ?? []).map(dist => ({ dist })),
+].filter(Boolean).map(async ({ worker, dist }) => {
+  const script = await readFile(worker ?? dist + '/games-common.js');
+  return { dist, script, version: /cachePrefix \+ '(v\d+):'/.exec(script.toString())[1] };
+}));
+const currentVersion = 'v8';
+let servingLegacy = null;
 let allowLegacyIndex = false;
 let invalidAsset;
 let indexRedirects = 0;
@@ -54,8 +62,9 @@ const server = createServer(async (req, res) => {
   }
   try {
     if (!/^[\w./-]+$/.test(path) || path.includes('..')) throw new Error('Invalid path');
-    const body = servingV3 && legacyDist ? await readFile(legacyDist + '/' + path)
-      : servingV3 && path === 'games-common.js' ? legacyWorker : await readFile(new URL('../dist/' + path, import.meta.url));
+    const body = servingLegacy?.dist ? await readFile(servingLegacy.dist + '/' + path)
+      : servingLegacy && path === 'games-common.js' ? servingLegacy.script
+        : await readFile(new URL('../dist/' + path, import.meta.url));
     res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': validTypes[path.split('.').at(-1)] ?? 'application/octet-stream' });
     res.end(body);
   } catch {
@@ -95,9 +104,12 @@ async function cachedText(page, version, path) {
 
 async function assertCanonicalCache(page) {
   const entries = await cacheEntries(page, currentVersion);
-  assert.equal(entries.length, 103);
+  assert.equal(entries.length, 118);
   assert.ok(entries.includes('/'));
-  assert.ok(entries.every(path => /^(?:\/|\/(?:style\.css|[a-z-]+\.js|library\/[a-z0-9-]+\.js|media\/dino\/(?:[a-z]+\.webp|voice\/[a-z]+\.mp3)))$/.test(path)));
+  assert.ok(!entries.includes('/index.html'));
+  assert.ok(entries.every(path => /^(?:\/|\/(?:style\.css|star-cards\.css|[a-z-]+\.js|library\/[a-z0-9-]+\.js|media\/dino\/(?:[a-z]+\.webp|voice\/[a-z]+\.mp3)|media\/constellations\/constellation-[a-z]{3}\.webp))$/.test(path)));
+  assert.equal(entries.filter(path => path.startsWith('/media/constellations/')).length, 12);
+  for (const path of ['/star-album.js', '/star-view.js', '/star-cards.css']) assert.ok(entries.includes(path), path);
   assert.equal(await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL), base + 'games-common.js');
 }
 
@@ -159,7 +171,8 @@ async function assertInstallRejected(label) {
   }
 }
 
-async function assertV3Upgrade() {
+async function assertUpgrade(legacy) {
+  const { version } = legacy;
   const context = await newContext();
   try {
     const page = await context.newPage();
@@ -170,22 +183,24 @@ async function assertV3Upgrade() {
     legacySave.rounds.warmup = round;
     await page.goto(base + 'offline-test-probe.html');
     await page.evaluate(save => localStorage.setItem('sudoku-star-garden-v5', JSON.stringify(save)), legacySave);
-    servingV3 = true;
-    allowLegacyIndex = legacyVersion === 'v3';
+    servingLegacy = legacy;
+    // v3 only installs where index.html answers 200.
+    allowLegacyIndex = version === 'v3';
     await page.goto(base);
     await waitForCache(page);
-    const entries = await cacheEntries(page, legacyVersion);
+    const entries = await cacheEntries(page, version);
     assert.equal(entries.length, 103);
-    assert.equal(entries.includes('/index.html'), legacyVersion === 'v3');
-    assert.equal(entries.includes('/'), legacyVersion !== 'v3');
-    if (legacyDist) assert.equal(await cachedText(page, legacyVersion, '/game.js'),
-      await readFile(legacyDist + '/game.js', 'utf8'), 'legacy build is installed');
+    assert.equal(entries.includes('/index.html'), version === 'v3');
+    assert.equal(entries.includes('/'), version !== 'v3');
+    assert.ok(!entries.some(path => path.includes('star-') || path.includes('constellation')));
+    if (legacy.dist) assert.equal(await cachedText(page, version, '/game.js'),
+      await readFile(legacy.dist + '/game.js', 'utf8'), 'legacy build is installed');
     // Keep a reference to the incumbent controller so activation in this open tab is observable.
     await page.evaluate(() => {
       window.originalController = navigator.serviceWorker.controller;
       document.getElementById('public-offline-status').textContent = '等待新版本';
     });
-    servingV3 = false;
+    servingLegacy = null;
     allowLegacyIndex = false;
     await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration()).update(); });
     await waitForWorkerCondition(page, async name => navigator.serviceWorker.controller?.state === 'activated' &&
@@ -210,12 +225,13 @@ async function assertV3Upgrade() {
     await page.locator(`#board[data-puzzle-id="${round.id}"]:visible`).waitFor();
     assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).rounds.warmup, key), round);
     assert.equal(await page.locator('#sudoku-start').count(), 0);
+    assert.equal(await page.locator('#star-album-open').count(), 1, 'offline shell comes from the new cache');
     assert.equal(await page.locator(`#board [data-index="${blank}"].filled`).count(), 1);
     await page.locator('#clear:enabled').waitFor();
     await listen(port);
-    console.log(`PASS ${engine} · ${legacyVersion}→${currentVersion} takes control in an open tab at the same script URL, removes ${legacyVersion}, and resumes a synthetic v5 save offline with the current board controls; private routes and Authorization bypass the cache`);
+    console.log(`PASS ${engine} · ${version}${legacy.dist ? ' (full legacy dist)' : ''}→${currentVersion} takes control in an open tab at the same script URL, removes ${version}, and resumes a synthetic v5 save offline with the current board controls; private routes and Authorization bypass the cache`);
   } finally {
-    servingV3 = false;
+    servingLegacy = null;
     allowLegacyIndex = false;
     await context.close();
   }
@@ -411,6 +427,15 @@ try {
       finish = async () => {
         for (const index of blanks.slice(1)) await enter(index);
         await page.getByText(/过关啦！获得/).first().waitFor();
+        await page.waitForFunction(() => document.getElementById('star-card-dialog')?.open &&
+          document.querySelector('#star-card-body .star-picture')?.naturalWidth > 0);
+        assert.deepEqual(await page.evaluate(() => ({
+          css: [...document.styleSheets].some(sheet => sheet.href?.endsWith('/star-cards.css') && sheet.cssRules.length > 0),
+          js: performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname)
+            .filter(path => path === '/star-album.js' || path === '/star-view.js').sort(),
+        })), { css: true, js: ['/star-album.js', '/star-view.js'] });
+        assert.equal(Object.keys((await save()).constellations.draws).length, 1);
+        await page.locator('#star-card-close').click();
       };
     } else {
       await page.locator('#dino-two').click();
@@ -491,7 +516,7 @@ try {
   assert.deepEqual(preloadCredentials, []);
   assert.deepEqual([...offOrigin], []);
   assert.ok(![...network].some(path => /supabase|\/auth\/v1|\/rest\/v1|\/functions\/v1/i.test(path)));
-  console.log(`PASS ${engine} · 103 cached assets keyed by /, no redirected prefetch, no cross-origin or Supabase endpoints`);
+  console.log(`PASS ${engine} · 118 cached assets (103 + 15 constellation) keyed by /, no redirected prefetch, no cross-origin or Supabase endpoints`);
   if (sitesRedirect) {
     const marker = '<p id="public-offline-status"></p>';
     for (const [label, fixture] of [
@@ -505,17 +530,16 @@ try {
     }
     invalidAsset = undefined;
     assert.ok(!network.has('/redirected-style.css'));
-    if (legacyWorker) {
-      const rejected = legacyVersion === 'v3' ? 1 : 0;
-      if (rejected) {
-        servingV3 = true;
-        await assertInstallRejected('baseline v3 on Sites 307');
-        servingV3 = false;
-      }
-      assert.equal(indexRedirects, redirectsBeforeGameplay + rejected);
-      await assertV3Upgrade();
-      assert.equal(indexRedirects, redirectsBeforeGameplay + rejected);
+    const v3 = legacies.find(legacy => legacy.version === 'v3');
+    if (v3) {
+      servingLegacy = v3;
+      await assertInstallRejected('baseline v3 on Sites 307');
+      servingLegacy = null;
     }
+    const rejected = v3 ? 1 : 0;
+    assert.equal(indexRedirects, redirectsBeforeGameplay + rejected);
+    for (const legacy of legacies) await assertUpgrade(legacy);
+    assert.equal(indexRedirects, redirectsBeforeGameplay + rejected);
   }
   const cold = await newContext();
   const probe = await cold.newPage();

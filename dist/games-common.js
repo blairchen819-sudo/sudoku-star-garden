@@ -1,5 +1,13 @@
 import { DINO_CARD_POOL } from './dino-album.js';
 
+// Public-only constellation album files. Listed here rather than imported from
+// star-album.js because the private shell and Edge bundle ship games-common.js without it.
+export const PUBLIC_STAR_ASSETS = Object.freeze([
+  'star-album.js', 'star-view.js', 'star-cards.css',
+  ...['ori', 'cas', 'cru', 'uma', 'umi', 'cyg', 'lyr', 'aql', 'sco', 'tau', 'gem', 'leo']
+    .map(code => `media/constellations/constellation-${code}.webp`),
+]);
+
 export const DAILY_LIMIT = 3;
 export const OBSERVATION_LIMIT = 1;
 export const MODES = Object.freeze(['practice', 'observation']);
@@ -121,7 +129,7 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheName = cachePrefix + 'v7:' + scope;
+  const cacheName = cachePrefix + 'v8:' + scope;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
@@ -137,6 +145,7 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
     ...[...DINO_CARD_POOL.shared, ...DINO_CARD_POOL.exclusive].flatMap(id => [
       `media/dino/${id}.webp`, `media/dino/voice/${id}.mp3`,
     ]),
+    ...PUBLIC_STAR_ASSETS,
   ];
   const assets = new Set(paths.map(path => new URL(path, scope).href));
   const index = new URL('index.html', scope).href;
