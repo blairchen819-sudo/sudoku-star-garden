@@ -83,6 +83,7 @@ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/dino-cards-browser-ch
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/board-ux-browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-v11-browser-check.mjs
+STAR_UPGRADE_FROM=/tmp/live/dist PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-upgrade-snapshot.mjs   # 线上完整 dist → 本版
 ```
 
 数独换题直接可填、手填底色与「清空手填」的验收见[数独棋盘交互验收](docs/board-ux-verification.md)。

@@ -2,7 +2,7 @@
 
 基线为五款公开站 v11 提交 `efc7c4a15d8379261d33885d5e932b840c0f2e8d`。卡片、素材与实现取自已验收候选 `acf7ff2c249092598455489d42d6444a531afea9`，候选工作树只读。本单只在 `feat/edu-star-cards-v11-integration-1206` 做本地提交，没有推送、Sites 发布或访问权限变更。
 
-首次集成提交为 `7785c530d841d8d1f608fc60a29619f24423a24a`。独立评审在该提交上提出三项阻断，修复提交为 `2094207a06e3ddb2998a06949bf320ac830fb1bc`，见「独立评审修复」。复审确认这三项已通过，但又在待发补卡路径上提出两项新阻断，修复提交为 `cfc309fef671eaa714a652840b078f62b44e3a01`，见「复审修复」。之后先以 `--no-ff` 合并 Sites v12 源 `e03640d7f1f968ca7aeab5ee81619082afdf2034`（合并提交 `7b647c0abf28f62406b3a3ac9298b1120461d30a`，见「合并线上 v12」）。线上随后升到 Sites v13，于是又以 `--no-ff` 合并 v13 源 `8f305a6d20aa646c54e97c00f4c8a78c5e0042d4`，见「合并线上 v13」。当前基线为 v13，公开缓存为 v6。
+首次集成提交为 `7785c530d841d8d1f608fc60a29619f24423a24a`。独立评审在该提交上提出三项阻断，修复提交为 `2094207a06e3ddb2998a06949bf320ac830fb1bc`，见「独立评审修复」。复审确认这三项已通过，但又在待发补卡路径上提出两项新阻断，修复提交为 `cfc309fef671eaa714a652840b078f62b44e3a01`，见「复审修复」。之后先以 `--no-ff` 合并 Sites v12 源 `e03640d7f1f968ca7aeab5ee81619082afdf2034`（合并提交 `7b647c0abf28f62406b3a3ac9298b1120461d30a`，见「合并线上 v12」）。线上随后升到 Sites v13，于是又以 `--no-ff` 合并 v13 源 `8f305a6d20aa646c54e97c00f4c8a78c5e0042d4`（合并提交 `14d64fb39c80c4e37d4de135d2be9b1486851cc0`，见「合并线上 v13」）。线上再升到 Sites v14 后，以 `--no-ff` 合并 v14 源 `6240dd68cc98b863f01d49e1ce3e2f02c365adba`，见「合并线上 v14」。当前基线为 v14，公开缓存为 v7。
 
 ## 方案
 
@@ -25,7 +25,7 @@
 
 **入口与样式。** 「星座」按钮位于顶栏「贴纸册」之后。`lobby-host.js` 与 `dino-view.js` 的顶栏可见性列表加入该按钮，所以它只在数独路由显示。`style.css` 用 `#star-album-open:not([data-ready])` 隐藏未就绪的按钮，私库壳和模块加载失败时都不显示。两个星座弹窗包在 `<div class="star-dialogs">` 中。原因是 `star-cards.css` 中有 `body:has(> .constellation-ui)` 规则，原本为独立预览页设计，原候选中这条规则命中游戏页，把整页背景染成深蓝。包裹后 `star-cards.css` 仍与候选逐字节一致，页面背景恢复 v11 原色（无头断言）。顶栏不需要移植原候选的 ≤640px 断点改动，因为 v11 已在 ≤700px 改为换行布局，实测五种竖屏宽度下顶栏高度和棋盘位置与 v11 完全一致（`layout-compare.txt`）。
 
-**公开离线。** 按 [NX-01 公开入口与断网续玩](public-offline-external.md) 的规则，`games-common.js` 新增 `PUBLIC_STAR_ASSETS`（3 个模块/样式与 12 张 WebP），并入精确预取清单。合并 v13 后缓存为 v6，共 118 项：v13 的 103 项（离线壳按根地址 `/` 缓存）加 15 项星座资源（见「合并线上 v12」「合并线上 v13」）。清单直接列出卡 ID，不引入 `star-album.js`，原因同上：私库壳和 Edge 包也带 `games-common.js`。`cards.json` 和 `source/D3-CELESTIAL-LICENSE.txt` 不进预取清单，运行时不读取它们。断网时详情里的「授权说明」链接打不开，游戏、抽卡与卡面不受影响。若星座模块加载失败（只可能发生在首次联网未完成时），数独照常结算，不显示「星座」按钮。结算时写下的待发标记留在存档里，下次模块加载成功后补发。
+**公开离线。** 按 [NX-01 公开入口与断网续玩](public-offline-external.md) 的规则，`games-common.js` 新增 `PUBLIC_STAR_ASSETS`（3 个模块/样式与 12 张 WebP），并入精确预取清单。合并 v14 后缓存为 v7，共 118 项：v14 的 103 项（离线壳按根地址 `/` 缓存）加 15 项星座资源（见「合并线上 v12」「合并线上 v13」「合并线上 v14」）。清单直接列出卡 ID，不引入 `star-album.js`，原因同上：私库壳和 Edge 包也带 `games-common.js`。`cards.json` 和 `source/D3-CELESTIAL-LICENSE.txt` 不进预取清单，运行时不读取它们。断网时详情里的「授权说明」链接打不开，游戏、抽卡与卡面不受影响。若星座模块加载失败（只可能发生在首次联网未完成时），数独照常结算，不显示「星座」按钮。结算时写下的待发标记留在存档里，下次模块加载成功后补发。
 
 ## 独立评审修复
 
@@ -158,6 +158,8 @@ git diff --quiet e03640d HEAD -- private supabase dist/family.js             # 0
 
 ## 合并线上 v13
 
+本节记录 v13 合并时的状态。其后合并 v14 时，缓存再升到 v7，见「合并线上 v14」。
+
 **背景。** 线上为 Sites 第 13 版，源提交 `8f305a6d20aa646c54e97c00f4c8a78c5e0042d4`，其祖先包含 v12 `e03640d`。它只有一个提交「Sudoku board: fill on open, hand-entry colors, clear hand entries」，内容如下：
 
 - 去掉「开始这题」按钮，第一次填数才占用当天开局；被限次或暂停时显示 `#sudoku-blocked` 提示。
@@ -181,7 +183,7 @@ v12 已经在本分支上合并完成（`7b647c0`），所以在它之上直接 
   - `queueBoardAction` 第一次编辑时占用开局，以及 `sudokuBlock`/`syncSudokuAccess`。
   - 「清空手填」与批次撤销。
   - 私库多格事件。
-  
+
   `dist/index.html` 与 `dist/style.css` 相对 v13 只多出星座按钮、弹窗和未就绪隐藏规则。`dist/progress.js` 与 `private/sudoku-observation.js` 直接采用 v13，没有另外改动。
 - 本分支脚本随 v13 调整：`star-cards-v11-browser-check` 删除跨标签步骤中对已移除的 `#sudoku-start` 的点击。`star-cards-v11-regressions` 新增 `boardTools` 用例，验证星座待发期间换题、清空手填与撤销不发卡、不丢标记；模块加载后为先前那一题补发一张卡且不弹窗，之后再清空、撤销也不会多发。
 
@@ -210,6 +212,62 @@ git diff --quiet 8f305a6 HEAD -- private supabase dist/family.js dist/progress.j
 
 `public-offline-route-probe` 在两种引擎、两种形态下都得到 `star-garden-offline-v6=118`、`ready: true`。
 
+## 合并线上 v14
+
+**背景。** 线上为 Sites 第 14 版，源提交 `6240dd68cc98b863f01d49e1ce3e2f02c365adba`。它是 v13 `8f305a6` 之上的单个提交「Sudoku board: keep the completed hand-entry tint after reload」，改动如下：
+
+- 完成题的浅绿手填底色从 `.victory .cell.filled` 改挂到 `.board.complete .cell.filled`。
+- `render()` 每次按 `award` 同步 `complete` 类，`renderNoRound()` 清除它。所以刷新、切换档位和离线续玩后，完成题仍是绿底；欢呼动画只在通关当下播放。
+- 公开缓存升到 v6，清单不变。
+
+本分支（`14d64fb`）与 v14 的共同祖先是 `8f305a6`，两边缓存都叫 v6，但内容不同：v14 是 103 项，本分支是 118 项。直接沿用 v6 会让已装 v14 的设备不更新缓存，还会在同一缓存键下混装两套资源。因此在 `14d64fb` 之上 `git merge --no-ff 6240dd6`，并把缓存升到 v7。合并提交的父提交为 `14d64fb` 与 `6240dd6`。
+
+**冲突处理。**
+
+- `dist/games-common.js`：两边都把版本行改成 `v6`，Git 静默自动合并。合并后手动改为 **v7**。清单仍是 118 项：v14 的全部 103 项（含根 `''`，不含 `index.html`）加 `PUBLIC_STAR_ASSETS` 15 项，逐项存在。
+- `scripts/public-offline-browser.mjs`（唯一的文本冲突）：
+  - 保留本分支依次验证多个旧版本的设计。`PUBLIC_OFFLINE_LEGACY_DIST` 改为可以用 `:` 分隔列出多个完整旧版 dist，从旧到新排列。本次的升级链是 v3 worker、v4 worker、v13 完整 dist（v5）、v14 完整 dist（v6），依次升到 v7。
+  - 采用 v14 判断旧版是否已安装的写法：比较缓存里的 `/game.js` 与该旧版 dist 的 `game.js`，逐字节相同才算装好。同时保留「旧缓存不含星座资源」的断言。
+  - 新增一条断言：升级后断网打开的页面必须有 `#star-album-open`，确认它来自新缓存，而不是旧文档。
+  - `currentVersion` 改为 `v7`。
+- `dist/game.js`、`dist/style.css` 自动合并，相对 v14 只多出星座代码和未就绪隐藏规则。星座逻辑不依赖 `.victory` 类，所以 v14 改挂绿底不影响抽卡。v14 的 `complete` 同步与星座的以下逻辑共存：首次结算发卡、待发补发、写失败回滚、`replayPeerStar`、`boardTools` 用例所覆盖的清空/撤销/换题。
+- `dist/progress.js`、`dist/family.js`、`private/`、`supabase/`、`package.json` 与 v14 完全一致。v14 的 `scripts/board-ux-browser-check.mjs` 与 `docs/board-ux-verification.md` 直接采用。
+- 随合并更新：`tests/star-cards-v11.test.js` 断言 v7，`docs/public-offline-external.md` 补充 v6/v7 说明。
+
+**真实 v14 → v7 的同一浏览器升级。** 新增 `scripts/star-cards-upgrade-snapshot.mjs`，模拟家里已经装好线上版的设备。同一个 loopback 源站先提供完整 v14 dist（`git archive 6240dd6`），步骤如下：
+
+1. 浏览器安装 v14 并达成离线就绪（缓存只有 v6），用合成存档完成一题，确认绿底。
+2. 源站切换为候选 dist，打开中的页面检查更新。脚本轮询直到新 worker 成为控制者、注册上没有 installing/waiting，并且缓存只剩 v7，然后刷新。
+3. 确认以下几点：
+   - 已完成题仍是绿底，没有为升级前的胜局补发星座卡，存档逐字段不变。
+   - 断网后再刷新，页面仍来自 v7 缓存，绿底和存档都不变，「清空手填」保持禁用。
+   - 候选版本完成下一题时只结算一次，发一张卡。
+
+Chromium 与 WebKit 都通过。分阶段快照写在 `runs/v14-merge/upgrade-snapshot-{webkit,chromium}.json`，可读的对比在 `runs/v14-merge/upgrade-snapshot-summary.txt`。快照字段包括积分、胜场、完成记录、兑换记录、礼物、家长 PIN 与锁定状态、恐龙图鉴、限次设置、五款轮次、数独进度、星座收藏。
+
+调试时发现一点：Playwright 的 `waitForFunction` 不会等待异步谓词，返回的 Promise 会被当作真值，条件立即通过，于是刷新落在新 worker 安装中途，看到的仍是旧页面。快照脚本因此改为自己轮询，做法与 `public-offline-browser` 的 `waitForWorkerCondition` 相同。按正确条件等待后，v13→v14 与 v14→候选在两种引擎下刷新都拿到新版，Service Worker 本身没有问题（`runs/v14-merge/sw-upgrade-reload-check.txt`）。
+
+**祖先验证**（合并提交上执行）：
+
+```sh
+git merge-base --is-ancestor 6240dd68cc98b863f01d49e1ce3e2f02c365adba HEAD   # 0
+git merge-base --is-ancestor 8f305a6d20aa646c54e97c00f4c8a78c5e0042d4 HEAD   # 0
+git merge-base --is-ancestor e03640d7f1f968ca7aeab5ee81619082afdf2034 HEAD   # 0
+git merge-base --is-ancestor cfc309fef671eaa714a652840b078f62b44e3a01 HEAD   # 0
+git merge-base --is-ancestor 14d64fb39c80c4e37d4de135d2be9b1486851cc0 HEAD   # 0
+git diff --quiet 6240dd6 HEAD -- private supabase dist/family.js dist/progress.js package.json   # 0（无差异）
+```
+
+**昆虫跨标签续玩（`unsafe_resume`）。** 此前并发初跑时，`insect-light` 的跨标签步骤偶尔报「上一局无法安全恢复」。这次在串行的 `public-offline` WebKit `--sites-307` 中又出现一次。为判断是否由本单引入，候选与 v14 基线（`/tmp` 克隆检出 `6240dd6`）用同样次数分别跑了两个脚本，结果在 `runs/v14-merge/insect-resume/`：
+
+| 脚本与引擎 | 候选 | v14 基线 |
+| --- | --- | --- |
+| `public-offline` WebKit `--sites-307`，串行 5 次 + 并发 2 批×2 | 9/9 通过 | 8/9，并发 1 次 `unsafe_resume` |
+| `new-games-resume` Chromium，串行 5 次 + 并发 2 批×3 | 11/11 | 11/11 |
+| `new-games-resume` WebKit，串行 5 次 + 并发 2 批×3 | 串行 5/5，并发 4/6（2 次 `unsafe_resume`） | 串行 4/5，并发 2/6（共 5 次 `unsafe_resume`） |
+
+结论：v14 基线同样复现，而且次数更多，所以不是本单引入的；只在 WebKit 出现，负载越高越容易出现。`unsafe_resume` 由 `lobby-host.js` 的时钟回拨判定触发：家庭时钟发现当前墙钟早于存档里的 `wallFloor`。两个测试脚本给第二个标签装的假时钟只比第一个标签晚 1 秒起步，而昆虫游戏的计时会持续推高 `wallFloor`。一旦打开第二个标签用时超过 1 秒，就会被判为时钟回拨。这是根据代码做出的推断，没有单独插桩证实。真实浏览器的多个标签共用同一个系统时钟，不会出现这种偏差。本单不修改既有五款及其测试脚本，此项记为既有不稳定。
+
 ## 改动文件
 
 | 文件 | 改动 |
@@ -218,18 +276,19 @@ git diff --quiet 8f305a6 HEAD -- private supabase dist/family.js dist/progress.j
 | `dist/index.html` | 顶栏「星座」按钮；包裹后的图鉴与卡片弹窗 |
 | `dist/style.css` | 未就绪时隐藏「星座」按钮 |
 | `dist/lobby-host.js`、`dist/dino-view.js` | 顶栏按路由显示列表加入 `star-album-open` |
-| `dist/games-common.js` | `PUBLIC_STAR_ASSETS` 进入公开预取清单；合并 v12/v13 的根地址离线壳后缓存为 v6 |
+| `dist/games-common.js` | `PUBLIC_STAR_ASSETS` 进入公开预取清单；合并 v12–v14 的根地址离线壳后缓存为 v7 |
 | `dist/family.js` | 未改动（理由见上文） |
 | `dist/star-album.js`、`dist/star-cards.css`、`dist/media/constellations/*`、`dist/source/D3-CELESTIAL-LICENSE.txt` | 与候选逐字节一致 |
 | `dist/star-view.js` | 仅 `renderGrid` 改为卡片节点建一次、原地更新（与候选的差异见上文） |
 | `tests/star-album.test.js` | 候选单测；两项旧档用例改为 v11 语义（首张卡时写入收藏） |
 | `tests/star-cards-v11.test.js` | 素材 sha256（`star-view.js` 单列 v11 值）、预取清单、私库/Edge 隔离、导出/导入/账号同步/事件契约不外传、v11 旧档升级只多星座字段、待发标记随存档保留且被抽卡消费 |
 | `scripts/star-cards-v11-browser-check.mjs` | 本单 WebKit 竖屏触控走查（见下文） |
-| `scripts/star-cards-v11-regressions.mjs` | 独立评审三项阻断的 WebKit 回归（startup / quota / focus） |
+| `scripts/star-cards-v11-regressions.mjs` | 评审、复审与 v13 共存的 WebKit 回归（startup / pendingPeer / pendingRead / boardTools / quota / focus） |
+| `scripts/star-cards-upgrade-snapshot.mjs` | 同一浏览器先装线上完整 dist 并离线就绪，再换候选：接管、旧缓存退役、存档分阶段快照对比（见「合并线上 v14」） |
 | `scripts/star-cards-browser-check.mjs` | 候选脚本；改为直接进入 `#sudoku` |
 | `scripts/star-dialog.mjs` | 与候选逐字节一致 |
 | `scripts/browser-check.mjs`、`scripts/dino-browser-check.mjs` | 并入候选的抽卡弹窗关闭钩子 |
-| `scripts/public-offline-browser.mjs` | 合并 v12/v13 的根地址、307 与棋盘断言；缓存 v6、118 项、12 张星座图；断网完成数独时断言抽卡弹窗、卡面、星座 CSS/JS 可用；v3/v4/v5（完整旧 dist）→v6 升级 |
+| `scripts/public-offline-browser.mjs` | 合并 v12–v14 的根地址、307 与棋盘断言；缓存 v7、118 项、12 张星座图；断网完成数独时断言抽卡弹窗、卡面、星座 CSS/JS 可用；v3/v4 worker 与 v5/v6 完整旧 dist→v7 升级，升级后断网页面来自新缓存 |
 | `scripts/public-offline-route-probe.mjs` | 两种路由形态下的公开离线就绪探针 |
 | `README.md`、`docs/public-offline-external.md` | 玩法说明、复跑命令、缓存版本记录 |
 
@@ -262,42 +321,48 @@ git diff --quiet 8f305a6 HEAD -- private supabase dist/family.js dist/progress.j
 
 证据保存在 `output/evidence/star-cards-v11/`。该目录只在本机生成，已被 gitignore。
 
-`npm test`：128 项，121 通过，7 跳过，0 失败（`npm-test.txt`）。7 项跳过都需要一次性本地 PostgreSQL 集群，与 v11 基线相同（基线 109 项，102 通过，7 跳过）。
+`npm test`：128 项，121 通过，7 跳过，0 失败（`npm-test.txt`，合并 v14 后的副本在 `runs/v14-merge/npm-test.txt`）。7 项跳过都需要一次性本地 PostgreSQL 集群，与 v11 基线相同（基线 109 项，102 通过，7 跳过）。
 
-复跑分四批，每批汇总在 `runs/` 下：
+复跑分五批，每批汇总在 `runs/` 下：
 
 - 评审修复后：`runs/summary-fix.txt`。
 - 复审修复后：`runs/summary-reaudit.txt`。复审修复只改了 `game.js` 的补发路径，复跑了 `npm test`、`star-cards-v11-regressions`、`star-cards-v11-browser-check`、`public-offline-browser` 双引擎与 `lobby-browser-check`，全部通过。
 - 合并 v12 后：`runs/summary-v12-merge.txt`。
-- 合并 v13 后：`runs/v13-merge/summary.txt` 与各脚本日志，下表即这一批的结果。
+- 合并 v13 后：`runs/v13-merge/summary.txt`。
+- 合并 v14 后：`runs/v14-merge/summary.txt` 与各脚本日志，下表即这一批的结果。
 
 无头浏览器脚本用 Playwright 1.57 全局安装（WebKit 26.4，私库脚本用 Chromium），只连 loopback 源站与内存 SQLite 私库，不连 Supabase。
 
 - 合并前的对照组：`/tmp` 下的 v11 基线克隆，日志在 `runs/v11-baseline/`。
-- 合并后的对照组：同一克隆检出 v13 `8f305a6`。五款旧红灯脚本两侧都以各自的 loopback 静态源（127.0.0.1:8801 与 8802）运行，日志与汇总在 `runs/legacy-v13/`。合并 v12 时的对照在 `runs/legacy-v12/`。
+- 合并后的对照组：同一克隆检出 v14 `6240dd6`。旧红灯脚本两侧都以各自的 loopback 静态源（127.0.0.1:8801 与 8802）运行，日志与汇总在 `runs/v14-merge/legacy-v14/`。合并 v12、v13 时的对照在 `runs/legacy-v12/`、`runs/legacy-v13/`。
 
-| 脚本 | 合并 v13 后 | 对照基线 | 结论 |
+| 脚本 | 合并 v14 后 | 对照基线 | 结论 |
 | --- | --- | --- | --- |
-| `star-cards-v11-browser-check` | 通过 | 不适用 | 本单；删除已移除的 `#sudoku-start` 点击后通过 |
-| `star-cards-v11-regressions` | 六项通过，含新增 `boardTools` | 不适用 | 评审、复审修复与 v13 共存 |
+| `star-cards-v11-browser-check`（WebKit 模拟 iPad/手机竖屏触控，非真机） | 通过 | 不适用 | 本单 |
+| `star-cards-v11-regressions` | 六项通过（startup、pendingPeer、pendingRead、boardTools、quota、focus） | 不适用 | 评审、复审修复与 v13/v14 共存 |
 | `star-cards-browser-check`（候选） | 通过 | 不适用 | 本单 |
-| `board-ux-browser-check`（v13） | 通过 | v13 通过 | v13 棋盘修复在合并后保持 |
-| `board-ux-private-browser`（v13） | 通过 | v13 通过 | 私库多格事件无回归 |
-| `public-offline-browser` Chromium / WebKit × 静态 200 / `--sites-307` | 四组通过；307 组含 v3、v4、v5（完整 v13 dist）→v6 升级 | v13 通过 | 无回归，另验离线星座卡图/CSS/JS 与 v13 棋盘断言 |
-| `public-offline-route-probe` Chromium / WebKit | 两种形态都就绪，v6=118 | v11 在 307 下不就绪 | v12 修复保持 |
+| `star-cards-upgrade-snapshot` Chromium / WebKit | 通过 | 不适用 | 真实 v14 完整 dist（v6）→v7：接管、v6 退役、绿底与存档不变（含断网刷新）、不补发旧胜局、下一题只发一张卡 |
+| `board-ux-browser-check`（v14） | 通过 | v14 通过 | 热身 4×4、6×6、9×9 三档棋盘；完成题刷新与切档后仍是绿底；积分只记一次；欢呼不重播；完成后「清空手填」禁用 |
+| `board-ux-private-browser`（v13/v14） | 通过 | v14 通过 | 私库多格事件无回归 |
+| `public-offline-browser` Chromium / WebKit × 静态 200 / `--sites-307` | 四组通过；307 组含 v3、v4 worker 和 v5、v6 完整 dist→v7 升级 | v14 通过 | 无回归；另验离线星座卡图/CSS/JS、升级后断网页面来自新缓存。WebKit 307 在串行套件中首跑因昆虫 `unsafe_resume` 失败一次，同一命令随后 9/9 通过（见「合并线上 v14」） |
+| `public-offline-route-probe` Chromium / WebKit | 两种形态都就绪，v7=118 | v11 在 307 下不就绪 | v12 修复保持 |
 | `lobby-browser-check` | 通过 | 通过 | 无回归 |
 | `new-games-browser-check` | 通过 | 通过 | 无回归 |
-| `new-games-resume-browser` Chromium / WebKit | 通过 | 通过 | 无回归 |
+| `new-games-resume-browser` Chromium / WebKit | 套件中通过；WebKit 并发下偶发 `unsafe_resume` | v14 同样偶发且更多 | 既有不稳定，未恶化 |
 | `private-browser-check` | 通过 | 通过 | 私库壳无回归 |
 | `private-offline-resume-browser`（Chromium / WebKit） | 通过 | 通过 | 私库离线无回归 |
 | `private-first-sync-browser` | 通过 | 通过 | 无回归 |
 | `account-sync-browser`（SQLite） | 通过 | 通过 | 无回归 |
-| `browser-check` | 失败：等待可见 `#board` | v13 同一步失败 | 既有，未恶化；行号差 1 来自并入的抽卡弹窗关闭钩子 |
-| `dino-browser-check` | 失败：点击 `#new` | v13 同一步失败 | 既有，未恶化；行号差 1，原因同上 |
-| `dino-cards-browser-check` | 失败：第 37 行点击 `#choose-dino` | v13 同一行失败 | 既有，未恶化 |
-| `dino-voice-rules-browser-check` | 失败：第 142 行点击 `#choose-dino` | v13 同一行失败 | 既有，未恶化 |
-| `private-fix-browser` | 本次通过 | v13 本次在第 265 行断言失败 | 既有、不稳定（合并 v12 时多在第 94 行超时），未恶化 |
-| `private-closeout-browser` | 失败：第 340 行 | v13 同一行失败 | 既有，未恶化 |
+| `browser-check` | 失败：等待可见 `#board` | v14 同一步失败 | 既有，未恶化；行号差 1 来自并入的抽卡弹窗关闭钩子 |
+| `dino-browser-check` | 失败：点击 `#new` | v14 同一步失败 | 既有，未恶化；行号差 1，原因同上 |
+| `dino-cards-browser-check` | 失败：第 37 行点击 `#choose-dino` | v14 同一行失败 | 既有，未恶化 |
+| `dino-voice-rules-browser-check` | 失败：第 142 行点击 `#choose-dino` | v14 同一行失败 | 既有，未恶化 |
+| `private-fix-browser` | 失败：第 94 行 `waitForFunction` 超时 | v14 同一行失败 | 既有、不稳定（合并 v13 时一侧偶然通过），未恶化 |
+| `private-closeout-browser` | 失败：第 340 行 | v14 同一行失败 | 既有，未恶化 |
+
+**公开请求边界。** 以下脚本都断言只请求同源静态资源，没有跨源、私库、账号或 Supabase 路径：`public-offline-browser`、`star-cards-v11-browser-check`、`star-cards-upgrade-snapshot`、`board-ux-browser-check`。星座字段不进入导出、私库与账号同步，由 `tests/star-cards-v11.test.js` 断言（见下文）。
+
+**素材。** 12 张星座 WebP 与 `cards.json` 和候选 `acf7ff2c` 逐字节一致（`runs/v14-merge/assets-vs-acf7ff2c.txt`）。
 
 `star-cards-v11-browser-check` 用 WebKit 竖屏触控视口（834×1194 与 390×844），只用合成存档，依次验证：
 
@@ -339,20 +404,21 @@ git diff --quiet 8f305a6 HEAD -- private supabase dist/family.js dist/progress.j
 
 线上 `/` 是根入口，`/index.html` 返回 307 到 `/`。本单的资源引用全部相对文档基址（`./star-album.js`、`./media/constellations/...`），不依赖 `/index.html` 路径，无头脚本按 307 形态验证通过。
 
-`public-offline-route-probe.mjs`（`route-offline-probe.txt`）曾发现一个 v11 既有问题：公开 Service Worker 安装时以 `redirect: 'error'` 预取 `index.html`，线上 307 形态下安装失败，不会出现「离线游戏文件已就绪」。线上 v12 已修复这个问题，改为按根地址 `/` 缓存离线壳。合并 v12 后，Chromium 与 WebKit 在两种形态下都就绪，没有向 `/index.html` 发出预取请求（`route-offline-probe-v12-merge.txt`）。合并 v13 后复跑结果相同，缓存为 `star-garden-offline-v6=118`（`runs/v13-merge/public-offline-route-probe-*.log`）。这一结论来自 loopback 模拟，发布后仍需在正式站核对。
+`public-offline-route-probe.mjs`（`route-offline-probe.txt`）曾发现一个 v11 既有问题：公开 Service Worker 安装时以 `redirect: 'error'` 预取 `index.html`，线上 307 形态下安装失败，不会出现「离线游戏文件已就绪」。线上 v12 已修复这个问题，改为按根地址 `/` 缓存离线壳。合并 v12 后，Chromium 与 WebKit 在两种形态下都就绪，没有向 `/index.html` 发出预取请求（`route-offline-probe-v12-merge.txt`）。合并 v13、v14 后复跑结果相同，合并 v14 后缓存为 `star-garden-offline-v7=118`（`runs/v14-merge/public-offline-route-probe-*.log`）。这一结论来自 loopback 模拟，发布后仍需在正式站核对。
 
 ## 五款集成影响与独立故障
 
-本单对五款的影响仅限于以下几点：数独结算后多写一个收藏字段并弹出卡片；数独路由顶栏多一个按钮；公开缓存在 v13 的 v5 之上升到 v6，多 15 项。大厅、其余四款、限次、家长锁、观察样本、私库壳、账号同步、Edge 代码路径，以及 v13 的棋盘交互，都没有被本单改动，复跑结果见上表。
+本单对五款的影响仅限于以下几点：数独结算后多写一个收藏字段并弹出卡片；数独路由顶栏多一个按钮；公开缓存在 v14 的 v6 之上升到 v7，多 15 项。大厅、其余四款、限次、家长锁、观察样本、私库壳、账号同步、Edge 代码路径，以及 v13/v14 的棋盘交互与完成题绿底，都没有被本单改动，复跑结果见上表。
 
-下列为既有故障，本单不修。合并 v13 后复核，前 5 项在 v13 上同样存在，合并后没有恶化：
+下列为既有故障，本单不修。合并 v14 后复核，前 5 项与第 7 项在 v14 上同样存在，合并后没有恶化：
 
 1. `browser-check`：起步等待可见 `#board`，但现版默认先进入大厅。
 2. `dino-browser-check`：`#new` 不可见，原因同为大厅门控。
 3. `dino-cards-browser-check`、`dino-voice-rules-browser-check`：点击已被大厅取代、处于隐藏状态的 `#choose-dino`。
-4. `private-fix-browser`：结果不稳定，曾在第 94 行 `waitForFunction` 超时，v13 基线这次在第 265 行断言失败，偶尔通过。
+4. `private-fix-browser`：结果不稳定，多在第 94 行 `waitForFunction` 超时，偶尔在第 265 行断言失败或通过。
 5. `private-closeout-browser`：第 340 行期望迁移后的家长 PIN，实际为 `pin: null`。
 6. ~~公开离线在线上 `/index.html` 307 形态下无法就绪~~：已由 v12 修复，合并后验证通过（见「路由形态」）。
+7. 昆虫跨标签续玩在 WebKit 下偶发 `unsafe_resume`（`public-offline-browser`、`new-games-resume-browser`）：测试脚本里两个标签的假时钟只相差 1 秒，并发负载下更容易出现，v14 基线复现次数更多（见「合并线上 v14」）。
 
 前 3 项是脚本过时；`browser-check` 与 `dino-browser-check` 已并入抽卡弹窗关闭钩子，脚本修好后不会被星座弹窗卡住。
 
@@ -382,6 +448,7 @@ git diff --quiet 8f305a6 HEAD -- private supabase dist/family.js dist/progress.j
    - `public-offline-route-probe`
    - `star-cards-v11-browser-check`
    - `star-cards-v11-regressions`
+   - `star-cards-upgrade-snapshot`
 
 ## 本地测试入口（仅 loopback）
 
@@ -395,14 +462,17 @@ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-v11-regres
 SUDOKU_URL=http://127.0.0.1:8799/ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-browser-check.mjs
 git show efc7c4a:dist/games-common.js > /tmp/worker-v3.js   # v11 worker
 git show e03640d:dist/games-common.js > /tmp/worker-v4.js   # v12 worker
-mkdir -p /tmp/live-v13 && git archive 8f305a6 dist | tar -x -C /tmp/live-v13   # 线上 v13 完整 dist（缓存 v5）
+mkdir -p /tmp/live-v13 && git archive 8f305a6 dist | tar -x -C /tmp/live-v13   # v13 完整 dist（缓存 v5）
+mkdir -p /tmp/live-v14 && git archive 6240dd6 dist | tar -x -C /tmp/live-v14   # 线上 v14 完整 dist（缓存 v6）
 SUDOKU_URL=http://127.0.0.1:8799/ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/board-ux-browser-check.mjs
 for engine in chromium webkit; do
   PUBLIC_OFFLINE_BROWSER=$engine PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-browser.mjs
   PUBLIC_OFFLINE_BROWSER=$engine PUBLIC_OFFLINE_V3_WORKER=/tmp/worker-v3.js PUBLIC_OFFLINE_V4_WORKER=/tmp/worker-v4.js \
-    PUBLIC_OFFLINE_LEGACY_DIST=/tmp/live-v13/dist \
+    PUBLIC_OFFLINE_LEGACY_DIST=/tmp/live-v13/dist:/tmp/live-v14/dist \
     PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-browser.mjs --sites-307
   PUBLIC_OFFLINE_BROWSER=$engine PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-route-probe.mjs
+  STAR_SNAPSHOT_BROWSER=$engine STAR_UPGRADE_FROM=/tmp/live-v14/dist \
+    PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-upgrade-snapshot.mjs
 done
 ```
 
@@ -410,17 +480,17 @@ done
 
 ## 在服基线变更时的再验条件
 
-本分支已合并线上 v13（`8f305a6`，其祖先含 v12 `e03640d`）。v14 及以后改动下列文件或行为时，需复跑对应项目。在服基线再前进时，同样以 `--no-ff` 合并（不 rebase），并在合并提交上复核祖先关系与受保护路径无差异：
+本分支已合并线上 v14（`6240dd6`，其祖先含 v13 `8f305a6` 与 v12 `e03640d`）。v15 及以后改动下列文件或行为时，需复跑对应项目。在服基线再前进时，同样以 `--no-ff` 合并（不 rebase），并在合并提交上复核祖先关系与受保护路径无差异：
 
 ```sh
 git merge-base --is-ancestor <在服源> HEAD
-git merge-base --is-ancestor 8f305a6d20aa646c54e97c00f4c8a78c5e0042d4 HEAD
+git merge-base --is-ancestor 6240dd68cc98b863f01d49e1ce3e2f02c365adba HEAD
 git merge-base --is-ancestor cfc309fef671eaa714a652840b078f62b44e3a01 HEAD
-git diff --quiet <在服源> HEAD -- private supabase dist/family.js dist/progress.js
+git diff --quiet <在服源> HEAD -- private supabase dist/family.js dist/progress.js package.json
 ```
 
-- **公开 Service Worker 清单或版本**（`dist/games-common.js`）：新版本必须高于线上现值（当前线上 v5，本分支 v6）。若两边都改了版本行，Git 可能不报冲突，需要手动核对。清单需保留根地址 `''`，不得重新加入 `index.html`，并保留全部 `PUBLIC_STAR_ASSETS`。同步更新 `public-offline-browser.mjs` 中的 `currentVersion` 与 `assertCanonicalCache` 项数，以及 `tests/star-cards-v11.test.js` 中的版本断言。复跑：`npm test`；`public-offline-browser` 双引擎 × 静态 200 与 `--sites-307`，并用 `PUBLIC_OFFLINE_LEGACY_DIST` 指向当时线上的完整 dist 验证升级；`public-offline-route-probe` 双引擎。
-- **数独棋盘交互**（v13 的首次填数占用开局、清空手填、撤销批次、限次提示）：`board-ux-browser-check`、`board-ux-private-browser`、`star-cards-v11-regressions` 的 `boardTools`、`star-cards-v11-browser-check`。若开局重新需要显式按钮，`star-cards-v11-browser-check` 的跨标签步骤需要重新加上点击。
+- **公开 Service Worker 清单或版本**（`dist/games-common.js`）：新版本必须高于线上现值（当前线上 v6，本分支 v7）。v13 与 v14 两次合并时，两边都把版本行改成同一个值，Git 都没有报冲突，所以每次合并后都要手动核对并上调。清单需保留根地址 `''`，不得重新加入 `index.html`，并保留全部 `PUBLIC_STAR_ASSETS`。同步更新 `public-offline-browser.mjs` 中的 `currentVersion` 与 `assertCanonicalCache` 项数，以及 `tests/star-cards-v11.test.js` 中的版本断言。复跑：`npm test`；`public-offline-browser` 双引擎 × 静态 200 与 `--sites-307`，并在 `PUBLIC_OFFLINE_LEGACY_DIST` 末尾追加当时线上的完整 dist 验证升级；`public-offline-route-probe` 双引擎；`star-cards-upgrade-snapshot` 双引擎，`STAR_UPGRADE_FROM` 指向当时线上的完整 dist。
+- **数独棋盘交互**（v13 的首次填数占用开局、清空手填、撤销批次、限次提示；v14 的完成题绿底挂在 `board.complete`）：`board-ux-browser-check`、`board-ux-private-browser`、`star-cards-v11-regressions` 的 `boardTools`、`star-cards-v11-browser-check`、`star-cards-upgrade-snapshot`（升级与断网刷新后的绿底）。若开局重新需要显式按钮，`star-cards-v11-browser-check` 的跨标签步骤需要重新加上点击。
 - **根路由形态**（Sites 对 `/`、`/index.html` 或其他别名的处理变化）：`public-offline-browser --sites-307` 的服务器分支需要跟着调整；复跑 `public-offline-route-probe`、`star-cards-v11-browser-check` 第 1 步、`public-offline-browser` 双引擎。
 - **`dist/game.js` 的结算或启动顺序**：复跑 `star-cards-v11-regressions` 全部六项、`star-cards-v11-browser-check`，以及 `public-offline-browser` 双引擎（离线完成数独时的弹卡、星座 CSS/JS 断言）。
 

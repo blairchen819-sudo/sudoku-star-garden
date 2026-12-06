@@ -291,6 +291,7 @@ function renderNoRound(message) {
   for (const id of ['undo', 'erase', 'clear', 'notes', 'check']) get(id).disabled = true;
   get('new').classList.remove('primary');
   document.body.classList.remove('victory');
+  board.classList.remove('complete');
   renderLevelChoice(LEVELS[game.level].size);
   syncSudokuAccess();
   say(message);
@@ -424,6 +425,7 @@ function render() {
   get('undo').disabled = Boolean(award) || !undo.length;
   get('erase').disabled = locked || (!values[selected] && !marks[selected]);
   get('clear').disabled = Boolean(award) || !handEntries(activeRound(), clues).length;
+  board.classList.toggle('complete', Boolean(award));
   get('notes').disabled = Boolean(award);
   get('notes').setAttribute('aria-pressed', String(pencil));
   get('check').disabled = Boolean(award);

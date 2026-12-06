@@ -241,6 +241,26 @@ try {
   assert.deepEqual(completions(reloaded), completions(won), 'no repeated settlement');
   assert.equal(reloaded.score, won.score);
   assert.equal((await sudokuRows(tab)).length, 3);
+  if (await tab.locator('#sudoku').isHidden()) await tap(tab.locator('#lobby a[href="#sudoku"]'));
+  await tab.locator(`#board[data-puzzle-id="${resumed.id}"]:visible`).waitFor();
+  const afterReload = await tab.evaluate(() => ({
+    tints: [...document.querySelectorAll('#board .cell.filled')].map(node => getComputedStyle(node).backgroundColor),
+    victory: document.body.classList.contains('victory'),
+    cheering: document.getAnimations().some(animation => animation.animationName === 'cheer'),
+    clear: document.getElementById('clear').disabled,
+  }));
+  assert.ok(afterReload.tints.length > 0 && afterReload.tints.every(tint => tint === 'rgb(220, 243, 223)'), 'completed tint survives reload');
+  assert.deepEqual([afterReload.victory, afterReload.cheering, afterReload.clear], [false, false, true], 'reload does not replay the cheer or allow clearing');
+  await tab.locator('#modes button', { hasText: '6×6' }).click();
+  await tab.locator('#modes button', { hasText: '热身' }).click();
+  await tab.locator(`#board[data-puzzle-id="${resumed.id}"]:visible`).waitFor();
+  assert.equal(await tab.locator('#board .cell.filled').first().evaluate(node => getComputedStyle(node).backgroundColor),
+    'rgb(220, 243, 223)', 'completed tint survives switching tiers');
+  assert.equal((await save(tab)).score, won.score);
+  await tab.locator('#modes button', { hasText: '6×6' }).click();
+  assert.equal(await tab.locator('#board .cell.filled').count() === 0 ||
+    await tab.locator('#board .cell.filled').first().evaluate(node => getComputedStyle(node).backgroundColor) !== 'rgb(220, 243, 223)', true,
+  'unfinished board does not inherit the completed tint');
   evidence.completion = { id: resumed.id, score: won.score };
   await ipad.close();
   console.log('PASS iPad touch · lobby five entries · board fillable on open and after replace · one start per board across reload/tab/tier switch · limit notice instead of blank board · given/hand/empty colors · clear + single undo · completion settles once');

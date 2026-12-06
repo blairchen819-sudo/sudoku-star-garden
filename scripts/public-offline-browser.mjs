@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { delimiter } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { newGame, newRound } from '../dist/progress.js';
 import { puzzleFor } from '../dist/puzzles.js';
@@ -11,17 +12,18 @@ const playwright = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.env.PUBLIC_OFFLINE_BROWSER || 'chromium';
 const sitesRedirect = process.argv.includes('--sites-307');
 // Releases already installed in browsers, each upgraded in turn: v11 caches index.html under v3,
-// v12 caches / under v4, live v13 caches / under v5. A legacy dist serves every public asset from
-// that release; a legacy worker swaps only the worker script.
+// v12 caches / under v4, v13 caches / under v5, live v14 caches / under v6. A legacy dist serves
+// every public asset from that release; a legacy worker swaps only the worker script.
+// PUBLIC_OFFLINE_LEGACY_DIST lists full dists separated by ':', oldest first.
 const legacies = await Promise.all([
   process.env.PUBLIC_OFFLINE_V3_WORKER && { worker: process.env.PUBLIC_OFFLINE_V3_WORKER },
   process.env.PUBLIC_OFFLINE_V4_WORKER && { worker: process.env.PUBLIC_OFFLINE_V4_WORKER },
-  process.env.PUBLIC_OFFLINE_LEGACY_DIST && { dist: process.env.PUBLIC_OFFLINE_LEGACY_DIST },
+  ...(process.env.PUBLIC_OFFLINE_LEGACY_DIST?.split(delimiter).filter(Boolean) ?? []).map(dist => ({ dist })),
 ].filter(Boolean).map(async ({ worker, dist }) => {
   const script = await readFile(worker ?? dist + '/games-common.js');
   return { dist, script, version: /cachePrefix \+ '(v\d+):'/.exec(script.toString())[1] };
 }));
-const currentVersion = 'v6';
+const currentVersion = 'v7';
 let servingLegacy = null;
 let allowLegacyIndex = false;
 let invalidAsset;
@@ -93,6 +95,11 @@ async function cacheEntries(page, version) {
     const cache = await caches.open(name);
     return (await cache.keys()).map(request => new URL(request.url).pathname).sort();
   }, `star-garden-offline-${version}:${base}`);
+}
+
+async function cachedText(page, version, path) {
+  return page.evaluate(async ([name, path]) => (await (await caches.open(name)).match(path))?.text(),
+    [`star-garden-offline-${version}:${base}`, path]);
 }
 
 async function assertCanonicalCache(page) {
@@ -186,7 +193,8 @@ async function assertUpgrade(legacy) {
     assert.equal(entries.includes('/index.html'), version === 'v3');
     assert.equal(entries.includes('/'), version !== 'v3');
     assert.ok(!entries.some(path => path.includes('star-') || path.includes('constellation')));
-    if (legacy.dist) assert.equal(await page.locator('#star-album-open').count(), 0, 'legacy build is installed');
+    if (legacy.dist) assert.equal(await cachedText(page, version, '/game.js'),
+      await readFile(legacy.dist + '/game.js', 'utf8'), 'legacy build is installed');
     // Keep a reference to the incumbent controller so activation in this open tab is observable.
     await page.evaluate(() => {
       window.originalController = navigator.serviceWorker.controller;
@@ -217,6 +225,7 @@ async function assertUpgrade(legacy) {
     await page.locator(`#board[data-puzzle-id="${round.id}"]:visible`).waitFor();
     assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).rounds.warmup, key), round);
     assert.equal(await page.locator('#sudoku-start').count(), 0);
+    assert.equal(await page.locator('#star-album-open').count(), 1, 'offline shell comes from the new cache');
     assert.equal(await page.locator(`#board [data-index="${blank}"].filled`).count(), 1);
     await page.locator('#clear:enabled').waitFor();
     await listen(port);
