@@ -1,15 +1,15 @@
 export const STAR_LEDGER_KEY = 'star-results';
 
 function emptyLedger() {
-  return { draws: {}, counts: {}, last: null, pending: [] };
+  return { draws: {}, counts: {}, last: null, pending: [], intents: {}, legacyWitnesses: {} };
 }
 
 // Stored in the existing version-1 object store, under a key v18 never writes.
-export function transactStarLedger(connection, update) {
-  if (!connection) return Promise.resolve(null);
+export function transactStarLedger(connection, update, heldTransaction = null) {
+  if (!connection && !heldTransaction) return Promise.resolve(null);
   return new Promise(resolve => {
     try {
-      const transaction = connection.transaction('writes', 'readwrite');
+      const transaction = heldTransaction ?? connection.transaction('writes', 'readwrite');
       const store = transaction.objectStore('writes');
       const request = store.get(STAR_LEDGER_KEY);
       let result;
@@ -30,8 +30,40 @@ export function transactStarLedger(connection, update) {
   });
 }
 
-// Each transition runs inside the readwrite transaction. A pending entry means
-// the Sudoku award had already been saved but could not yet be settled.
+// Preserve a qualified v18 draw observed in a storage event even if a stale
+// current tab subsequently writes a save that lacks that historical draw.
+export function recordLegacyWitnesses(previous, witnesses) {
+  const fresh = [...witnesses].filter(([id]) =>
+    !Object.hasOwn(previous.draws, id) && !Object.hasOwn(previous.legacyWitnesses ?? {}, id));
+  if (!fresh.length) return previous;
+  return { ...previous, legacyWitnesses: { ...previous.legacyWitnesses, ...Object.fromEntries(fresh) } };
+}
+
+// On the Web Locks path the same exclusive lock protects this commit and the
+// subsequent score save. This also lets the IndexedDB lock path reuse its active transaction.
+export function registerStarIntent(previous, intent) {
+  const { roundId } = intent;
+  if (Object.hasOwn(previous.draws, roundId) || Object.hasOwn(previous.intents ?? {}, roundId)) {
+    return { ledger: previous };
+  }
+  return { ledger: { ...previous, intents: { ...previous.intents, [roundId]: intent } } };
+}
+
+// A preview intent has to be corroborated by the saved score before becoming pending.
+// Keep the intent separate from pending until verification. Older pending arrays still load.
+export function reconcileStarIntents(previous, hasAward, canDiscard) {
+  const pending = new Set(previous.pending);
+  const intents = { ...previous.intents };
+  let changed = false;
+  for (const [id, intent] of Object.entries(intents)) {
+    if (hasAward(id)) pending.add(id);
+    else if (!canDiscard(intent)) continue;
+    delete intents[id];
+    changed = true;
+  }
+  return changed ? { ...previous, pending: [...pending], intents } : previous;
+}
+
 export function updateStarLedger(previous, roundIds, makeDraw) {
   const pending = [...new Set([...previous.pending, ...roundIds])]
     .filter(id => !Object.hasOwn(previous.draws, id));
@@ -43,17 +75,25 @@ export function updateStarLedger(previous, roundIds, makeDraw) {
     return { ledger: unchanged ? previous : { ...previous, pending }, applied };
   }
 
-  const ledger = { ...previous, counts: { ...previous.counts }, draws: { ...previous.draws }, pending: [] };
+  const ledger = { ...previous, counts: { ...previous.counts }, draws: { ...previous.draws }, legacyWitnesses: { ...previous.legacyWitnesses }, pending: [] };
   for (const roundId of pending) {
-    const draw = { ...makeDraw(roundId, ledger), rule: 'v2' };
+    const selected = makeDraw(roundId, ledger);
+    if (!selected) {
+      ledger.pending.push(roundId);
+      continue;
+    }
+    const draw = { rule: 'v2', ...selected };
     ledger.draws[roundId] = draw;
+    delete ledger.legacyWitnesses[roundId];
     applied.set(roundId, draw);
-    if (draw.id) {
+    if (draw.id && draw.rule === 'v2') {
       ledger.counts[draw.id] = (ledger.counts[draw.id] ?? 0) + 1;
       ledger.last = { ...draw, roundId };
     }
   }
-  return { ledger, applied };
+  const unchanged = !applied.size && ledger.pending.length === previous.pending.length &&
+    ledger.pending.every((id, index) => id === previous.pending[index]);
+  return { ledger: unchanged ? previous : ledger, applied };
 }
 
 export function starLedgerProjection(ledger, pending = []) {
@@ -62,7 +102,7 @@ export function starLedgerProjection(ledger, pending = []) {
 
   // Keep the local save's display shape compatible with existing readers.
   const draws = Object.fromEntries(Object.entries(ledger.draws).map(([id, { rule, ...draw }]) =>
-    [id, draw.id ? draw : { id: null }]));
+    [id, rule === 'legacy' ? { ...draw, rule } : draw.id ? draw : { id: null }]));
   const last = ledger.last && { id: ledger.last.id, first: ledger.last.first, count: ledger.last.count,
     roundId: ledger.last.roundId };
   return { counts: ledger.counts, draws, last, ...(owed.length ? { pending: owed } : {}) };

@@ -55,7 +55,8 @@ function artwork(card, owned) {
   image.height = card.image.height;
   image.loading = 'lazy';
   image.decoding = 'async';
-  sky.append(image, chart(card));
+  sky.append(image);
+  if (card.starChart) sky.append(chart(card));
   return sky;
 }
 
@@ -80,9 +81,9 @@ function backOf(card) {
     badges.append(item);
   }
   if (badges.children.length) back.append(badges);
-  back.append(el('h3', '主星连线'), chart(card, true));
+  if (card.starChart) back.append(el('h3', '主星连线'), chart(card, true));
   const list = el('ol', null, 'star-featured');
-  for (const star of card.featuredStars) {
+  for (const star of card.featuredStars ?? []) {
     const source = STAR_DATA[star.hip];
     const item = el('li');
     const years = star.approxLightYears ?? source?.approxLightYears;
@@ -92,7 +93,7 @@ function backOf(card) {
       english('span', `About ${years} light-years`, 'star-english'));
     list.append(item);
   }
-  back.append(list);
+  if (list.children.length) back.append(list);
   const credits = el('details', null, 'star-credits');
   credits.append(el('summary', '逐卡来源'));
   const references = el('ol');
@@ -101,7 +102,7 @@ function backOf(card) {
     item.append(sourceLink(index === 0 ? 'IAU 星座表' : index === 1 ? 'IAU 星图' : new URL(url).hostname, url));
     references.append(item);
   });
-  credits.append(references, el('p', `插画：${card.image.credit}`),
+  credits.append(references, el('p', `插画：${card.image.credit ?? card.image.background}`),
     sourceLink('来源与许可', './media/constellations/credits.html'));
   back.append(credits);
   return back;
@@ -174,6 +175,16 @@ export function setupStars({ getAlbum, onOpenChange }) {
       button.dataset.state = owned ? 'owned' : 'locked';
       state.textContent = owned ? `已收集 · ${owned} 张 · 翻面` : '未解锁';
     }
+    if (detail.open && current && current.state !== 'locked') {
+      current.status = cardStatus(current.state, counts[current.card.id] ?? 0);
+      body.querySelector('.star-state').textContent = current.status;
+    }
+  }
+
+  function cardStatus(state, count) {
+    if (state === 'locked') return '未解锁';
+    if (state === 'owned') return `已收集 · ${count} 张`;
+    return count === 1 ? '新发现！ · 共 1 张' : `又抽到了 · 共 ${count} 张`;
   }
 
   function renderFace(back) {
@@ -195,11 +206,7 @@ export function setupStars({ getAlbum, onOpenChange }) {
     detailOpener = trigger;
     detail.dataset.state = state;
     const count = getAlbum()?.counts?.[card.id] || drawMeta?.count || 0;
-    const status = {
-      locked: '未解锁', owned: `已收集 · ${count} 张`,
-      drawn: drawMeta?.first ? '新发现！' : `又抽到了 · 共 ${count} 张`,
-    }[state];
-    current = { card, state, status };
+    current = { card, state, status: cardStatus(state, count) };
     renderFace(back);
     if (!detail.open) detail.showModal();
     close.focus();
@@ -237,6 +244,6 @@ export function setupStars({ getAlbum, onOpenChange }) {
 export function describeStarDraw(draw) {
   if (!draw || !STAR_CARD_BY_ID[draw.id]) return '';
   const card = STAR_CARD_BY_ID[draw.id];
-  if (draw.first) return `发现了星座卡「${card.name[ZH]}」！已收入图鉴。`;
+  if (draw.first) return `发现了星座卡「${card.name[ZH]}」！已收入图鉴，共 ${draw.count} 张。`;
   return `又抽到「${card.name[ZH]}」· 现在一共 ${draw.count} 张。`;
 }

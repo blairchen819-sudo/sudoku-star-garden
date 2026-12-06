@@ -170,23 +170,44 @@ export function combinedStarAlbum(game) {
   const legacy = normalizeStarAlbum(game.constellations);
   const current = game.constellationsV2;
   const counts = undisputedLegacyCounts(legacy, current);
-  for (const id of STAR_CARD_IDS) {
-    const count = current?.counts?.[id];
-    if (Number.isSafeInteger(count) && count > 0) counts[id] = (counts[id] ?? 0) + count;
+  const draws = { ...legacy.draws, ...current?.draws };
+  for (const draw of Object.values(current?.draws ?? {})) {
+    if (draw.id) counts[draw.id] = (counts[draw.id] ?? 0) + 1;
   }
-  return { ...legacy, counts };
+  // Repairs can remove a formerly counted draw. Derive both the current count
+  // and the discovery/duplicate label from the same effective collection.
+  for (const [roundId, draw] of Object.entries(draws)) {
+    if (!draw.id) continue;
+    const count = counts[draw.id] ?? 0;
+    draws[roundId] = { ...draw, count, first: count === 1 };
+  }
+  const awardTimes = new Map(Object.values(game.rewards?.months ?? {}).flatMap(month =>
+    month.completions.map(({ roundId, at }) => [roundId, at])));
+  const activeIntents = new Set(current?.pending);
+  const visible = Object.keys(draws).filter(id => draws[id].id && !activeIntents.has(id));
+  // Existing historical saves may have no timestamps on their old reward rows.
+  const legacyLast = legacy.last?.roundId;
+  const weightedLast = current?.last?.roundId;
+  const preferred = id => id === weightedLast ? 2 : id === legacyLast ? 1 : 0;
+  visible.sort((a, b) => (awardTimes.get(a) ?? 0) - (awardTimes.get(b) ?? 0) || preferred(a) - preferred(b));
+  const lastId = visible.at(-1);
+  return { ...legacy, counts, draws, last: lastId ? { ...draws[lastId], roundId: lastId } : null };
 }
 
 export function weightedDrawForLedger(seed, roundId, ledger, legacy) {
+  const existing = legacy.draws[roundId];
+  if (existing) return { ...existing, rule: 'legacy' };
   const id = starResultFor(seed, roundId);
   if (!id) return { id: null, first: false, count: 0 };
   const counts = undisputedLegacyCounts(legacy, ledger);
-  const duplicate = legacy.draws[roundId]?.id === id && counts[id] > 0;
-  const previous = (counts[id] ?? 0) + (ledger.counts[id] ?? 0) - Number(duplicate);
+  for (const draw of Object.values(ledger.draws)) {
+    if (draw.rule === 'legacy' && draw.id) counts[draw.id] = (counts[draw.id] ?? 0) + 1;
+  }
+  const previous = (counts[id] ?? 0) + (ledger.counts[id] ?? 0);
   return { id, first: previous === 0, count: previous + 1 };
 }
 
 export function starDrawForRound(game, roundId) {
-  const weighted = game.constellationsV2;
-  return weighted?.draws?.[roundId] ?? (weighted?.pending?.includes(roundId) ? undefined : game.constellations?.draws?.[roundId]);
+  if (game.constellationsV2?.pending?.includes(roundId)) return undefined;
+  return combinedStarAlbum(game).draws[roundId];
 }

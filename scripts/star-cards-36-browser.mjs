@@ -35,7 +35,9 @@ const server = createServer(async (req, res) => {
   const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   try {
     if (!/^[\w./-]+$/.test(file) || file.includes('..')) throw new Error('Invalid path');
-    const root = version === 'v18' || (version === 'mixed' && file === 'game.js') ? v18 : current;
+    const useOldViewBundle = version === 'mixed-view' &&
+      !['star-view.js', 'star-cards.css', 'media/constellations/catalog.js'].includes(file);
+    const root = version === 'v18' || useOldViewBundle || (version === 'mixed' && file === 'game.js') ? v18 : current;
     if (held && file === 'star-album.js') await held.promise;
     const data = await readFile(new URL(file, root));
     res.writeHead(200, { 'Content-Type': types[file.split('.').at(-1)] ?? 'application/octet-stream',
@@ -62,6 +64,7 @@ async function run() {
   await mkdir(evidence, { recursive: true });
   const browser = await { chromium, webkit }[engine].launch({ headless: true });
   const log = [];
+  const cacheName = `star-garden-offline-v11-star-deferred:${origin}/`;
   const note = text => { log.push(text); console.log(text); };
   const rarities = new Set(STAR_WEIGHTS.filter(card => card.weight === 5).map(card => card.id));
   const catalog = await loadLibrary('warmup');
@@ -179,23 +182,25 @@ async function run() {
     await negative.close();
     note('PASS C6 no award for incomplete, full wrong board, exit, or completed observation and other practice games');
 
-    // A real v18 tab holds the baseline modules in memory on the same origin and save.
+    // A real v18 window keeps its original modules. Only the candidate registers
+    // a worker, which must enumerate even this initially uncontrolled window.
     version = 'v18';
     const cross = await open(fixture(multiSeed, { historical: true, legacyPending: true }));
-    const old = await tab(cross);
+    const old = await tab(cross, { skipWorker: true });
     await ready(old);
     const pendingId = newRound('warmup', 11).id;
     const legacyExpected = legacy.starCardFor(multiSeed, pendingId);
     await hasResult(old, 'constellations', pendingId);
     assert.equal((await saved(old)).constellations.draws[pendingId].id, legacyExpected);
-    assert.equal((await saved(old)).constellations.pending, undefined);
     const historical = await saved(old);
     version = 'current';
-    held = Promise.withResolvers();
-    const newer = await tab(cross, { waitUntil: 'commit' });
+    const newer = await tab(cross);
+    await ready(newer);
+    await cacheReady(newer, cacheName);
     assert.equal((await solve(newer)).id, ids[0]);
+    await newer.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellationsV2?.pending?.includes(id),
+      { key: FAMILY_SAVE_KEY, id: ids[0] });
     const owed = await saved(newer);
-    assert.deepEqual(owed.constellationsV2, { pending: [ids[0]] });
     await old.locator('#status').getByText(/过关啦！获得/).waitFor();
     await old.getByRole('button', { name: '6×6', exact: true }).tap();
     await old.waitForFunction(key => JSON.parse(localStorage.getItem(key)).level === 'easy6', FAMILY_SAVE_KEY);
@@ -203,16 +208,12 @@ async function run() {
     await old.waitForFunction(key => JSON.parse(localStorage.getItem(key)).level === 'warmup', FAMILY_SAVE_KEY);
     assert.deepEqual((await saved(old)).constellationsV2, owed.constellationsV2);
     assert.equal((await saved(old)).constellations.draws[ids[0]], undefined);
-    held.resolve();
-    held = null;
-    await ready(newer);
-    await hasResult(newer, 'constellationsV2', ids[0]);
-    const noCard = await saved(newer);
-    assert.deepEqual(noCard.constellationsV2.draws[ids[0]], { id: null });
-    assert.equal(noCard.constellations.draws[ids[0]], undefined);
-    assert.doesNotMatch(await newer.locator('#status').innerText(), /星座/);
     assert.equal(await newer.locator('#star-card-dialog').evaluate(node => node.open), false);
-    assert.equal(noCard.score, historical.score + noCard.rounds.warmup.award);
+    assert.doesNotMatch(await newer.locator('#status').innerText(), /发现了星座卡/);
+    assert.equal(owed.score, historical.score + owed.rounds.warmup.award);
+    await old.close();
+    await hasResult(newer, 'constellationsV2', ids[0]);
+    assert.deepEqual((await saved(newer)).constellationsV2.draws[ids[0]], { id: null });
 
     const weightedId = starResultFor(multiSeed, ids[1]);
     for (const [index, roundId] of ids.slice(1, 3).entries()) {
@@ -231,63 +232,71 @@ async function run() {
     await newer.locator('#choose-lobby').click();
     await newer.locator('#lobby a[href="#sudoku"]').click();
     assert.equal(await newer.locator('#keypad button:enabled').count(), 0);
-    assert.deepEqual((await saved(newer)).constellationsV2, weightedState.constellationsV2);
-
-    const legacyTab = old;
-    assert.equal(await legacyTab.locator('#keypad button:enabled').count(), 0);
-    assert.equal((await saved(legacyTab)).score, weightedState.score);
-    await next(legacyTab, ids[3]);
-    await solve(legacyTab);
-    const legacyWrite = await saved(legacyTab);
-    assert.equal(legacyWrite.constellations.draws[ids[3]].id, legacy.starCardFor(multiSeed, ids[3]));
-    assert.deepEqual(legacyWrite.constellationsV2, weightedState.constellationsV2);
-    assert.deepEqual(legacyWrite.dino, historical.dino);
-    assert.deepEqual(legacyWrite.parent, historical.parent);
-    assert.deepEqual(legacyWrite.protection.settings, historical.protection.settings);
+    const reopened = await saved(newer);
+    assert.deepEqual(reopened.constellationsV2, weightedState.constellationsV2);
+    assert.deepEqual(reopened.dino, historical.dino);
+    assert.deepEqual(reopened.parent, historical.parent);
+    assert.deepEqual(reopened.protection.settings, historical.protection.settings);
     const redemptions = game => Object.values(game.rewards.months).flatMap(month => month.redemptions);
     assert.equal(redemptions(historical).length, 1);
-    assert.deepEqual(redemptions(legacyWrite), redemptions(historical));
-    assert.equal(legacyWrite.score, historical.score + 4 * legacyWrite.rounds.warmup.award);
-    for (const id of ids.slice(0, 3)) assert.equal(legacyWrite.constellations.draws[id], undefined);
-    version = 'mixed';
-    const mixed = await tab(cross);
-    await ready(mixed);
-    await next(mixed, ids[4]);
-    await solve(mixed);
-    await mixed.locator('#star-card-dialog[open]').waitFor();
-    const mixedWrite = await saved(mixed);
-    assert.equal(mixedWrite.constellations.draws[ids[4]].id, legacy.starCardFor(multiSeed, ids[4]));
-    assert.deepEqual(mixedWrite.constellationsV2, weightedState.constellationsV2);
-    assert.equal(mixedWrite.score, historical.score + 5 * mixedWrite.rounds.warmup.award);
+    assert.deepEqual(redemptions(reopened), redemptions(historical));
     await cross.close();
-    note('PASS C6/C7 old pending matches v18, delayed no-card, new rare card and duplicate, reopen, old/mixed writes preserve the weighted ledger and Dino');
+    // An old entry can obtain newer dynamic dependencies during a deployment.
+    // Its old draw API remains usable even when the worker is unavailable.
+    version = 'mixed';
+    for (const shape of ['mixed', 'mixed-view']) {
+      version = shape;
+      const mixed = await open(fixture(ordinarySeed, { nearWin: true }), { serviceWorkers: 'block' });
+      const mixedPage = await tab(mixed);
+      await ready(mixedPage);
+      const mixedRound = await solve(mixedPage);
+      await hasResult(mixedPage, 'constellations', mixedRound.id);
+      await face(mixedPage, 'front');
+      await mixedPage.getByRole('button', { name: '翻到背面', exact: true }).tap();
+      await face(mixedPage, 'back');
+      const mixedState = await saved(mixedPage);
+      assert.equal(mixedState.constellations.draws[mixedRound.id].id, legacy.starCardFor(ordinarySeed, mixedRound.id));
+      assert.equal(mixedState.constellationsV2, undefined);
+      await mixed.close();
+    }
+    note('PASS C6/C7 old pending, deferred no-card, rare repeat, reopen, mixed modules, Dino, parent and redemptions');
 
     version = 'v18';
-    const race = await open(fixture(noCardSeed, { nearWin: true }));
-    const racerOld = await tab(race);
+    const race = await open(fixture(ordinarySeed, { nearWin: true }));
+    const racerOld = await tab(race, { skipWorker: true });
     await ready(racerOld);
     version = 'current';
     const racerNew = await tab(race);
     await ready(racerNew);
+    await cacheReady(racerNew, cacheName);
     const [[raceCell, raceDigit]] = (await puzzle(racerNew)).entries;
     await Promise.all([racerOld, racerNew].map(page => page.locator(`#board [data-index="${raceCell}"]`).tap()));
     await Promise.all([racerOld, racerNew].map(page => page.locator('#keypad button')
       .getByText(String(raceDigit), { exact: true }).evaluate(button => button.click())));
     await Promise.all([racerOld, racerNew].map(page => page.locator('#status').getByText(/过关啦！获得/).waitFor()));
-    await racerNew.waitForFunction(({ key, id }) => {
-      const game = JSON.parse(localStorage.getItem(key));
-      return game.constellations?.draws?.[id] || game.constellationsV2?.draws?.[id];
-    }, { key: FAMILY_SAVE_KEY, id: ids[0] });
+    const whileOnline = await saved(racerNew);
+    const oldAward = whileOnline.constellations?.draws?.[ids[0]];
+    assert.equal(whileOnline.constellationsV2?.draws?.[ids[0]], undefined);
+    assert.equal(await racerNew.locator('#star-card-dialog').evaluate(node => node.open), false);
+    await racerOld.close();
+    if (!oldAward || whileOnline.constellationsV2?.pending?.includes(ids[0])) {
+      await hasResult(racerNew, 'constellationsV2', ids[0]);
+    }
     const raceState = await saved(racerNew);
     assert.equal(raceState.completed.filter(id => id === ids[0]).length, 1);
     assert.equal(raceState.score, raceState.rounds.warmup.award);
-    const oldDraw = raceState.constellations?.draws?.[ids[0]];
     const newDraw = raceState.constellationsV2?.draws?.[ids[0]];
-    assert.equal(Number(Boolean(oldDraw)) + Number(Boolean(newDraw)), 1);
-    if (newDraw) assert.deepEqual(newDraw, { id: null });
-    else assert.equal(oldDraw.id, legacy.starCardFor(noCardSeed, ids[0]));
+    const oldDraw = raceState.constellations?.draws?.[ids[0]];
+    if (oldDraw) {
+      assert.equal(oldDraw.id, legacy.starCardFor(ordinarySeed, ids[0]));
+      if (newDraw) assert.equal(newDraw.rule, 'legacy');
+    } else if (newDraw?.rule === 'legacy') {
+      assert.equal(newDraw.id, legacy.starCardFor(ordinarySeed, ids[0]));
+    } else {
+      assert.equal(newDraw.id, starResultFor(ordinarySeed, ids[0]));
+    }
     await race.close();
-    note('PASS concurrent final digit in v18 and v10 yields one award and one round result');
+    note('PASS native concurrent final digit: one score and no weighted award while v18 is online');
 
     version = 'current';
     const upgrade = await open(fixture(ordinarySeed, { historical: true, legacyPending: true }));
@@ -301,19 +310,8 @@ async function run() {
     await upgrade.close();
     note('PASS C7 candidate directly upgrades a v18 save and applies the legacy rule to the old pending card');
 
-    const alreadyCurrent = await open(fixture(ordinarySeed), { serviceWorkers: 'allow' });
-    await alreadyCurrent.addInitScript(() => {
-      sessionStorage.setItem('document-loads', Number(sessionStorage.getItem('document-loads')) + 1);
-    });
-    const firstInstall = await tab(alreadyCurrent);
-    await ready(firstInstall);
-    const newName = `star-garden-offline-v10-star-ledger:${origin}/`;
-    await cacheReady(firstInstall, newName);
-    assert.equal(await firstInstall.evaluate(() => sessionStorage.getItem('document-loads')), '1');
-    await alreadyCurrent.close();
-
     version = 'v18';
-    const offline = await open(fixture(ordinarySeed), { serviceWorkers: 'allow' });
+    const offline = await open(fixture(ordinarySeed, { nearWin: true }));
     await offline.addInitScript(() => {
       sessionStorage.setItem('document-loads', Number(sessionStorage.getItem('document-loads')) + 1);
     });
@@ -329,59 +327,64 @@ async function run() {
       await caches.open(name);
     }, sibling);
     await play.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith('/play/scope-fixture-sw.js'));
-
-    const { entries } = await puzzle(cachedOld);
-    await enter(cachedOld, ...entries[0]);
-    const [markIndex, markDigit] = entries[1];
+    const oldDino = await offline.newPage();
+    await oldDino.goto(origin + '/#dino');
+    await oldDino.locator('#dino:visible').waitFor();
+    await oldDino.locator('#dino-two').tap();
+    await oldDino.locator('#dino-play:visible').waitFor();
+    const { entries: [[markIndex, markDigit]] } = await puzzle(cachedOld);
     await cachedOld.locator('#notes').tap();
     await cachedOld.locator(`#board [data-index="${markIndex}"]`).tap();
     await cachedOld.locator('#keypad button').getByText(String(markDigit), { exact: true }).tap();
     await cachedOld.waitForFunction(({ key, index }) => JSON.parse(localStorage.getItem(key)).rounds.warmup.marks[index],
       { key: FAMILY_SAVE_KEY, index: markIndex });
-    const beforeReload = await saved(cachedOld);
-    assert.equal(beforeReload.rounds.warmup.award, 0);
-    version = 'current';
-    const reloaded = cachedOld.waitForEvent('framenavigated', frame => frame === cachedOld.mainFrame());
+    const beforeUpgrade = await saved(cachedOld);
+    await cachedOld.locator('#notes').tap();
+
     await cachedOld.evaluate(async () => {
-      const registration = await navigator.serviceWorker.getRegistration();
-      await registration.update();
+      const { V2_SAVE_KEY } = await import('./progress.js');
+      window.unlockTestWrite = Promise.withResolvers();
+      await new Promise(resolve => {
+        void navigator.locks.request(V2_SAVE_KEY, () => {
+          resolve();
+          return window.unlockTestWrite.promise;
+        });
+      });
     });
-    await reloaded;
-    await cachedOld.waitForFunction(() => Number(sessionStorage.getItem('document-loads')) >= 2);
-    await ready(cachedOld);
-    await cacheReady(cachedOld, newName, oldName);
-    assert.equal(await cachedOld.evaluate(() => sessionStorage.getItem('document-loads')), '2');
-    assert.equal(new URL(cachedOld.url()).search, '');
-    assert.equal(new URL(cachedOld.url()).hash, '#sudoku');
-    assert.equal(await play.evaluate(() => sessionStorage.getItem('document-loads')), '1');
-    assert.match(await play.evaluate(() => navigator.serviceWorker.controller.scriptURL), /\/play\/scope-fixture-sw\.js$/);
-    const afterReload = await saved(cachedOld);
-    assert.deepEqual(afterReload.rounds.warmup, beforeReload.rounds.warmup);
-    assert.deepEqual(afterReload.completed, beforeReload.completed);
-    assert.equal(afterReload.score, beforeReload.score);
-    assert.equal(afterReload.constellationsV2, undefined);
-    await cachedOld.locator('#star-album-open').tap();
-    assert.match(await cachedOld.locator('#star-album-progress').innerText(), /\/ 36/);
-    await cachedOld.locator('#star-album-close').tap();
+    await cachedOld.locator('#keypad button').getByText(String(markDigit), { exact: true }).tap();
+    assert.equal((await saved(cachedOld)).score, beforeUpgrade.score);
+    version = 'current';
+    await cachedOld.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+    await cacheReady(cachedOld, cacheName, oldName);
+    for (const p of [cachedOld, oldDino, play]) {
+      assert.equal(await p.evaluate(() => sessionStorage.getItem('document-loads')), '1');
+    }
+    assert.deepEqual((await saved(cachedOld)).rounds.warmup, beforeUpgrade.rounds.warmup);
+    await cachedOld.evaluate(() => window.unlockTestWrite.resolve());
+    await hasResult(cachedOld, 'constellations', ids[0]);
+    assert.equal((await saved(cachedOld)).score, beforeUpgrade.score + (await saved(cachedOld)).rounds.warmup.award);
+    await cachedOld.locator('#star-card-dialog[open]').waitFor();
+    assert.equal((await saved(cachedOld)).constellationsV2, undefined);
 
     const cache = await cachedOld.evaluate(async name => ({
       names: await caches.keys(), paths: (await (await caches.open(name)).keys()).map(req => new URL(req.url).pathname),
-    }), newName);
+    }), cacheName);
     assert.ok(cache.names.includes(sibling));
     assert.ok(!cache.names.includes(oldName));
     assert.deepEqual(cache.paths.filter(path => path.includes('constellations/') || /\/star-/.test(path)).sort(),
       PUBLIC_STAR_ASSETS.map(asset => '/' + asset).sort());
+    await cachedOld.close();
+    await oldDino.close();
+    const after = await tab(offline);
+    await ready(after);
     await offline.setOffline(true);
-    await cachedOld.reload();
-    await ready(cachedOld);
-    const round = await solve(cachedOld);
-    await hasResult(cachedOld, 'constellationsV2', round.id);
-    const stored = await saved(cachedOld);
-    assert.equal(stored.constellationsV2.draws[round.id].id, starResultFor(ordinarySeed, round.id));
-    assert.equal(stored.score, beforeReload.score + stored.rounds.warmup.award);
-    assert.equal(stored.constellations.draws?.[round.id], undefined);
+    await after.reload();
+    await ready(after);
+    assert.equal(await after.locator('#star-card-dialog').evaluate(node => node.open), false);
+    assert.equal((await saved(after)).constellationsV2, undefined);
+    assert.match(await play.evaluate(() => navigator.serviceWorker.controller.scriptURL), /\/play\/scope-fixture-sw\.js$/);
     await offline.close();
-    note('PASS C7 v18 → v10 worker reloads public v18 once, keeps marks and progress, skips current and family pages, supports offline settlement');
+    note('PASS C7 v18 → v11 cache update keeps old Sudoku, queued input, Dino and family in place; new page reloads offline');
 
     assert.deepEqual(issues, []);
     // Static catalog URLs are expected. Private fields, seeds, round data and request bodies are absent.
@@ -399,7 +402,7 @@ async function run() {
   }
 
   async function open(save, options = {}) {
-    const { width = 820, height = 1180, serviceWorkers = 'block' } = options;
+    const { width = 820, height = 1180, serviceWorkers = 'allow' } = options;
     const context = await browser.newContext({
       viewport: { width, height }, screen: { width, height },
       isMobile: true, hasTouch: true, reducedMotion: 'reduce', serviceWorkers,
@@ -416,9 +419,12 @@ async function run() {
     return context;
   }
 
-  async function tab(context, options) {
+  async function tab(context, { skipWorker = false, ...options } = {}) {
     const page = await context.newPage();
     page.on('pageerror', error => issues.push(error.message));
+    if (skipWorker) await page.addInitScript(() => {
+      navigator.serviceWorker.register = () => Promise.reject(new Error('synthetic old tab skips registration'));
+    });
     await page.goto(origin + '/#sudoku', options);
     await page.locator('#board[data-puzzle-id]:visible').waitFor();
     return page;

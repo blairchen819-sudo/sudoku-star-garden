@@ -113,38 +113,40 @@ export function gameFrame(root, title, onExit) {
 }
 
 
-const PUBLIC_CLIENT_PROBE = 'public-star-ledger-client';
-const PUBLIC_RELOAD_PARAM = 'star-game-update';
-const PUBLIC_RELOAD_VERSION = 'v10';
+const PUBLIC_CLIENT_PROBE = 'public-star-v11-client';
+const PUBLIC_CLIENT_CHECK = 'public-star-v11-check';
 
-// Called by the public game entry, so a v18 game importing a new dependency still gets reloaded.
-export function identifyPublicGameClient() {
-  const url = new URL(location.href);
-  if (url.searchParams.get(PUBLIC_RELOAD_PARAM) === PUBLIC_RELOAD_VERSION) {
-    url.searchParams.delete(PUBLIC_RELOAD_PARAM);
-    history.replaceState(history.state, '', url);
-  }
-  navigator.serviceWorker?.addEventListener('message', event => {
-    if (event.data === PUBLIC_CLIENT_PROBE) event.ports[0]?.postMessage(PUBLIC_CLIENT_PROBE);
-  });
-}
-
-function isCurrentGameClient(client) {
+function requestReply(target, message, timeout) {
   return new Promise(resolve => {
     const channel = new MessageChannel();
-    function finish(current) {
+    function finish(accepted) {
       clearTimeout(timer);
       channel.port1.close();
-      resolve(current);
+      resolve(accepted);
     }
-    const timer = setTimeout(() => finish(false), 650);
-    channel.port1.onmessage = event => finish(event.data === PUBLIC_CLIENT_PROBE);
+    const timer = setTimeout(() => finish(false), timeout);
+    channel.port1.onmessage = event => finish(event.data === true);
+    channel.port1.onmessageerror = () => finish(false);
     try {
-      client.postMessage(PUBLIC_CLIENT_PROBE, [channel.port2]);
+      target.postMessage(message, [channel.port2]);
     } catch {
       finish(false);
     }
   });
+}
+
+// Only the current public game entry responds, even when an old entry imports new dependencies.
+export function identifyPublicGameClient() {
+  navigator.serviceWorker?.addEventListener('message', event => {
+    if (event.data === PUBLIC_CLIENT_PROBE) event.ports[0]?.postMessage(true);
+  });
+}
+
+export async function publicStarClientsCurrent() {
+  const worker = navigator.serviceWorker?.controller;
+  if (!worker || worker.state !== 'activated') return false;
+  const accepted = await requestReply(worker, PUBLIC_CLIENT_CHECK, 1500);
+  return accepted && navigator.serviceWorker.controller === worker;
 }
 
 // Keep the existing worker script URL so installed public tabs can update in place.
@@ -172,7 +174,8 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheName = cachePrefix + 'v10-star-ledger:' + scope;
+  const cacheGeneration = 11;
+  const cacheName = `${cachePrefix}v${cacheGeneration}-star-deferred:${scope}`;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
@@ -220,32 +223,49 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
     await self.skipWaiting();
   })()));
 
-  self.addEventListener('activate', event => event.waitUntil((async () => {
+  async function clearPreviousCaches() {
     for (const name of await caches.keys()) {
-      if (name.startsWith(cachePrefix) && name.slice(name.indexOf(':') + 1) === scope && name !== cacheName) {
-        await caches.delete(name);
-      }
+      if (!name.startsWith(cachePrefix) || name.slice(name.indexOf(':') + 1) !== scope) continue;
+      const generation = /^v([0-9]+)(?:-|:)/.exec(name.slice(cachePrefix.length));
+      if (generation && Number(generation[1]) < cacheGeneration) await caches.delete(name);
     }
+  }
+
+  self.addEventListener('activate', event => event.waitUntil((async () => {
     await self.clients.claim();
-    const clients = await self.clients.matchAll({ type: 'window' });
-    await Promise.all(clients.map(async client => {
+    await clearPreviousCaches();
+  })()));
+
+  async function publicWindows() {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    return windows.filter(client => {
       const url = new URL(client.url);
       url.hash = '';
       url.search = '';
-      if ((url.href !== scope && url.href !== index) || typeof client.navigate !== 'function') return;
-      if (await isCurrentGameClient(client)) return;
-      // WebKit treats the same URL with a fragment as a same-document navigation.
-      // Change a query parameter to force a new document while retaining the game hash.
-      const target = new URL(client.url);
-      target.searchParams.set(PUBLIC_RELOAD_PARAM, PUBLIC_RELOAD_VERSION);
-      // Awaiting the navigation here can deadlock with the worker's activation.
-      try { void client.navigate(target.href).catch(() => {}); } catch { /* The old client can still reload manually. */ }
-    }));
-  })()));
+      return url.href === scope || url.href === index;
+    });
+  }
+
+  async function verifyPublicWindows(sender) {
+    const windows = await publicWindows();
+    if (!windows.some(client => client.id === sender)) return false;
+    const responses = await Promise.all(windows.map(client => requestReply(client, PUBLIC_CLIENT_PROBE, 650)));
+    if (!responses.every(Boolean)) return false;
+    const rechecked = await publicWindows();
+    return rechecked.length === windows.length && rechecked.every(client => windows.some(before => before.id === client.id));
+  }
 
   self.addEventListener('message', event => {
+    if (event.data === PUBLIC_CLIENT_CHECK && event.ports[0]) {
+      event.waitUntil(verifyPublicWindows(event.source?.id)
+        .catch(() => false).then(accepted => event.ports[0].postMessage(accepted)));
+      return;
+    }
     if (event.data !== 'public-offline-status') return;
     event.waitUntil((async () => {
+      // A request handled by the outgoing worker can reopen its cache while
+      // control changes. Sweep the same scope again on the ready handshake.
+      await clearPreviousCaches();
       const cache = await caches.open(cacheName);
       if ((await cache.keys()).length === assets.size) event.source?.postMessage('public-offline-ready');
     })());
@@ -256,9 +276,6 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
     if (request.method !== 'GET' || request.headers.has('Authorization')) return;
     const url = new URL(request.url);
     url.hash = '';
-    if (request.mode === 'navigate' && url.searchParams.get(PUBLIC_RELOAD_PARAM) === PUBLIC_RELOAD_VERSION) {
-      url.searchParams.delete(PUBLIC_RELOAD_PARAM);
-    }
     const shell = request.mode === 'navigate' && (url.href === scope || url.href === index);
     if (!shell && !assets.has(url.href)) return;
     event.respondWith((async () => {

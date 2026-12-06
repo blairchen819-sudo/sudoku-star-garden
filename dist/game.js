@@ -29,6 +29,7 @@ let starView = null;
 async function loadStars() {
   try {
     const [album, view] = await Promise.all([import('./star-album.js'), import('./star-view.js')]);
+    if (!album.weightedDrawForLedger) return null;
     const sheet = document.createElement('link');
     sheet.rel = 'stylesheet';
     sheet.href = new URL('./star-cards.css', import.meta.url).href;
@@ -91,6 +92,7 @@ async function starDatabase() {
 const database = locks ? null : writeDatabase;
 let safeWrites = Boolean(locks);
 let serializedWrite = false;
+let writeTransaction = null;
 database?.then(connection => {
   safeWrites = Boolean(connection);
   refreshRewards();
@@ -118,13 +120,21 @@ function openWriteDatabase() {
 }
 
 async function write(action) {
-  function run(serialized) {
+  function run(serialized, transaction = null) {
     serializedWrite = serialized;
+    writeTransaction = transaction;
     try { return action(serialized); }
-    finally { serializedWrite = false; }
+    finally {
+      serializedWrite = false;
+      writeTransaction = null;
+    }
   }
 
-  if (locks) return locks.request(V2_SAVE_KEY, () => run(true));
+  if (locks) return locks.request(V2_SAVE_KEY, async () => {
+    serializedWrite = true;
+    try { return await action(true); }
+    finally { serializedWrite = false; }
+  });
   const connection = await database;
   if (!connection) return run(false);
   // A readwrite transaction keeps the localStorage read and write in one
@@ -134,7 +144,7 @@ async function write(action) {
       const transaction = connection.transaction('writes', 'readwrite');
       const request = transaction.objectStore('writes').get(V2_SAVE_KEY);
       request.onsuccess = () => {
-        try { resolve(run(true)); }
+        try { resolve(run(true, transaction)); }
         catch (error) { reject(error); }
       };
       request.onerror = () => resolve(run(false));
@@ -264,7 +274,7 @@ function refreshFromStorage() {
   return true;
 }
 
-function refreshFamilyView({ key }) {
+function refreshFamilyView({ key, oldValue, newValue }) {
   if (key === null || key === saveKey || (saveKeys.includes(key) && !saveStorage.getItem(saveKey))) {
     const previousRewards = JSON.stringify(game.rewards);
     const albumBefore = starSnapshot();
@@ -277,7 +287,10 @@ function refreshFamilyView({ key }) {
       replayPeerStar(albumBefore);
       if (legacyPendingStars().length) void settlePendingStars();
     }
-    if (!privateGame) void syncWeightedStars();
+    if (!privateGame) {
+      observeLegacyDraws(oldValue, newValue);
+      void syncWeightedStars();
+    }
     retryOwedStars();
   }
 }
@@ -478,10 +491,10 @@ function select(index, focus = false) {
   else say(pencil ? '笔记打开了，可以记下几个可能的数字。' : '选一个数字填进去。');
 }
 
-// A v2 pending marker is saved with the Sudoku award, then registered in the
-// ledger independently of loading the album or obtaining the card seed.
+// Intents precede scores; a saved score makes the round eligible for settlement.
 let starLedger = null;
 const unarchivedStars = new Set();
+const observedLegacyDraws = new Map();
 let ledgerModule = null;
 let starSync = Promise.resolve();
 function pendingStars(album = game.constellationsV2) {
@@ -494,8 +507,9 @@ function legacyPendingStars() {
 }
 
 function hasPendingStars() {
-  return pendingStars().length || unarchivedStars.size || starLedger?.pending.length || legacyPendingStars().length ||
-    (!starSeed && ready && activeRound()?.award && starLedger?.draws[activeRound().id]);
+  return pendingStars().length || unarchivedStars.size || starLedger?.pending.length ||
+    Object.keys(starLedger?.intents ?? {}).length || legacyPendingStars().length ||
+    (!starSeedIsAuthoritative && ready && activeRound()?.award && starLedger?.draws[activeRound().id]);
 }
 
 function markPendingStar(id) {
@@ -512,38 +526,91 @@ function mergeStarProjection(family) {
   family.constellationsV2 = ledgerModule.starLedgerProjection(starLedger, family.constellationsV2?.pending);
 }
 
+function savedSudokuAward(family, id) {
+  return family.completed.includes(id) && (
+    Object.values(family.rounds).some(round => round?.id === id && round.award > 0) ||
+    Object.values(family.rewards.months).some(month =>
+      month.completions.some(award => award.roundId === id && award.source === 'sudoku' && award.points > 0)));
+}
+
+function observeLegacyDraws(oldValue, newValue) {
+  if (!oldValue || !newValue) return;
+  try {
+    const previous = JSON.parse(oldValue).constellations?.draws ?? {};
+    const updated = readFamily(newValue, false);
+    for (const [id, draw] of Object.entries(updated.constellations?.draws ?? {})) {
+      if (!Object.hasOwn(previous, id) && savedSudokuAward(updated, id) &&
+          typeof draw?.id === 'string' && Number.isInteger(draw.count) && draw.count > 0) {
+        observedLegacyDraws.set(id, draw);
+      }
+    }
+  } catch { /* A failed or malformed storage notification is not proof of an award. */ }
+}
+
 function syncWeightedStars(committedPending = []) {
   for (const id of committedPending) unarchivedStars.add(id);
   starSync = starSync.then(async () => {
     ledgerModule ??= await ledgerLoading;
     if (!ledgerModule) return;
-    // Only persisted awards can create new ledger entries. If a read fails,
-    // archive any already confirmed IDs but wait for a healthy read to draw.
-    let stored = null;
-    let canSettle = false;
-    try {
-      const { snapshot, legacy } = loadSnapshot();
-      stored = readFamily(snapshot, legacy);
-      canSettle = true;
-    } catch {
-      get('save-warning').hidden = false;
-    }
-    const pending = (stored?.constellationsV2?.pending ?? []).filter(id => stored.completed.includes(id));
-    const legacy = stars?.normalizeStarAlbum(stored?.constellations);
-    const makeDraw = canSettle && stars && starSeedIsAuthoritative
-      ? (id, ledger) => stars.weightedDrawForLedger(starSeed, id, ledger, legacy) : null;
-    const staged = [...unarchivedStars, ...pending];
-    const result = await ledgerModule.transactStarLedger(await starDatabase(), previous =>
-      ledgerModule.updateStarLedger(previous, staged, makeDraw));
-    if (!result) {
-      if (hasPendingStars()) retrySeedLater();
-      return;
-    }
+    const connection = await starDatabase();
+    if (!connection) return retrySeedLater();
 
-    for (const id of staged) unarchivedStars.delete(id);
+    // Probe outside the save lock so an unanswered window never blocks gameplay.
+    // The actual decision uses a fresh read inside the same lock v18 writes use.
+    const gate = stars && hasPendingStars() && await offlineGames.publicStarClientsCurrent?.();
+    const checkedAt = performance.now();
+    const result = await write(serialized => {
+      if (!serialized) return null;
+      if (gate && !writeTransaction && performance.now() - checkedAt >= 250) {
+        // A queued Web Lock can outlive the earlier proof. Refresh it while
+        // holding this lock before looking at the authoritative save.
+        return offlineGames.publicStarClientsCurrent().then(current => settle(current, performance.now()));
+      }
+      return settle(gate, checkedAt);
+    });
+
+    function settle(confirmed, checked) {
+      let stored;
+      try {
+        const { snapshot, legacy } = loadSnapshot();
+        stored = readFamily(snapshot, legacy);
+      } catch {
+        get('save-warning').hidden = false;
+        return null;
+      }
+
+      const witnessed = new Map(observedLegacyDraws);
+      const localPending = stored.constellationsV2?.pending ?? [];
+      const fallback = [...unarchivedStars, ...localPending].filter(id => savedSudokuAward(stored, id));
+      const legacy = stars?.normalizeStarAlbum(stored.constellations);
+      return ledgerModule.transactStarLedger(connection, prior => {
+        const clean = confirmed && performance.now() - checked < 250;
+        const observed = ledgerModule.recordLegacyWitnesses(prior, witnessed);
+        const verified = ledgerModule.reconcileStarIntents(observed, id => savedSudokuAward(stored, id) ||
+          Object.hasOwn(observed.legacyWitnesses ?? {}, id),
+        // The IndexedDB lock fallback uses a second serialized transaction for the score write.
+        intent => clean && (!intent.splitWrite || Date.now() - intent.at >= 3000));
+        const decide = clean ? (id, ledger) => {
+          const old = legacy.draws[id] ?? ledger.legacyWitnesses[id];
+          if (old && stars.STAR_CARD_BY_ID[old.id]) return { ...old, rule: 'legacy' };
+          if (starSeedIsAuthoritative) return stars.weightedDrawForLedger(starSeed, id, ledger, legacy);
+          return null;
+        } : null;
+        return ledgerModule.updateStarLedger(verified, fallback, decide);
+      }, writeTransaction).then(result => {
+        if (result) {
+          for (const id of fallback) unarchivedStars.delete(id);
+          for (const [id, draw] of witnessed) {
+            if (observedLegacyDraws.get(id) === draw) observedLegacyDraws.delete(id);
+          }
+        }
+        return result;
+      });
+    }
+    if (!result) return retrySeedLater();
+
     starLedger = result.ledger;
-    if (!starSeedIsAuthoritative && starLedger.pending.length) retrySeedLater();
-    if (!canSettle) return;
+    if (hasPendingStars()) retrySeedLater();
     await write(serialized => {
       if (!serialized) return;
       refreshFromStorage();
@@ -552,17 +619,17 @@ function syncWeightedStars(committedPending = []) {
       const savedProjection = ledgerModule.starLedgerProjection(starLedger, storedProjection?.pending);
       const knownAwards = [...Object.keys(starLedger.draws), ...starLedger.pending];
       // Never turn a display repair into a whole-save write from a pre-award snapshot.
-      if (starSeed && knownAwards.every(id => game.completed.includes(id)) &&
+      if (knownAwards.every(id => game.completed.includes(id)) &&
           JSON.stringify(storedProjection ?? null) !== JSON.stringify(savedProjection ?? null) &&
           JSON.stringify(savedProjection ?? null) === JSON.stringify(game.constellationsV2 ?? null)) {
-        game.constellations = stars.withStarSeed(game.constellations, starSeed);
+        if (starSeed) game.constellations = stars.withStarSeed(game.constellations, starSeed);
         save({ publishStars: false });
       }
       starView?.refresh();
       const round = ready ? activeRound() : null;
       if (!round?.award) return;
       say(victoryMessage(round));
-      showOwedStar(result.applied.get(round.id));
+      if (result.applied.get(round.id)?.rule === 'v2') showOwedStar(stars.starDrawForRound(game, round.id));
     });
   }).catch(() => {
     get('save-warning').hidden = false;
@@ -631,7 +698,7 @@ function ensureStarSeed() {
 function retryOwedStars() {
   if (!stars || !hasPendingStars()) return;
   if (!starSeedIsAuthoritative) void ensureStarSeed();
-  else void syncWeightedStars();
+  void syncWeightedStars();
 }
 
 function retrySeedLater() {
@@ -654,8 +721,9 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('focus', resumeStars);
 window.addEventListener('pageshow', event => {
-  if (!privateGame && event.persisted) void syncWeightedStars();
+  if (event.persisted) resumeStars();
 });
+if (!privateGame) navigator.serviceWorker?.addEventListener('controllerchange', resumeStars);
 
 // Only when IndexedDB cannot be opened at all is the save's own seed read and written inside the serialized
 // write. A failed seed transaction on an open database leaves the seed unknown, so owed cards stay owed.
@@ -726,7 +794,7 @@ function settlePendingStars() {
     const round = ready ? activeRound() : null;
     if (!round?.award) return;
     say(victoryMessage(round));
-    showOwedStar(draws.get(round.id));
+    if (!draws.get(round.id)?.replayed) showOwedStar(stars.starDrawForRound(game, round.id));
   }).catch(() => {
     get('save-warning').hidden = false;
   });
@@ -734,8 +802,53 @@ function settlePendingStars() {
 
 function victoryMessage(round) {
   const stickers = round.unlocked.length ? ` 获得贴纸「${round.unlocked.join('」「')}」！` : '';
-  const star = starLedger && starSeed && stars?.describeStarDraw(stars.starDrawForRound(game, round.id));
+  const star = starLedger && stars?.describeStarDraw(stars.starDrawForRound(game, round.id));
   return `过关啦！获得 ${round.award} 分。${stickers}${star ? ` ${star}` : ''}`;
+}
+
+async function saveWithStarIntent(round) {
+  const transaction = writeTransaction;
+  const before = rawSave;
+  const prepared = game;
+  const intent = { roundId: round.id, level: game.level, points: round.award, at: Date.now(),
+    ...(transaction ? { splitWrite: true } : {}) };
+
+  // A fallback transaction already holds the writes store. Queue the intent
+  // before yielding, then verify the snapshot in a second transaction after commit.
+  const loadedInLock = transaction && ledgerModule;
+  const loaded = loadedInLock || (ledgerModule ??= await ledgerLoading);
+  if (!loaded) return transaction ? write(() => commit()) : commit();
+
+  const register = previous =>
+    loaded.registerStarIntent(loaded.recordLegacyWitnesses(previous, observedLegacyDraws), intent);
+  const connection = transaction ? null : await starDatabase();
+  const result = transaction
+    ? (loadedInLock ? await loaded.transactStarLedger(null, register, transaction)
+      : await write(serialized => serialized && loaded.transactStarLedger(null, register, writeTransaction)))
+    : await loaded.transactStarLedger(connection, register);
+  if ((transaction || connection) && !result) {
+    // A failed intent write on a working database cannot acknowledge the win.
+    game = readFamily(before, !familySaved);
+    ensureRound(game, game.level);
+    get('save-warning').hidden = false;
+    return false;
+  }
+  return transaction ? write(() => commit()) : commit();
+
+  function commit() {
+    try {
+      const expected = familySaved ? before : null;
+      if (rawSave !== before || saveStorage.getItem(saveKey) !== expected) {
+        refreshFromStorage();
+        return false;
+      }
+      game = prepared;
+      return save();
+    } catch {
+      get('save-warning').hidden = false;
+      return false;
+    }
+  }
 }
 
 function applyMove(changed, message, eventType = "edit", changedCells = [selected]) {
@@ -747,26 +860,34 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
   if (won) {
     const reservation = sudokuReservation(round.id);
     if (reservation) reservation.end_reason = "completed";
-    pencil = false;
-    document.body.classList.add('victory');
-    if (!privateGame) markPendingStar(round.id);
+    if (!privateGame) {
+      markPendingStar(round.id);
+      return saveWithStarIntent(round).then(finish);
+    }
   }
-  const saved = save();
-  if (won) retryOwedStars();
-  if (saved && privateGame) {
-    for (const cell of changedCells) privateGame.emit(round.id, {
-      event_type: eventType, item_id: round.id.replaceAll(':', '-'),
-      details: { cell, digit: round.values[cell] },
-    });
-    if (won) privateGame.emit(round.id, { event_type: 'end', end_reason: 'completed' });
+  finish(save());
+
+  function finish(saved) {
+    if (won && activeRound()?.award) {
+      pencil = false;
+      document.body.classList.add('victory');
+      if (saved) retryOwedStars();
+    }
+    if (saved && privateGame) {
+      for (const cell of changedCells) privateGame.emit(round.id, {
+        event_type: eventType, item_id: round.id.replaceAll(':', '-'),
+        details: { cell, digit: round.values[cell] },
+      });
+      if (won) privateGame.emit(round.id, { event_type: 'end', end_reason: 'completed' });
+    }
+    lobbyView?.refresh();
+    render();
+    if (won) renderLibrary();
+    if (won && round === activeRound() && round.award) say(victoryMessage(round));
+    else if (won && !saved) say('这一步还没保存，请再试一次。');
+    else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
+    else say(message);
   }
-  lobbyView?.refresh();
-  render();
-  if (won) renderLibrary();
-  if (won) {
-    say(victoryMessage(round));
-  } else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
-  else say(message);
 }
 
 function enterNumber(number) {
@@ -777,7 +898,7 @@ function enterNumber(number) {
     return;
   }
   const marks = pencil ? round.marks[selected] ^ (1 << (number - 1)) : 0;
-  applyMove(editCell(round, selected, pencil ? 0 : number, marks), pencil ? '笔记已更新。' : '数字填好了。',
+  return applyMove(editCell(round, selected, pencil ? 0 : number, marks), pencil ? '笔记已更新。' : '数字填好了。',
     pencil ? (marks & (1 << (number - 1)) ? 'note_add' : 'note_remove') : 'edit');
 }
 
@@ -874,11 +995,16 @@ function queueBoardAction(action, canAct) {
     selected = index;
     if (canAct() && (sudokuReservation(roundId) || allowSudoku(activeRound()))) {
       syncSudokuAccess();
-      action();
+      const result = action();
+      if (result?.then) return result.then(restoreSelection);
     }
-    if (selected === index && shown !== index) {
-      selected = shown;
-      render();
+    restoreSelection();
+
+    function restoreSelection() {
+      if (selected === index && shown !== index) {
+        selected = shown;
+        render();
+      }
     }
   });
   if (!privateGame || activeRound().award || sudokuReservation(roundId)) return apply();
@@ -900,7 +1026,7 @@ get('undo').addEventListener('click', () => queueBoardAction(() => {
   const index = undoEdit(activeRound());
   if (index === null) return;
   selected = index;
-  applyMove(true, '已撤销刚才的操作。', 'undo');
+  return applyMove(true, '已撤销刚才的操作。', 'undo');
 }, () => activeRound().undo.length > 0));
 get('erase').addEventListener('click', () => queueBoardAction(erase, canErase));
 get('clear').addEventListener('click', () => queueBoardAction(() => {

@@ -31,7 +31,7 @@ const evidence = new URL('../output/evidence/star-cards-36/', import.meta.url);
 await mkdir(evidence, { recursive: true });
 const only = process.env.STAR_REGRESSION?.split(',');
 
-const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg' };
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg', txt: 'text/plain' };
 let held = null;
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://loopback').pathname;
@@ -60,7 +60,7 @@ const browser = await browserType.launch({ headless: true });
 async function open(save = defaultSave) {
   const context = await browser.newContext({
     viewport: { width: 834, height: 1194 }, isMobile: true, hasTouch: true, locale: 'zh-CN',
-    reducedMotion: 'reduce', serviceWorkers: 'block',
+    reducedMotion: 'reduce', serviceWorkers: 'allow',
   });
   context.setDefaultTimeout(10000);
   await context.addInitScript(({ key, save }) => {
@@ -385,17 +385,21 @@ async function firstOpenSeedless({ deferred = false, aborts = 0, pageAborts = 0 
     }, { key: FAMILY_SAVE_KEY, id: roundId });
     await peer.waitForTimeout(500);
     const owed = await peer.evaluate(() => ({ seen: window.seen, aborted: window.seedAborts,
-      album: JSON.parse(window.staleView()).constellationsV2, warning: !document.getElementById('save-warning').hidden }));
-    note(JSON.stringify({ owed }));
-    assert.deepEqual(owed.seen, { status: null, dialogs: [] }, 'without the browser seed B shows no card');
+      album: JSON.parse(window.staleView()).constellationsV2 }));
+    const authoritative = (await save(page)).constellationsV2.draws[roundId];
+    const projected = owed.album.draws?.[roundId];
+    note(JSON.stringify({ owed, authoritative }));
     assert.ok(owed.aborted >= 2, 'the won board retries the seed transaction');
-    assert.deepEqual([owed.album.seed, owed.album.draws ?? {}, owed.album.pending], [undefined, {}, [roundId]], 'B keeps the card owed, without a seed');
-    assert.equal(owed.warning, true);
+    assert.deepEqual(owed.seen.dialogs, [], 'a tab whose seed transaction keeps failing never awards its own card');
+    if (projected) assert.deepEqual(projected, authoritative, 'a frozen peer may project the committed result');
+    else assert.deepEqual(owed.album.pending, [roundId]);
+    if (owed.seen.status) assert.match(owed.seen.status, new RegExp(STAR_CARD_BY_ID[authoritative.id].name['zh-CN']));
     await peer.evaluate(() => {
       window.allowSeed();
       window.thawSave();
       window.dispatchEvent(new Event('family-sync'));
     });
+    await peer.waitForFunction(key => JSON.parse(localStorage.getItem(key)).constellations?.seed, FAMILY_SAVE_KEY);
   }
   await Promise.all([page, peer].map(target => target.locator('#status').getByText(/发现了星座卡/).waitFor()));
   const recovered = Date.now() - released;

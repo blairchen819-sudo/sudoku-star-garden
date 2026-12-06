@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 import { FAMILY_SAVE_KEY, readFamily, serializeFamily } from '../dist/family.js';
 import { loadLibrary } from '../dist/library.js';
+import { recordCompletion } from '../dist/rewards.js';
 import { ensureRound, puzzleForRound } from '../dist/progress.js';
 import { STAR_CARD_BY_ID, STAR_CARD_IDS, starResultFor } from '../dist/star-album.js';
 
@@ -18,18 +19,20 @@ const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp:
 const requests = [];
 const issues = [];
 let version = 'current';
-let held = null;
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   requests.push({ path: url.pathname, query: url.search, method: req.method,
     headers: req.headers });
+  if (url.pathname === '/play/scope.html') return res.writeHead(200, { 'Content-Type': 'text/html' })
+    .end('<title>Family scope fixture</title>');
+  if (url.pathname === '/play/scope.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' })
+    .end("self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));");
   if (url.pathname === '/index.html') return res.writeHead(307, { Location: '/' }).end();
   const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   try {
     if (!/^[\w./-]+$/.test(file) || file.includes('..')) throw new Error('Invalid path');
     const root = version === 'v18' || (version === 'mixed' && file === 'game.js') ? v18 : current;
-    if (held && file === 'star-album.js') await held.promise;
     const data = await readFile(new URL(file, root));
     res.writeHead(200, { 'Content-Type': types[file.split('.').at(-1)] ?? 'application/octet-stream',
       'Cache-Control': 'no-store' });
@@ -42,7 +45,6 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 try { await run(); }
 finally {
-  held?.resolve();
   server.close();
 }
 
@@ -59,155 +61,157 @@ async function run() {
     legacy.starCardFor(seed, roundId) === 'constellation-aql');
 
   try {
-    for (const { label, first, seed, delayed } of [
-      { label: '1 weighted no-card first', first: 'current', seed: seedNoCard },
-      { label: '2 v18 Gemini first', first: 'v18', seed: seedNoCard },
-      { label: '3 weighted Aries first', first: 'current', seed: seedNewCard },
-      { label: '4 archived pending survives overwrite', first: 'current', seed: seedNewCard, delayed: true },
+    for (const [label, oldFirst, seed, closeCurrent] of [
+      ['1 candidate no-card then stale Gemini', false, seedNoCard, false],
+      ['2 Gemini then frozen candidate', true, seedNoCard, false],
+      ['3 Aquila then frozen Aries-eligible candidate', true, seedNewCard, false],
+      ['4 durable pending then page close and whole-save overwrite', false, seedNewCard, true],
     ]) {
-      const second = first === 'current' ? 'v18' : 'current';
-      const weighted = starResultFor(seed, roundId);
-      const oldCard = legacy.starCardFor(seed, roundId);
-      const context = await open(fixture(seed));
-      version = second;
-      const late = await tab(context);
-      const latePlay = await prepareLastDigit(late);
-      await freezeSave(late);
-      if (delayed) held = Promise.withResolvers();
-      version = first;
-      const early = await tab(context, delayed);
-      const observer = await context.newPage();
+      const shared = await open(fixture(seed));
+      const old = await oldTab(shared);
+      const page = await tab(shared);
+      const observer = await shared.newPage();
       await observer.goto(origin + '/state-reader');
-      const earlyPlay = await prepareLastDigit(early);
-      await earlyPlay();
-      if (first === 'v18') await hasResult(early, 'constellations', roundId);
-      else if (!delayed) await hasResult(early, 'constellationsV2', roundId);
-      else await waitLedger(observer, state => state?.pending?.length === 1);
-      await assertDialog(early, first === 'v18' ? oldCard : delayed ? null : weighted);
-      const initial = await saved(observer);
-      const award = initial.rounds.warmup.award;
-      assert.equal(initial.score, award);
-      assert.equal(initial.completed.filter(id => id === roundId).length, 1);
-      const beforeLedger = await ledger(observer);
-      if (first === 'v18') {
-        assert.equal(initial.constellations.draws[roundId].id, oldCard);
-        assert.equal(initial.constellationsV2, undefined);
-        assert.equal(beforeLedger, undefined);
-      } else if (delayed) {
-        assert.deepEqual(initial.constellationsV2, { pending: [roundId] });
-        assert.deepEqual(beforeLedger.pending, [roundId]);
-        assert.deepEqual(beforeLedger.draws, {});
+      const oldPlay = await prepareLastDigit(old);
+      const newPlay = await prepareLastDigit(page);
+      await freezeSave(oldFirst ? page : old);
+      const oldCard = legacy.starCardFor(seed, roundId);
+      await (oldFirst ? oldPlay : newPlay)();
+      if (oldFirst) {
+        await hasResult(old, 'constellations', roundId);
+        await waitLedger(observer, state => Boolean(state?.legacyWitnesses?.[roundId]));
+        await assertDialog(old, oldCard);
       } else {
-        assert.equal(initial.constellationsV2.draws[roundId].id, weighted);
-        assert.deepEqual(beforeLedger.draws[roundId], entry(weighted));
+        await waitLedger(observer, state => state?.pending?.includes(roundId));
+        await assertDialog(old, null);
       }
+      await assertDialog(page, null);
+      const first = await saved(observer);
+      assert.equal(first.score, 10);
+      assert.equal(first.completed.filter(id => id === roundId).length, 1);
+      if (oldFirst) assert.equal(first.constellations.draws[roundId].id, oldCard);
+      else assert.deepEqual(first.constellationsV2, { pending: [roundId] });
+      assert.equal((await ledger(observer)).draws[roundId], undefined);
 
-      // Capture the actual second write even if another page immediately repairs the shared snapshot.
-      if (first === 'current') await early.close();
-      await latePlay();
-      const secondField = second === 'v18' ? 'constellations' : 'constellationsV2';
-      await late.waitForFunction(({ field, id }) => window.recorded.some(save => save[field]?.draws?.[id]),
-        { field: secondField, id: roundId });
-      const secondWrite = await late.evaluate(({ field, id }) => window.recorded.find(save => save[field]?.draws?.[id]),
-        { field: secondField, id: roundId });
-      assert.equal(secondWrite.score, award);
-      assert.equal(secondWrite.completed.filter(id => id === roundId).length, 1);
-      await assertDialog(late, second === 'v18' ? oldCard : weighted);
-      if (second === 'v18') {
-        assert.equal(secondWrite.constellations.draws[roundId].id, oldCard);
-        assert.equal(secondWrite.constellationsV2, undefined);
-        assert.equal((await saved(observer)).constellationsV2, undefined);
-        assert.deepEqual(await ledger(observer), beforeLedger);
+      if (closeCurrent) await page.close();
+      await (oldFirst ? newPlay : oldPlay)();
+      const writer = oldFirst ? page : old;
+      await writer.waitForFunction(({ id, oldFirst }) => window.recorded.some(save =>
+        oldFirst ? save.constellationsV2?.pending?.includes(id) : save.constellations?.draws?.[id]),
+      { id: roundId, oldFirst });
+      const second = await writer.evaluate(({ id, oldFirst }) => window.recorded.find(save =>
+        oldFirst ? save.constellationsV2?.pending?.includes(id) : save.constellations?.draws?.[id]), { id: roundId, oldFirst });
+      assert.equal(second.score, first.score);
+      assert.equal(second.completed.filter(id => id === roundId).length, 1);
+      if (oldFirst) {
+        assert.equal(second.constellations?.draws?.[roundId], undefined);
+        await waitLedger(observer, state => state?.pending?.includes(roundId));
       } else {
-        assert.equal(secondWrite.constellationsV2.draws[roundId].id, weighted);
-        assert.deepEqual((await ledger(observer)).draws[roundId], entry(weighted));
+        assert.equal(second.constellations.draws[roundId].id, oldCard);
+        assert.equal(second.constellationsV2, undefined);
       }
-
-      if (delayed) {
-        held.resolve();
-        held = null;
-      }
-      version = 'current';
-      const restored = await tab(context);
+      assert.equal((await ledger(observer)).draws[roundId], undefined);
+      await assertDialog(old, oldCard);
+      if (!closeCurrent) await assertDialog(page, null);
+      await old.close();
+      const restored = await tab(shared);
       await hasResult(restored, 'constellationsV2', roundId);
       const final = await saved(observer);
-      const finalLedger = await ledger(observer);
-      assert.deepEqual(finalLedger.draws, { [roundId]: entry(weighted) });
-      assert.deepEqual(finalLedger.pending, []);
-      assert.deepEqual(finalLedger.counts, weighted ? { [weighted]: 1 } : {});
-      assert.deepEqual(finalLedger.last, weighted ? { ...entry(weighted), roundId } : null);
-      assert.equal(final.constellationsV2.draws[roundId].id, weighted);
-      assert.deepEqual(final.constellationsV2.counts, finalLedger.counts);
-      assert.equal(final.constellationsV2.last?.id ?? null, weighted);
+      const authority = await ledger(observer);
+      assert.equal(authority.draws[roundId].id, oldCard);
+      assert.equal(authority.draws[roundId].rule, 'legacy');
+      assert.deepEqual(authority.pending, []);
+      assert.deepEqual(authority.intents, {});
+      assert.deepEqual(authority.counts, {});
+      assert.equal(final.constellationsV2.draws[roundId].rule, 'legacy');
       assert.equal(final.constellationsV2.pending, undefined);
-      assert.equal(final.score, award);
-      assert.equal(final.completed.filter(id => id === roundId).length, 1);
-      if (delayed) await assertDialog(restored, weighted);
-      else await assertDialog(restored, null);
-      if (delayed) await restored.locator('#star-card-close').tap();
-      await restored.locator('#status').getByText(/过关啦！获得/).waitFor();
-      if (weighted) assert.match(await restored.locator('#status').innerText(), /星座卡/);
-      else assert.doesNotMatch(await restored.locator('#status').innerText(), /星座卡/);
+      assert.equal(final.score, first.score);
+      await assertDialog(restored, null);
+      if (!closeCurrent) await assertDialog(page, null);
       await restored.locator('#star-album-open').tap();
       const counts = Object.fromEntries(await restored.locator('.star-tile').evaluateAll(tiles =>
-        tiles.map(tile => [tile.dataset.cardId, Number(tile.querySelector('.star-state').textContent.match(/(\d+) 张/)?.[1] ?? 0)])));
-      assert.deepEqual(counts, Object.fromEntries(STAR_CARD_IDS.map(id => [id, Number(id === weighted)])));
-      assert.match(await restored.locator('#star-album-progress').innerText(), new RegExp(`已收集 ${weighted ? 1 : 0} / 36`));
+        tiles.map(tile => [tile.dataset.cardId, Number(tile.querySelector('.star-state').textContent.match(/([0-9]+) 张/)?.[1] ?? 0)])));
+      assert.deepEqual(counts, Object.fromEntries(STAR_CARD_IDS.map(id => [id, Number(id === oldCard)])));
       await restored.locator('#star-album-close').tap();
       await restored.reload();
       await ready(restored);
       await assertDialog(restored, null);
-      assert.deepEqual((await saved(observer)).constellationsV2, final.constellationsV2);
-      note(`PASS ${label} ${JSON.stringify({
-        firstSave: initial.constellationsV2?.draws?.[roundId] ?? initial.constellationsV2 ?? initial.constellations.draws[roundId],
-        secondSave: secondWrite[secondField].draws[roundId], initialLedger: beforeLedger ?? null,
-        repaired: final.constellationsV2, score: final.score, firstPopup: first === 'v18' ? oldCard : delayed ? null : weighted,
-        secondPopup: second === 'v18' ? oldCard : weighted,
-      })}`);
-      await context.close();
+      note(`PASS ${label} ${JSON.stringify({ score: final.score, oldPopup: oldCard, currentPopup: null,
+        first: first.constellationsV2 ?? first.constellations.draws[roundId],
+        second: second.constellationsV2 ?? second.constellations.draws[roundId], final: authority.draws[roundId] })}`);
+      await shared.close();
     }
 
-    const recovery = await open(fixture(seedNewCard));
-    const page = await tab(recovery);
-    await page.evaluate(() => {
-      const get = IDBObjectStore.prototype.get;
-      window.ledgerAborts = 0;
-      window.abortLedger = true;
-      IDBObjectStore.prototype.get = function(key) {
-        const request = get.call(this, key);
-        if (key === 'star-results' && window.abortLedger && this.transaction.mode === 'readwrite') {
-          this.transaction.abort();
-          window.ledgerAborts++;
+    const quota = await open(fixture(seedNewCard));
+    const old = await oldTab(quota);
+    const oldPlay = await prepareLastDigit(old);
+    await freezeSave(old);
+    const failing = await tab(quota);
+    await failing.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      window.quotaFailures = 0;
+      IDBObjectStore.prototype.put = function(value, key) {
+        if (key === 'star-results') {
+          window.quotaFailures++;
+          throw new DOMException('synthetic ledger quota', 'QuotaExceededError');
         }
-        return request;
+        return put.call(this, value, key);
       };
     });
-    const finish = await prepareLastDigit(page);
-    await finish();
-    await page.waitForFunction(() => window.ledgerAborts >= 2);
-    const delayed = await saved(page);
-    assert.deepEqual(delayed.constellationsV2, { pending: [roundId] });
-    assert.equal(delayed.score, delayed.rounds.warmup.award);
-    assert.equal((await ledger(page))?.draws[roundId], undefined);
-    await assertDialog(page, null);
-    await page.evaluate(() => { window.abortLedger = false; });
-    await hasResult(page, 'constellationsV2', roundId);
-    await assertDialog(page, 'constellation-ari');
-    assert.deepEqual((await ledger(page)).draws[roundId], entry('constellation-ari'));
-    assert.equal((await saved(page)).score, delayed.score);
-    await recovery.close();
-    note('PASS 5 recurring IDB transaction failure retains points and pending, retry uses the authoritative ledger without a premature popup');
+    await (await prepareLastDigit(failing))();
+    await failing.waitForFunction(() => window.quotaFailures > 0 && !document.querySelector('#save-warning').hidden);
+    assert.equal((await saved(failing)).score, 0);
+    assert.equal((await saved(failing)).constellationsV2, undefined);
+    assert.equal((await ledger(failing))?.draws[roundId], undefined);
+    await assertDialog(failing, null);
+    await failing.close();
+    await oldPlay();
+    await hasResult(old, 'constellations', roundId);
+    await assertDialog(old, 'constellation-aql');
+    const checked = await tab(quota);
+    assert.equal((await saved(checked)).score, 10);
+    assert.equal((await saved(checked)).constellationsV2, undefined);
+    await assertDialog(checked, null);
+    await quota.close();
+    note('PASS 5 ledger quota then close before v18: no candidate score before a valid intent; v18 finishes once');
+
+    const retry = await open(fixture(seedNewCard));
+    const recovering = await tab(retry);
+    await recovering.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      window.rejectDrawCommit = true;
+      window.drawAborts = 0;
+      IDBObjectStore.prototype.put = function(value, key) {
+        if (key === 'star-results' && window.rejectDrawCommit && Object.keys(value.draws).length) {
+          window.drawAborts++;
+          throw new DOMException('synthetic draw transaction failure', 'QuotaExceededError');
+        }
+        return put.call(this, value, key);
+      };
+    });
+    await (await prepareLastDigit(recovering))();
+    await recovering.waitForFunction(() => window.drawAborts >= 2);
+    assert.equal((await saved(recovering)).score, 10);
+    assert.deepEqual((await saved(recovering)).constellationsV2, { pending: [roundId] });
+    const uncommitted = await ledger(recovering);
+    // A transaction that attempted verification and the draw together rolls both back.
+    assert.ok(uncommitted.pending.includes(roundId) || uncommitted.intents[roundId]?.points === 10);
+    assert.equal(uncommitted.draws[roundId], undefined);
+    await assertDialog(recovering, null);
+    await recovering.evaluate(() => { window.rejectDrawCommit = false; });
+    await hasResult(recovering, 'constellationsV2', roundId);
+    await assertDialog(recovering, 'constellation-ari');
+    assert.deepEqual((await ledger(recovering)).draws[roundId], entry('constellation-ari'));
+    await retry.close();
+    note('PASS draw transaction abort preserves the scored pending and retries exactly once');
 
     const unavailable = await open(fixture(seedNewCard));
-    const blocked = await tab(unavailable, false, () => {
+    const blocked = await tab(unavailable, () => {
       const open = IDBFactory.prototype.open;
       window.allowDatabase = false;
-      window.blockedDatabase = 0;
       IDBFactory.prototype.open = function(name, ...options) {
-        if (name === 'sudoku-star-garden-writes' && !window.allowDatabase) {
-          window.blockedDatabase++;
+        if (name === 'sudoku-star-garden-writes' && !window.allowDatabase)
           throw new DOMException('synthetic unavailable database', 'SecurityError');
-        }
         return open.call(this, name, ...options);
       };
     });
@@ -215,18 +219,188 @@ async function run() {
     await blocked.waitForFunction(({ key, round }) =>
       JSON.parse(localStorage.getItem(key)).constellationsV2?.pending?.includes(round),
     { key: FAMILY_SAVE_KEY, round: roundId });
-    const unavailableSave = await saved(blocked);
-    assert.equal(unavailableSave.score, unavailableSave.rounds.warmup.award);
-    assert.deepEqual(unavailableSave.constellationsV2, { pending: [roundId] });
-    assert.ok(await blocked.evaluate(() => window.blockedDatabase > 0));
+    assert.equal((await saved(blocked)).score, 10);
     await assertDialog(blocked, null);
     await blocked.evaluate(() => { window.allowDatabase = true; });
     await hasResult(blocked, 'constellationsV2', roundId);
     await assertDialog(blocked, 'constellation-ari');
-    assert.equal((await saved(blocked)).score, unavailableSave.score);
     assert.deepEqual((await ledger(blocked)).draws[roundId], entry('constellation-ari'));
     await unavailable.close();
-    note('PASS 6 unavailable IndexedDB defers the draw until reopening and obtaining the authoritative seed');
+    note('PASS 6 unavailable IndexedDB retains points with Web Locks, then settles after reopening');
+
+    const failedSave = await open(fixture(seedNewCard));
+    const failed = await tab(failedSave);
+    await failed.evaluate(({ key, roundId }) => {
+      const openTransaction = IDBDatabase.prototype.transaction;
+      const put = IDBObjectStore.prototype.put;
+      const set = Storage.prototype.setItem;
+      const intentTransactions = new WeakSet();
+      window.committedIntent = false;
+      window.intentBeforeScore = null;
+      IDBDatabase.prototype.transaction = function(...args) {
+        const transaction = openTransaction.apply(this, args);
+        transaction.addEventListener('complete', () => {
+          if (intentTransactions.has(transaction)) window.committedIntent = true;
+        });
+        return transaction;
+      };
+      IDBObjectStore.prototype.put = function(value, entry) {
+        if (entry === 'star-results' && value.intents[roundId]?.points === 10) intentTransactions.add(this.transaction);
+        return put.call(this, value, entry);
+      };
+      Storage.prototype.setItem = function(name, value) {
+        if (name === key && JSON.parse(value).rounds.warmup.award) {
+          window.intentBeforeScore = window.committedIntent;
+          throw new DOMException('synthetic save quota', 'QuotaExceededError');
+        }
+        return set.call(this, name, value);
+      };
+    }, { key: FAMILY_SAVE_KEY, roundId });
+    await (await prepareLastDigit(failed))();
+    await failed.locator('#save-warning:visible').waitFor();
+    assert.equal((await saved(failed)).score, 0);
+    assert.equal(await failed.evaluate(() => window.intentBeforeScore), true);
+    await failed.close();
+    const reopened = await tab(failedSave);
+    await waitLedger(reopened, state => state && !state.intents[roundId]);
+    assert.equal((await saved(reopened)).score, 0);
+    assert.equal((await ledger(reopened)).draws[roundId], undefined);
+    await assertDialog(reopened, null);
+    await failedSave.close();
+    note('PASS 7 score quota after intent: reload removes an unverified intent without an award');
+
+    for (const route of ['#dino', '']) {
+      const context = await open(fixture(seedNewCard));
+      const old = await oldTab(context, route);
+      const page = await tab(context);
+      await (await prepareLastDigit(page))();
+      await waitLedger(page, state => state?.pending?.includes(roundId));
+      assert.equal((await ledger(page)).draws[roundId], undefined);
+      await assertDialog(page, null);
+      await old.close();
+      await hasResult(page, 'constellationsV2', roundId);
+      await assertDialog(page, 'constellation-ari');
+      assert.equal((await saved(page)).score, 10);
+      await context.close();
+      note(`PASS old ${route || 'lobby'} defers an eligible Aries until that window closes`);
+    }
+
+    const busyContext = await open(fixture(seedNewCard));
+    const busy = await tab(busyContext, () => {
+      window.blockProbes = true;
+      window.delayedProbes = 0;
+      navigator.serviceWorker.addEventListener('message', event => {
+        if (event.data !== 'public-star-v11-client' || !window.blockProbes) return;
+        window.delayedProbes++;
+        const deadline = performance.now() + 875;
+        while (performance.now() < deadline) { /* exceed the client handshake timeout */ }
+      });
+    });
+    const player = await tab(busyContext);
+    await (await prepareLastDigit(player))();
+    await waitLedger(player, state => state?.pending?.includes(roundId));
+    await busy.waitForFunction(() => window.delayedProbes > 0);
+    assert.equal((await ledger(player)).draws[roundId], undefined);
+    await assertDialog(player, null);
+    const family = await busyContext.newPage();
+    await family.goto(origin + '/play/scope.html');
+    await family.evaluate(() => navigator.serviceWorker.register('./scope.js').then(() => true));
+    await family.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith('/play/scope.js'));
+    await busy.evaluate(() => { window.blockProbes = false; });
+    await hasResult(player, 'constellationsV2', roundId);
+    const popups = await Promise.all([busy, player].map(page => page.locator('#star-card-dialog[open]')
+      .waitFor({ timeout: 2500 }).then(() => page, () => null)));
+    assert.equal(popups.filter(Boolean).length, 1);
+    await assertDialog(popups.find(Boolean), 'constellation-ari');
+    assert.equal((await saved(player)).score, 10);
+    await busyContext.close();
+    note('PASS slow handshake defers; a family-controlled window does not prevent settlement');
+
+    const noWorker = await open(fixture(seedNewCard), 'block');
+    const workerless = await tab(noWorker);
+    await (await prepareLastDigit(workerless))();
+    await waitLedger(workerless, state => state?.pending?.includes(roundId));
+    await workerless.reload();
+    await ready(workerless);
+    assert.equal((await ledger(workerless)).draws[roundId], undefined);
+    assert.equal((await saved(workerless)).score, 10);
+    await assertDialog(workerless, null);
+    await noWorker.close();
+    note('PASS no Service Worker: score and durable pending survive reload with no weighted result');
+
+    const fallback = await open(fixture(seedNewCard));
+    const idbOnly = await tab(fallback, () => {
+      Object.defineProperty(navigator, 'locks', { value: undefined });
+    });
+    await (await prepareLastDigit(idbOnly))();
+    await hasResult(idbOnly, 'constellationsV2', roundId);
+    assert.equal((await saved(idbOnly)).score, 10);
+    assert.deepEqual((await ledger(idbOnly)).draws[roundId], entry('constellation-ari'));
+    await assertDialog(idbOnly, 'constellation-ari');
+    await fallback.close();
+    note('PASS IndexedDB-only write lock: intent then one score and one award');
+
+    const noLock = await open(fixture(seedNewCard));
+    const unable = await tab(noLock, () => {
+      Object.defineProperty(navigator, 'locks', { value: undefined });
+      IDBFactory.prototype.open = () => { throw new DOMException('synthetic unavailable database', 'SecurityError'); };
+    });
+    await (await prepareLastDigit(unable))();
+    await unable.locator('#status').getByText(/无法安全保存/).waitFor();
+    assert.equal((await saved(unable)).score, 0);
+    await assertDialog(unable, null);
+    await noLock.close();
+    note('PASS no Web Locks and no IndexedDB: existing safe-write restriction retains the previous score');
+
+    const [, [secondId]] = await loadLibrary('warmup');
+    const metadataSeed = '00000000000000000000000000000022';
+    assert.equal(starResultFor(metadataSeed, roundId), 'constellation-gem');
+    assert.equal(starResultFor(metadataSeed, secondId), null);
+    const initial = readFamily(fixture(metadataSeed), false);
+    initial.completed.push(secondId);
+    initial.score = 10;
+    initial.wins = 1;
+    recordCompletion(initial.rewards, secondId, 10, Date.now() - 1000);
+    const gemini = { id: 'constellation-gem', first: true, count: 1 };
+    initial.constellations.counts = { [gemini.id]: 1 };
+    initial.constellations.draws = { [secondId]: gemini };
+    initial.constellations.last = { ...gemini, roundId: secondId };
+    const metadata = await open(serializeFamily(initial));
+    const meta = await tab(metadata);
+    await (await prepareLastDigit(meta))();
+    await hasResult(meta, 'constellationsV2', roundId);
+    await assertDialog(meta, gemini.id);
+    assert.match(await meta.locator('#star-card-body .star-state').innerText(), /共 2 张/);
+    assert.match(await meta.locator('#status').innerText(), /一共 2 张/);
+    // Reproduce the review sequence against records left by an earlier build.
+    // Current live adjudication would instead honor a verified v18 draw.
+    await meta.evaluate(async id => {
+      const { transactStarLedger, updateStarLedger } = await import('./star-ledger.js');
+      const connection = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('sudoku-star-garden-writes', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await transactStarLedger(connection, prior => updateStarLedger(prior, [id],
+        () => ({ id: null, first: false, count: 0 })));
+      connection.close();
+      window.dispatchEvent(new Event('family-sync'));
+    }, secondId);
+    await hasResult(meta, 'constellationsV2', secondId);
+    await meta.locator('#star-card-body .star-state').getByText(/新发现！.*共 1 张/).waitFor();
+    await meta.locator('#status').getByText(/双子座.*共 1 张/).waitFor();
+    await meta.locator('#star-card-close').tap();
+    await meta.locator('#star-album-open').tap();
+    await meta.locator('[data-card-id="constellation-gem"]').getByText(/已收集 · 1 张/).waitFor();
+    const last = await meta.evaluate(async key => {
+      const { combinedStarAlbum } = await import('./star-album.js');
+      return combinedStarAlbum(JSON.parse(localStorage.getItem(key))).last;
+    }, FAMILY_SAVE_KEY);
+    assert.equal(last.roundId, roundId);
+    assert.equal(last.count, 1);
+    assert.equal(last.first, true);
+    await metadata.close();
+    note('PASS older overlapping records: Gemini count 1 across album, popup, victory text and latest draw');
 
     assert.deepEqual(issues, []);
     for (const { method, query, headers } of requests) {
@@ -240,9 +414,9 @@ async function run() {
     await writeFile(new URL(`stale-v18-ledger-${engine}.txt`, evidence), log.join('\n') + '\n');
   }
 
-  async function open(save) {
+  async function open(save, serviceWorkers = 'allow') {
     const context = await browser.newContext({ viewport: { width: 820, height: 1180 }, hasTouch: true,
-      reducedMotion: 'reduce', serviceWorkers: 'block' });
+      reducedMotion: 'reduce', serviceWorkers });
     context.setDefaultTimeout(10000);
     context.on('request', req => {
       if (!req.url().startsWith(origin + '/') || req.method() !== 'GET' || req.postData()) issues.push(req.url());
@@ -253,13 +427,27 @@ async function run() {
     return context;
   }
 
-  async function tab(context, defer = false, init = null) {
+  async function oldTab(context, route = '#sudoku') {
+    version = 'v18';
     const page = await context.newPage();
-    if (init) await page.addInitScript(init);
     page.on('pageerror', error => issues.push(error.message));
-    await page.goto(origin + '/#sudoku', { waitUntil: defer ? 'commit' : 'load' });
+    await page.addInitScript(() => {
+      navigator.serviceWorker.register = () => Promise.reject(new Error('synthetic old tab skips registration'));
+    });
+    await page.goto(origin + '/' + route);
+    await page.locator('#star-album-open[data-ready]').waitFor({ state: 'attached' });
+    if (route === '#sudoku') await ready(page);
+    return page;
+  }
+
+  async function tab(context, init) {
+    version = 'current';
+    const page = await context.newPage();
+    page.on('pageerror', error => issues.push(error.message));
+    if (init) await page.addInitScript(init);
+    await page.goto(origin + '/#sudoku');
     await page.locator('#board[data-puzzle-id]:visible').waitFor();
-    if (!defer) await ready(page);
+    await ready(page);
     return page;
   }
 }

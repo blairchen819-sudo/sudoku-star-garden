@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  STAR_LEDGER_KEY, starLedgerProjection, transactStarLedger, updateStarLedger,
+  reconcileStarIntents, registerStarIntent, STAR_LEDGER_KEY, starLedgerProjection, transactStarLedger, updateStarLedger,
 } from '../dist/star-ledger.js';
 import { combinedStarAlbum, starDrawForRound, STAR_CARD_IDS } from '../dist/star-album.js';
 
@@ -111,4 +111,22 @@ test('merge retains the original twelve counts and hides only overlapping v18 dr
   assert.deepEqual(starDrawForRound(game, 'stale-gemini'), { id: null });
   assert.equal(starDrawForRound(game, 'stale-aries').id, aries);
   assert.deepEqual(game, snapshot);
+});
+
+test('recovering an intent requires a saved award and gives corroborated v18 draws priority', async () => {
+  const database = storage();
+  const won = { roundId: 'won', level: 'warmup', points: 10, at: 123 };
+  const unsaved = { ...won, roundId: 'unsaved' };
+  await transactStarLedger(database, prior => registerStarIntent(prior, won));
+  const { ledger } = await transactStarLedger(database, prior => registerStarIntent(prior, unsaved));
+  assert.deepEqual(ledger.intents, { won, unsaved });
+  assert.deepEqual(ledger.pending, []);
+  const archived = reconcileStarIntents(ledger, id => id === 'won', () => true);
+  assert.deepEqual(archived.pending, ['won']);
+  assert.deepEqual(archived.intents, {});
+  const legacy = { id: gemini, first: true, count: 1, rule: 'legacy' };
+  const resolved = updateStarLedger(archived, [], () => legacy);
+  assert.deepEqual(resolved.ledger.counts, {});
+  assert.deepEqual(resolved.ledger.draws, { won: legacy });
+  assert.deepEqual(combinedStarAlbum({ constellationsV2: starLedgerProjection(resolved.ledger) }).counts, { [gemini]: 1 });
 });
