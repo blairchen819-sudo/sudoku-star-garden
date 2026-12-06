@@ -9,6 +9,7 @@ const sqliteSchema = readFileSync(new URL('./schema.sql', import.meta.url), 'utf
 export function sqliteSession(filename) {
   const db = new DatabaseSync(filename);
   db.exec(sqliteSchema);
+  let active = false;
   return {
     driver: 'sqlite',
     db,
@@ -19,7 +20,9 @@ export function sqliteSession(filename) {
     close: () => db.close(),
     access: work => work(),
     transaction(work) {
+      if (active) return work();
       db.exec('BEGIN IMMEDIATE');
+      active = true;
       try {
         const result = work();
         db.exec('COMMIT');
@@ -27,6 +30,8 @@ export function sqliteSession(filename) {
       } catch (error) {
         db.exec('ROLLBACK');
         throw error;
+      } finally {
+        active = false;
       }
     },
   };

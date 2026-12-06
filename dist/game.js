@@ -11,7 +11,7 @@ import { setupDino } from './dino-view.js';
 import { setupLobby, startMessage } from './lobby-host.js';
 
 const privateGame = globalThis.syntheticGame;
-const saveStorage = localStorage;
+const saveStorage = privateGame?.storage ?? localStorage;
 const saveKey = (privateGame?.savePrefix ?? '') + FAMILY_SAVE_KEY;
 const familyClock = createFamilyClock();
 void preloadLibraries();
@@ -221,7 +221,7 @@ function refreshFromStorage() {
   return true;
 }
 
-window.addEventListener('storage', ({ key }) => {
+function refreshFamilyView({ key }) {
   if (key === null || key === saveKey || (saveKeys.includes(key) && !saveStorage.getItem(saveKey))) {
     const previousRewards = JSON.stringify(game.rewards);
     refreshFromStorage();
@@ -229,7 +229,9 @@ window.addEventListener('storage', ({ key }) => {
     dinoView.refresh();
     lobbyView?.refresh();
   }
-});
+}
+window.addEventListener('storage', refreshFamilyView);
+window.addEventListener('family-sync', () => refreshFamilyView({ key: saveKey }));
 
 function say(message) {
   if (status.textContent !== message) status.textContent = message;
@@ -596,6 +598,13 @@ modal.addEventListener('close', () => {
 });
 
 async function replaceRound(level, id, replace = advanceRound) {
+  if (privateGame?.account) {
+    try {
+      if (!await privateGame.sync()) return;
+    } catch {
+      return say('请联网同步后再换题。');
+    }
+  }
   const queued = replace === resumeSavedRound ? game.queuedRounds[level] : [];
   if (!(await prepareLevel(level, queued))) return;
   await write(() => {
@@ -787,6 +796,8 @@ const rewardView = setupRewards({
   synchronize: refreshFromStorage,
   canRedeem: () => safeWrites,
   update: updateFamily,
+  account: privateGame?.account,
+  redeem: privateGame?.account ? change => privateGame.redeem(updateFamily, change) : undefined,
   localId,
 });
 const refreshRewards = rewardView.refresh;
@@ -950,7 +961,7 @@ await showActiveRound();
 lobbyView.refresh();
 
 if (privateGame) {
-  privateGame.setupSudokuObservation(() => game.level);
+  if (!privateGame.account || privateGame.collecting) privateGame.setupSudokuObservation(() => game.level);
   get('dino-quota').hidden = true;
   get('dino-limits').hidden = true;
   const variant = get('dino-variant');

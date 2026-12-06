@@ -6,13 +6,17 @@ export const roles = [
   { username: 'synthetic-beta', password: 'Local-Synthetic-Beta-72!' },
 ];
 
-export function seedSynthetic(store, now = Date.now()) {
+export function seedSynthetic(store, now = Date.now(), { accountSync = false } = {}) {
   return store.transaction(flow(function* () {
     if (yield store.sql.get('SELECT 1 FROM families LIMIT 1')) return;
     const todayShanghai = new Date(now + 8 * 3600000).toISOString().slice(0, 10);
     const noonShanghai = Date.parse(todayShanghai + 'T04:00:00.000Z');
     for (const [familyIndex, role] of roles.entries()) {
-      const { profile } = yield store.createFamily(role.username, role.password);
+      const { family, profile } = yield store.createFamily(role.username, role.password);
+      if (accountSync) {
+        if (familyIndex === 0) yield store.sql.run("INSERT INTO profiles (id, family_id) VALUES ('synthetic-alpha-extra', ?)", family);
+        continue;
+      }
       // Insert fixture round starts while leaving both profiles at default consent off.
       // Historical rows represent simulated previously consented sessions.
       for (const day of [2, 1]) {

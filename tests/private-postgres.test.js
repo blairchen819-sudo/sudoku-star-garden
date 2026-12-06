@@ -61,8 +61,8 @@ test('PostgreSQL migration is repeatable and API roles have no private schema ac
 
   await owner.connect();
   try {
-    const { rows } = await owner.query('SELECT version FROM ' + schema + '.schema_migrations');
-    assert.deepEqual(rows, [{ version: '001-initial.sql' }]);
+    const { rows } = await owner.query('SELECT version FROM ' + schema + '.schema_migrations ORDER BY version');
+    assert.deepEqual(rows, [{ version: '001-initial.sql' }, { version: '002-play-state.sql' }]);
     const { rows: [tls] } = await owner.query('SELECT ssl, version FROM pg_stat_ssl WHERE pid = pg_backend_pid()');
     assert.equal(tls.ssl, true);
     assert.match(tls.version, /^TLSv1\.[23]$/);

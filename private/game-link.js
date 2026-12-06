@@ -110,6 +110,11 @@ async function launch(status) {
   }
   const shell = document.getElementById('private-shell');
   const request = privateApi({ token: grant.token, timeout: 5000 });
+  const savePrefix = grant.profile
+    ? profilePrefix(grant.profile) + (grant.account ? 'account:' : '')
+    : 'synthetic-game:' + grant.queue_scope + ':';
+  const stableSaveKey = savePrefix + 'sudoku-star-garden-v6';
+  let accountSync;
   const grantStorage = grant.paired ? localStorage : sessionStorage;
   const prefix = grant.paired ? pairedPrefix(grant) : '';
   const pauseKey = prefix + 'synthetic-paused:' + grant.queue_scope;
@@ -137,7 +142,7 @@ async function launch(status) {
   const expiredRounds = new Set();
   const expiryNotice = () => expiredRounds.size ? " · " + expiredRounds.size + " 局离家待送已过期，已丢弃" : "";
   const queue = createGameQueue({ request, storage: localStorage, scope: grant.queue_scope, expiresAt: grant.expires_at,
-    profile: grant.profile, epoch: grant.epoch,
+    profile: grant.profile, epoch: grant.epoch, recoverProfile: grant.account && grant.collect,
     roundKeepUntil(id) {
       if (!grant.paired) return;
       const ticket = readTicket(id);
@@ -158,6 +163,18 @@ async function launch(status) {
       expiredRounds.add(id);
     },
     async beforeBatch(events, discardRound) {
+      if (grant.account) {
+        for (const id of new Set(events.map(event => event.round_id))) {
+          try {
+            const attached = await request('/game/rounds/' + id + '/attach', 'POST');
+            if (attached.collect === false) discardRound(id);
+          } catch (error) {
+            if (error.status !== 404) throw error;
+            discardRound(id);
+          }
+        }
+        return;
+      }
       if (!grant.paired) return;
       for (const id of new Set(events.map(event => event.round_id))) {
         const key = ticketKey(id);
@@ -219,6 +236,7 @@ async function launch(status) {
     (grant.paired && JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null')?.queue_scope !== grant.queue_scope);
   function revoke() {
     revoked = true;
+    accountSync?.clear();
     queue.discard();
     clearGameGrant(grant);
     shell.hidden = shell.inert = true;
@@ -271,23 +289,29 @@ async function launch(status) {
   async function flush() {
     if (closed()) { revoke(); return; }
     try {
-      const result = await queue.flush();
+      const result = grant.account && !grant.collect ? { revoked: false } : await queue.flush();
       if (result.revoked) {
         revoke();
         return;
       } else {
         await refreshSlots();
         await refreshLimits();
+        await accountSync?.sync();
       }
       if (!assetUnavailable) {
-        status.textContent = (queue.pending() ? '私库事件待送' : '私库已连接 · 流水已同步' +
+        status.textContent = accountSync ? (accountSync.notice() || (accountSync.pending() ? '档案待同步' :
+          '家庭档案已同步' + (grant.collect ? ' · 行为采集已同意' : ' · 行为采集关闭'))) :
+          (queue.pending() ? '私库事件待送' : '私库已连接 · 流水已同步' +
           (shellReady ? '' : ' · 离线资源未就绪，请保持联网')) + expiryNotice();
       }
     } catch (error) {
+      if ([401, 403].includes(error.status)) { revoke(); return; }
       if (!closed()) {
         try { await refreshLimits(); } catch { /* Keep the last authenticated quota during an outage. */ }
       }
-      if (!closed() && !assetUnavailable) status.textContent = (offline
+      if (!closed() && !assetUnavailable) status.textContent = accountSync && offline
+        ? '设备离线 · 可继续已缓存的普通局 · 档案和积分待联网确认' :
+        (offline
         ? (grant.paired ? '私库离线 · 已配对设备可按今日额度开普通局' : '私库离线 · 请联网后开新局') +
           (queue.pending() ? ' · ' + queue.pending() + ' 条事件待送' : '')
         : '私库同步失败 · ' + error.message) + expiryNotice();
@@ -297,12 +321,21 @@ async function launch(status) {
   function emit(localId, event) {
     const state = getRound(localId);
     if (closed() || !state || state.ended || state.keepUntil < Date.now()) return;
+    if (grant.account && (!grant.collect || state.collect === false)) {
+      if (event.event_type === 'end') {
+        state.ended = true;
+        saveState(localId);
+      }
+      return;
+    }
     const { round } = state;
     const seq = state.seq + 1;
     const envelope = {
       ...(state.observation ?? { phase: 'practice', category: 'play' }), bank_version: state.bankVersion,
       occurred_at_utc: new Date().toISOString(), ...event,
-      round_id: round.round_id, event_id: round.round_id + '-' + seq, seq, schema_version: 1,
+      round_id: round.round_id,
+      event_id: grant.account ? crypto.randomUUID() : round.round_id + '-' + seq,
+      seq, schema_version: 1,
     };
     try {
       queue.enqueue(envelope, round, { keepUntil: state.keepUntil });
@@ -316,10 +349,8 @@ async function launch(status) {
     }
   }
 
-  const savePrefix = grant.profile ? profilePrefix(grant.profile) : 'synthetic-game:' + grant.queue_scope + ':';
-  const stableSaveKey = savePrefix + 'sudoku-star-garden-v6';
   const priorSave = sessionStorage.getItem('synthetic-game:' + grant.queue_scope + ':sudoku-star-garden-v6');
-  if (grant.profile && priorSave && !localStorage.getItem(stableSaveKey)) {
+  if (grant.profile && !grant.account && priorSave && !localStorage.getItem(stableSaveKey)) {
     localStorage.setItem(stableSaveKey, priorSave);
   }
 
@@ -333,25 +364,43 @@ async function launch(status) {
       item_id: item, frozen_ref: plan.pair_id ?? item, presentation_order: plan.presentation_order ?? 1,
     } : null;
     rounds.set(localId, { round: { round_id, game, mode }, seq: result.last_seq ?? 0,
-      ended: result.ended, deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
+      ended: result.ended, collect: result.collect, deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
       bankVersion: plan?.bank_version ?? bankVersion, observation, keepUntil,
       ...(plan ? { plan, item } : {}) });
     saveState(localId);
   }
 
+  async function attachSaved(saved) {
+    const active = (saved?.protection?.rounds ?? []).filter(row => !row.end_reason && !row.migrated && !row.imported_play &&
+      (row.plan || row.round_id === saved.dino?.run?.id ||
+        Object.values(saved.rounds ?? {}).some(round => round?.id === row.round_id) ||
+        (grant.account && Object.values(saved.queuedRounds ?? {}).flat().some(round => round.id === row.round_id))));
+    if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id)).map(async row => {
+      try {
+        const roundId = 'ui-' + row.round_id.replaceAll(':', '-');
+        const result = await request('/game/rounds/' + roundId + '/attach', 'POST');
+        remember(row.round_id, result, { plan: row.plan ?? row.observation_plan, item: row.item_ids?.[0] ?? row.observation_plan?.item,
+          bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : 'dino-v10' });
+      } catch (error) {
+        if (grant.account) throw error;
+      }
+    }));
+  }
+  if (grant.account) {
+    if (!navigator.locks) throw new Error('当前浏览器无法安全同步档案。');
+    const { createAccountSync } = await import('/account-sync.js');
+    accountSync = createAccountSync({ request, grant, key: stableSaveKey, beforeAdopt: attachSaved,
+      changed: () => window.dispatchEvent(new Event('family-sync')) });
+    if (!offline) {
+      await accountSync.sync();
+      await attachSaved(JSON.parse(accountSync.storage.getItem(stableSaveKey)));
+    } else if (!accountSync.storage.getItem(stableSaveKey)) throw new Error('请联网加载此家庭档案。');
+  }
   let saved;
-  try { saved = JSON.parse(localStorage.getItem(stableSaveKey)); } catch { /* Save validation runs in game.js. */ }
-  const active = (saved?.protection?.rounds ?? []).filter(row => !row.end_reason && !row.migrated && !row.imported_play &&
-    (row.plan || row.round_id === saved.dino?.run?.id ||
-      Object.values(saved.rounds ?? {}).some(round => round?.id === row.round_id)));
-  if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id)).map(async row => {
-    try {
-      const roundId = 'ui-' + row.round_id.replaceAll(':', '-');
-      const result = await request('/game/rounds/' + roundId + '/attach', 'POST');
-      remember(row.round_id, result, { plan: row.plan ?? row.observation_plan, item: row.item_ids?.[0] ?? row.observation_plan?.item,
-        bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : 'dino-v10' });
-    } catch { /* The browser can still read progress when a prior stream is unavailable. */ }
-  }));
+  if (!grant.account) {
+    try { saved = JSON.parse(localStorage.getItem(stableSaveKey)); } catch { /* Save validation runs in game.js. */ }
+    await attachSaved(saved);
+  }
 
   function importedStarts(game) {
     if (!saved?.protection?.rounds.some(row => row.imported_play)) return 0;
@@ -362,6 +411,24 @@ async function launch(status) {
 
   globalThis.syntheticGame = {
     savePrefix,
+    storage: accountSync?.storage,
+    account: grant.account,
+    collecting: grant.collect,
+    sync: accountSync?.sync,
+    async redeem(update, change) {
+      try {
+        if (!await accountSync.sync()) return accountSync.notice();
+      } catch {
+        return '请联网后兑换礼物。';
+      }
+      const result = await update(change);
+      if (result) return result;
+      try {
+        return await accountSync.sync() ? null : accountSync.notice();
+      } catch {
+        return '兑换待联网确认。';
+      }
+    },
     closed,
     offline: () => offline,
     observationSaveKey: 'synthetic-game:' + grant.queue_scope + ':sudoku-observation',
@@ -429,11 +496,12 @@ async function launch(status) {
         });
       };
       try {
+        if (accountSync) await accountSync.sync();
         if (await reserveHeld()) return null;
         if (offline) return '私库离线 · 今日离家额度不足，或此模式需要联网。';
         const result = await request('/game/rounds', 'POST', ticket);
         updateQuota(game, result);
-        if (!result.resumed) pendingStarts.add(localId);
+        if (grant.account || !result.resumed) pendingStarts.add(localId);
         if (result.plan && plan) Object.assign(plan, result.plan);
         remember(localId, result, { plan, item, bankVersion });
         if (!result.resumed) {
@@ -482,6 +550,10 @@ async function launch(status) {
     }
   });
   document.getElementById('limits-open').hidden = true;
+  if (grant.account && !grant.collect) {
+    document.querySelector('#new-game-mode option[value="observation"]')?.remove();
+    document.querySelector('#dino-variant option[value="observation"]')?.remove();
+  }
   setInterval(flush, 5000);
   void flush();
   try {

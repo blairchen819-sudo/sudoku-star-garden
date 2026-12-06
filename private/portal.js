@@ -2,7 +2,7 @@ import { clearProfileQueues, localGrantClosed, privateApi, profilePrefix } from 
 import { clearGameGrant, grantKey, pairedGrantKey } from './game-link.js';
 import { categories, shanghaiDate } from './events.js';
 import { V2_SAVE_KEY } from '/play/progress.js';
-import { FAMILY_SAVE_KEY, GAME_NAMES, importPlaySave } from '/play/family.js';
+import { exportPlaySave, FAMILY_SAVE_KEY, GAME_NAMES, importPlaySave, readFamily } from '/play/family.js';
 
 const $ = id => document.getElementById(id);
 const filters = $('filters');
@@ -20,7 +20,7 @@ if (policy.production) {
 const policyNote = document.createElement('p');
 policyNote.textContent = policy.collectionEnabled
   ? `开启后，游戏会话将记录题目、作答、时间与昆虫观察反应时。流水保留 ${policy.retentionDays} 天。撤回会停止采集，删除档案会清除现有流水。`
-  : '采集与发放会话均已关闭。' +
+  : (policy.accountSync ? '采集已关闭，仍可使用普通玩法档案。' : '采集与发放会话均已关闭。') +
     (policy.retentionDays == null ? '正式留存方案尚未配置。' : `已有流水仍按批准的 ${policy.retentionDays} 天清理。`);
 $('consent').before(policyNote);
 
@@ -34,11 +34,19 @@ function run(work) {
     event.preventDefault();
     if (busy) return;
     busy = true;
+    $('parent').inert = true;
+    $('parent').setAttribute('aria-busy', 'true');
+    picker.disabled = true;
     $('status').textContent = '';
     try { await work(); }
     catch (error) { $('status').textContent = error.message === 'away_quota_reserved'
       ? '此限额低于已发出的离家额度。可撤销设备授权，再调整限额。' : error.message; }
-    finally { busy = false; }
+    finally {
+      busy = false;
+      $('parent').inert = false;
+      $('parent').removeAttribute('aria-busy');
+      picker.disabled = false;
+    }
   };
 }
 
@@ -53,6 +61,73 @@ function clearCurrentGrant(discardQueue = true) {
   if (grant) clearGameGrant(grant, { discardQueue });
 }
 const path = () => '/profiles/' + profile.id;
+const picker = document.createElement('select');
+picker.setAttribute('aria-label', '切换家庭档案');
+$('profile').before(picker);
+picker.hidden = !policy.accountSync;
+let profiles = [];
+const playSettings = document.createElement('section');
+$('limits').after(playSettings);
+
+function download(raw, filename) {
+  const url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function showPlaySettings({ snapshot }) {
+  const heading = document.createElement('h2');
+  heading.textContent = '普通玩法设置';
+  const seconds = document.createElement('input');
+  Object.assign(seconds, { type: 'number', min: 10, max: 600, required: true, value: snapshot.dino.settings.seconds });
+  const timer = document.createElement('form');
+  const timeLabel = document.createElement('label');
+  timeLabel.append('恐龙凑十每局秒数 ', seconds);
+  const save = document.createElement('button');
+  save.textContent = '保存';
+  timer.append(timeLabel, save);
+  async function change(body) {
+    showPlaySettings(await parent(path() + '/play-settings', 'PUT', body));
+    $('status').textContent = '设置已同步。';
+  }
+  timer.onsubmit = run(() => change({ seconds: seconds.valueAsNumber }));
+  const giftForm = gift => {
+    const form = document.createElement('form');
+    const name = document.createElement('input');
+    const cost = document.createElement('input');
+    const nameLabel = document.createElement('label');
+    const costLabel = document.createElement('label');
+    Object.assign(name, { required: true, maxLength: 60, value: gift?.name ?? '' });
+    Object.assign(cost, { type: 'number', required: true, min: 1, value: gift?.cost ?? '' });
+    nameLabel.append('礼物名称 ', name);
+    costLabel.append('积分 ', cost);
+    const save = document.createElement('button');
+    save.textContent = gift ? '保存礼物' : '新增礼物';
+    form.append(nameLabel, costLabel, save);
+    if (gift) {
+      const active = document.createElement('button');
+      active.type = 'button';
+      active.textContent = gift.active ? '下架' : '上架';
+      active.onclick = run(() => change({ gift_id: gift.id, active: !gift.active }));
+      form.append(active);
+    }
+    form.onsubmit = run(() => change({ gift_id: gift?.id ?? null, name: name.value, cost: cost.valueAsNumber }));
+    return form;
+  };
+  const exported = document.createElement('button');
+  exported.textContent = '下载普通玩法档案';
+  exported.onclick = run(async () => {
+    const { snapshot } = await parent(path() + '/play-state');
+    // Relocate an exported snapshot only through the empty-profile import flow.
+    const family = readFamily(JSON.stringify(snapshot), false);
+    for (const round of family.protection.rounds) round.mode = 'practice';
+    download(exportPlaySave(family), 'star-sudoku-play-save.json');
+  });
+  playSettings.replaceChildren(heading, timer, ...snapshot.rewards.gifts.map(giftForm), giftForm(), exported);
+}
 const importLabel = document.createElement('label');
 importLabel.textContent = '迁入普通玩法存档（仅空档案） ';
 const importFile = document.createElement('input');
@@ -66,6 +141,18 @@ importFile.onchange = run(async () => {
   if (file.size > 5_000_000) throw new Error('存档文件过大。');
   const key = profilePrefix(profile.id) + FAMILY_SAVE_KEY;
   const raw = await file.text();
+  if (policy.accountSync) {
+    try {
+      const receipt = await parent(path() + '/play-import', 'POST', JSON.parse(raw));
+      $('status').textContent = receipt.duplicate ? '此存档已迁入。' : '普通玩法存档已迁入家庭档案。';
+      showLimits(await parent(path() + '/limits'));
+      showPlaySettings(await parent(path() + '/play-state'));
+    } catch (error) {
+      if (error.message === 'profile_save_exists') throw new Error('此档案已有进度，无法覆盖或合并。');
+      throw error;
+    }
+    return;
+  }
   if (navigator.locks) await navigator.locks.request(V2_SAVE_KEY, () => importPlaySave(localStorage, key, raw));
   else throw new Error('当前浏览器无法安全迁入，请重新连接受信 HTTPS。');
   $('status').textContent = '普通玩法存档已迁入这台浏览器。';
@@ -93,10 +180,29 @@ function showProfile() {
   if (profile) {
     $('consent').disabled = !policy.collectionEnabled || Boolean(profile.consent);
     $('revoke').disabled = !profile.consent;
-    $('pair').disabled = $('launch').disabled = !policy.collectionEnabled || !profile.consent;
+    $('pair').disabled = !policy.collectionEnabled || !profile.consent;
+    $('launch').disabled = !policy.accountSync && $('pair').disabled;
   }
   filters.hidden = $('limits').hidden = importLabel.hidden = !profile;
+  playSettings.hidden = !profile || !policy.accountSync;
 }
+if (policy.accountSync) $('launch').textContent = '进入家庭游戏';
+
+async function selectProfile(id) {
+  profile = profiles.find(profile => profile.id === id);
+  picker.value = profile?.id ?? '';
+  if (currentGrant()?.profile !== profile?.id) clearCurrentGrant(false);
+  result.textContent = '';
+  lastQuery = undefined;
+  $('next').disabled = true;
+  showProfile();
+  if (profile) {
+    showLimits(await parent(path() + '/limits'));
+    if (policy.accountSync) showPlaySettings(await parent(path() + '/play-state'));
+  }
+  await showDevices();
+}
+picker.onchange = run(() => selectProfile(picker.value));
 $('login').onsubmit = run(async () => {
   const form = $('login');
   const input = Object.fromEntries(new FormData(form));
@@ -108,12 +214,10 @@ $('login').onsubmit = run(async () => {
   $('next').disabled = true;
   const grant = await privateApi()('/login', 'POST', input);
   parent = privateApi({ token: grant.token });
-  [profile] = await parent('/profiles');
-  if (currentGrant()?.profile !== profile?.id) clearCurrentGrant(false);
+  profiles = await parent('/profiles');
+  picker.replaceChildren(...profiles.map(({ id }, index) => new Option(`档案 ${index + 1} · ${id.slice(-8)}`, id)));
+  await selectProfile(profiles.find(profile => currentGrant()?.profile === profile.id)?.id ?? profiles[0]?.id);
   $('parent').hidden = false;
-  showProfile();
-  if (profile) showLimits(await parent(path() + '/limits'));
-  await showDevices();
 });
 for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
   $(id).onclick = run(async () => {
@@ -129,6 +233,24 @@ for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
   });
 }
 $('launch').onclick = run(async () => {
+  if (policy.accountSync) {
+    const previous = currentGrant();
+    if (previous?.account && previous.profile === profile.id && !localGrantClosed(localStorage, previous) &&
+      Date.parse(previous.expires_at) > Date.now()) {
+      try {
+        await privateApi({ token: previous.token })('/game/check', 'POST');
+        location.assign('/play/');
+        return;
+      } catch (error) {
+        if (![401, 403].includes(error.status)) throw error;
+      }
+    }
+    clearCurrentGrant();
+    const grant = await parent(path() + '/account-session', 'POST');
+    sessionStorage.setItem(grantKey, JSON.stringify(grant));
+    location.assign('/play/');
+    return;
+  }
   if (!profile.consent) return;
   const paired = JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null');
   if (paired?.profile === profile.id && !localGrantClosed(localStorage, paired) &&
@@ -185,12 +307,7 @@ $('next').onclick = run(() => {
 });
 $('export').onclick = run(async () => {
   const data = await parent(path() + '/export?' + (lastQuery ?? query()));
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'private-events.json';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  download(JSON.stringify(data, null, 2), 'private-events.json');
 });
 $('delete').onclick = run(async () => {
   if (!confirm('永久删除这个档案及其流水？')) return;
@@ -198,6 +315,12 @@ $('delete').onclick = run(async () => {
   clearProfileQueues(localStorage, profile.id, deleted);
   clearCurrentGrant();
   clearPairForProfile();
+  if (policy.accountSync) {
+    profiles = profiles.filter(entry => entry.id !== profile.id);
+    picker.querySelector('option:checked')?.remove();
+    await selectProfile(profiles[0]?.id);
+    return;
+  }
   profile = null;
   devices.replaceChildren();
   result.textContent = '';

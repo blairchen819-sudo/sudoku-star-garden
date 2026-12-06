@@ -80,7 +80,7 @@ export function serializeFamily(family) {
 
 const transferFormat = 'star-sudoku-play-save-v1';
 
-export function exportPlaySave(family) {
+export function exportPlaySave(family, { includeOnline = false } = {}) {
   const { version, level, score, wins, hardWins, legacyHistoryIncomplete, lastLevels, rounds, queuedRounds,
     completed, rewards, dino, parent, clockFloor, wallFloor, protection } = family;
   const play = { ...dino, observationDay: null, seenWide: dino.seenWide.filter(value => practiceSignatures.has(value)),
@@ -90,7 +90,8 @@ export function exportPlaySave(family) {
     version, level, score, wins, hardWins, legacyHistoryIncomplete, lastLevels, rounds, queuedRounds,
     completed, rewards, dino: play, parent, clockFloor, wallFloor,
     protection: { settings: protection.settings, rounds: protection.rounds
-      .filter(row => row.mode === 'practice' && (!row.plan || row.plan.mode === 'practice')) },
+      .filter(row => (row.mode === 'practice' || (includeOnline && row.mode === 'play')) &&
+        (!row.plan || row.plan.mode === 'practice')) },
   })) });
 }
 

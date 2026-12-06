@@ -10,7 +10,8 @@ import { flow } from './sql-flow.js';
 const contentTypes = {
   js: 'text/javascript', css: 'text/css', json: 'application/json', webp: 'image/webp', mp3: 'audio/mpeg',
 };
-const files = { '/portal.js': './portal.js', '/game-link.js': './game-link.js', '/sudoku-observation.js': './sudoku-observation.js' };
+const files = { '/portal.js': './portal.js', '/game-link.js': './game-link.js',
+  '/sudoku-observation.js': './sudoku-observation.js', '/account-sync.js': './account-sync.js' };
 const playPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const client = readFileSync(new URL('./client.js', import.meta.url));
 const eventContract = readFileSync(new URL('./events.js', import.meta.url));
@@ -38,7 +39,7 @@ function offlineShell() {
     ['/client.js', { type: contentTypes.js, data: client }],
     ['/events.js', { type: contentTypes.js, data: eventContract }],
   ]);
-  for (const path of ['/game-link.js', '/sudoku-observation.js']) {
+  for (const path of ['/game-link.js', '/sudoku-observation.js', '/account-sync.js']) {
     assets.set(path, { type: contentTypes.js, data: readFileSync(new URL(files[path], import.meta.url)) });
   }
   // The bundle and its puzzle libraries are static. Optional exhibit media and
@@ -58,6 +59,12 @@ const routes = [
   ['GET', /^\/api\/profiles$/, 'parent', (store, session) => store.profiles(session)],
   ['PUT', /^\/api\/profiles\/([\w.-]+)\/consent$/, 'parent', (store, session, id, body) => store.consent(session, id, body)],
   ['POST', /^\/api\/profiles\/([\w.-]+)\/game-session$/, 'parent', (store, session, id) => store.gameSession(session, id)],
+  ['POST', /^\/api\/profiles\/([\w.-]+)\/account-session$/, 'parent', (store, session, id) => store.accountSession(session, id)],
+  ['GET', /^\/api\/profiles\/([\w.-]+)\/play-state$/, 'parent', (store, session, id) => store.parentPlay(session, id)],
+  ['POST', /^\/api\/profiles\/([\w.-]+)\/play-import$/, 'parent', (store, session, id, body) => store.importPlay(session, id, body)],
+  ['PUT', /^\/api\/profiles\/([\w.-]+)\/play-settings$/, 'parent', (store, session, id, body) => store.playSettings(session, id, body)],
+  ['GET', /^\/api\/game\/play-state$/, 'game', (store, session) => store.accountRead(session)],
+  ['PUT', /^\/api\/game\/play-state$/, 'game', (store, session, _, body) => store.accountWrite(session, body)],
   ['GET', /^\/api\/profiles\/([\w.-]+)\/(events|export)$/, 'parent', (store, session, id, _, params) => store.query(session, id, params)],
   ['DELETE', /^\/api\/profiles\/([\w.-]+)$/, 'parent', (store, session, id) => {
     return store.deleteProfile(session, id);
@@ -80,12 +87,12 @@ const routes = [
   ['POST', /^\/api\/game\/events$/, 'game', flow(function* (store, session, _, body) { return { receipts: yield store.submit(session, body) }; })],
 ];
 
-async function readBody(req) {
+async function readBody(req, maxBytes) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 65536) {
+    if (size > maxBytes) {
       req.resume();
       throw new RequestError(413, 'payload_too_large');
     }
@@ -121,7 +128,12 @@ export function privateListener(host = '127.0.0.1') {
   return peers;
 }
 
-export function privateServer(store, { host = '127.0.0.1', tls } = {}) {
+export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } = {}) {
+  const originUrl = publicOrigin && new URL(publicOrigin);
+  if (originUrl && (originUrl.protocol !== 'https:' || originUrl.origin !== publicOrigin || host !== '127.0.0.1')) {
+    throw new Error('Public HTTPS origin requires a loopback listener behind the HTTPS reverse proxy');
+  }
+  if (store.policy.accountSync && !tls && !originUrl) throw new Error('Account synchronization requires HTTPS');
   const peers = privateListener(host);
   const shell = offlineShell();
   const scheme = tls ? 'https://' : 'http://';
@@ -133,12 +145,14 @@ export function privateServer(store, { host = '127.0.0.1', tls } = {}) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     try {
       const port = server.address().port;
-      const authority = host + (port === (tls ? 443 : 80) ? '' : ':' + port);
-      const origin = scheme + authority;
+      const authority = originUrl?.host ?? host + (port === (tls ? 443 : 80) ? '' : ':' + port);
+      const origin = originUrl?.origin ?? scheme + authority;
+      const landing = store.policy.accountSync && req.method === 'GET' && req.url === '/' &&
+        req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
       requireThat(req.socket.localAddress === host && isIPv4(req.socket.remoteAddress) &&
         peers.check(req.socket.remoteAddress) && req.headers.host === authority &&
         (req.headers.origin === undefined || req.headers.origin === origin) &&
-        (!req.headers['sec-fetch-site'] || ['same-origin', 'none'].includes(req.headers['sec-fetch-site'])),
+        (landing || !req.headers['sec-fetch-site'] || ['same-origin', 'none'].includes(req.headers['sec-fetch-site'])),
       host === '127.0.0.1' ? 'loopback_origin_required' : 'lan_origin_required', 403);
       const url = new URL(req.url, origin);
       requireThat(url.origin === origin, 'invalid_request_target');
@@ -191,10 +205,12 @@ export function privateServer(store, { host = '127.0.0.1', tls } = {}) {
       for (const [method, pattern, role, handler] of routes) {
         const match = pattern.exec(url.pathname);
         if (method !== req.method || !match) continue;
-        const body = ['POST', 'PUT'].includes(method) ? await readBody(req) : null;
+        const savePayload = url.pathname.endsWith('/play-import') || url.pathname === '/api/game/play-state';
+        const body = ['POST', 'PUT'].includes(method) ? await readBody(req, savePayload ? 5_000_000 : 65536) : null;
         await store.prune();
         const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
-        const result = await store.access(flow(function* () {
+        const access = store.policy.accountSync ? store.transaction : store.access;
+        const result = await access(flow(function* () {
           const session = role ? yield store.auth(token, role) : null;
           return yield handler(store, session, match[1], body, url.searchParams, match[2]);
         }));

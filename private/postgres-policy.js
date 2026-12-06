@@ -14,6 +14,10 @@ export const tablePrivileges = {
   away_slots: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
   paired_devices: ['SELECT', 'INSERT'],
   revoked_devices: ['SELECT', 'INSERT', 'DELETE'],
+  account_sessions: ['SELECT', 'INSERT'],
+  play_state: ['SELECT', 'INSERT', 'UPDATE'],
+  play_operations: ['SELECT', 'INSERT'],
+  play_rounds: ['SELECT', 'INSERT'],
 };
 export const apiRoles = ['anon', 'authenticated', 'authenticator', 'service_role'];
 

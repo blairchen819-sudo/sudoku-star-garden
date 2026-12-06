@@ -56,6 +56,8 @@ PIN 仅在本机通过随机盐和 PBKDF2-HMAC-SHA-256（600,000 次迭代）验
 
 ## 验证
 
+家庭账号同步与五款游戏的合成 HTTPS 预览见[多设备家庭档案](docs/account-sync.md)。
+
 ```sh
 npm test
 node scripts/puzzle-library-six.mjs verify

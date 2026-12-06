@@ -41,6 +41,12 @@ export function clearProfileQueues(storage, profile, { epoch, deleted, queue_sco
   const scopedPrefixes = queue_scopes.map(scope => queuePrefix + scope + ':');
   for (const key of Array.from({ length: storage.length }, (_, index) => storage.key(index))) {
     if (deleted && key !== marker && key.startsWith(profilePrefix(profile))) storage.removeItem(key);
+    if (!deleted && key.startsWith(profilePrefix(profile) + 'account:')) {
+      try {
+        const cached = JSON.parse(storage.getItem(key));
+        if (cached?.epoch < epoch) storage.removeItem(key);
+      } catch { storage.removeItem(key); }
+    }
     if (!key.startsWith(queuePrefix)) continue;
     let entry;
     try { entry = JSON.parse(storage.getItem(key)); } catch { continue; }
@@ -52,7 +58,8 @@ export function clearProfileQueues(storage, profile, { epoch, deleted, queue_sco
 
 // Store the opaque token in the current tab. The caller must explicitly restore the same
 // grant after a reload to use its queue; a new grant never reads an older queue.
-export function createGameQueue({ request, storage, scope, expiresAt, profile, epoch, beforeBatch, roundKeepUntil, onExpiredRound, clock = Date.now }) {
+export function createGameQueue({ request, storage, scope, expiresAt, profile, epoch, beforeBatch, roundKeepUntil,
+  onExpiredRound, recoverProfile = false, clock = Date.now }) {
   if (!storage || !/^[a-f0-9]{64}$/.test(scope) || !Number.isFinite(Date.parse(expiresAt))) {
     throw new TypeError('queue grant required');
   }
@@ -77,11 +84,14 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
       if (!entry || (entry.keepUntil == null && entry.expires <= clock() &&
           (!key.startsWith(scopedPrefix) || !Number.isFinite(roundKeepUntil?.(entry.event.round_id))))) {
         storage.removeItem(key);
-      } else if (key.startsWith(scopedPrefix)) {
+      } else if (key.startsWith(scopedPrefix) ||
+          (recoverProfile && entry.account && entry.profile === profile && entry.epoch === epoch)) {
         pending.push({ key, raw, ...entry });
       }
     }
-    return pending.sort((a, b) => a.event.round_id.localeCompare(b.event.round_id) || a.event.seq - b.event.seq);
+    return pending.sort((a, b) => a.event.round_id.localeCompare(b.event.round_id) ||
+      (recoverProfile ? (a.event.occurred_at_utc ?? '').localeCompare(b.event.occurred_at_utc ?? '') : 0) ||
+      a.event.seq - b.event.seq);
   }
 
   function discardRound(id) {
@@ -129,7 +139,8 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
     if (pending.length >= 500) throw new Error('queue_full');
     if (keepUntil != null && clock() > keepUntil) throw new Error('away_window_expired');
     storage.setItem(key, JSON.stringify({
-      event, profile, epoch, keepUntil, expires: Math.min(Date.parse(expiresAt), keepUntil ?? (clock() + 7 * dayMs)),
+      event, profile, epoch, keepUntil, ...(recoverProfile ? { account: true } : {}),
+      expires: Math.min(Date.parse(expiresAt), keepUntil ?? (clock() + 7 * dayMs)),
     }));
   }
 

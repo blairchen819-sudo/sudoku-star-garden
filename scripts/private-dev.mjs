@@ -26,7 +26,9 @@ const retentionDays = production ? approved === undefined ? null : Number(approv
 if (retentionDays !== null && (!Number.isInteger(retentionDays) || retentionDays < 8 || retentionDays > 365)) {
   throw new Error("Approved retention must be an integer from 8 to 365 days");
 }
-const options = { production, retentionDays };
+const accountSync = process.env.PRIVATE_STORE_ACCOUNT_SYNC === '1';
+const publicOrigin = process.env.PRIVATE_STORE_PUBLIC_ORIGIN;
+const options = { production, retentionDays, accountSync };
 const credentials = process.env.PRIVATE_STORE_INIT_PARENT_FILE;
 
 function initializeParent(existing) {
@@ -104,16 +106,17 @@ async function openPostgres() {
 async function start() {
   const store = driver === 'postgres' ? await openPostgres() : openSqlite();
   try {
-    if (!production) await seedSynthetic(store);
+    if (!production) await seedSynthetic(store, Date.now(), { accountSync });
     await store.prune();
   } catch (error) {
     await store.close();
     throw error;
   }
   const port = Number(process.env.PRIVATE_STORE_PORT ?? 4785);
-  const server = privateServer(store, { host, tls });
+  const server = privateServer(store, { host, tls, publicOrigin });
   server.listen(port, host, () => {
-    console.log(`${production ? 'Production' : 'Synthetic'} private store: ${tls ? 'https' : 'http'}://${host}:${server.address().port}/`);
+    const address = publicOrigin ?? `${tls ? 'https' : 'http'}://${host}:${server.address().port}`;
+    console.log(`${production ? 'Production' : 'Synthetic'} private store: ${address}/`);
   });
   const cleanup = setInterval(async () => {
     try { await store.prune(); }

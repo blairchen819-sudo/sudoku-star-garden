@@ -117,6 +117,10 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     if (!document.hidden && !current && Object.hasOwn(newGames, route)) void recover();
   });
   window.addEventListener('storage', refresh);
+  window.addEventListener('family-sync', () => {
+    refresh();
+    if (Object.hasOwn(newGames, route)) void recover();
+  });
   window.setInterval(refresh, 250);
   mode.addEventListener('change', refresh);
   document.querySelectorAll('.lobby-games a').forEach(link => link.addEventListener('click', event => {

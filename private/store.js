@@ -4,6 +4,7 @@ import { DAILY_LIMIT, OBSERVATION_LIMIT } from '../dist/games-common.js';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
 import { flow } from './sql-flow.js';
 import { postgresSession, sqliteSession } from './sql-session.js';
+import { playState } from './play-state.js';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { categories, dayMs, eventRow, games, id, int, isUtc, modes, requireThat, shape, shanghaiDate } from './events.js';
 
@@ -32,7 +33,8 @@ export async function openPostgresStore({ databaseUrl, schema = 'family_private'
   catch (error) { await sql.close(); throw error; }
 }
 
-function createStore(sqlSession, clock, { production = false, retentionDays = production ? null : 14, initializeParent } = {}) {
+function createStore(sqlSession, clock, { production = false, retentionDays = production ? null : 14, initializeParent,
+  accountSync = false } = {}) {
   if (retentionDays !== null && (!Number.isInteger(retentionDays) || retentionDays < 8 || retentionDays > 365)) {
     throw new Error("Retention must be an explicitly approved integer from 8 to 365 days");
   }
@@ -94,7 +96,18 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
     const session = yield get('SELECT * FROM sessions WHERE token_hash = ? AND expires_at > ?', digest(token), now());
     requireThat(session, 'unauthenticated', 401);
     requireThat(Boolean(session.profile_id) === (role === 'game'), 'wrong_role', 403);
-    if (session.profile_id) yield checkGameConsent(session);
+    if (session.profile_id) {
+      session.account = Boolean(yield get('SELECT 1 FROM account_sessions WHERE token_hash = ?', session.token_hash));
+      if (session.account) {
+        requireThat(accountSync, 'account_sync_disabled', 403);
+        const profile = yield get('SELECT consent, epoch FROM profiles WHERE id = ? AND family_id = ?',
+          session.profile_id, session.family_id);
+        requireThat(profile?.epoch === session.epoch, 'session_revoked', 403);
+        session.collect = collectionEnabled && Boolean(profile.consent);
+      } else {
+        yield checkGameConsent(session);
+      }
+    }
     return session;
   });
 
@@ -133,6 +146,14 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
     }));
   });
 
+  const accountSession = (session, profileId) => transaction(flow(function* () {
+    requireThat(accountSync, 'account_sync_disabled', 403);
+    const profile = yield profileFor(session, profileId);
+    const grant = yield issue(session.family_id, profile);
+    yield run('INSERT INTO account_sessions VALUES (?)', grant.queue_scope);
+    return { ...grant, account: true, collect: collectionEnabled && Boolean(profile.consent) };
+  }));
+
   const quota = flow(function* quota(profile, game, day) {
     const settings = (yield get('SELECT daily_limit, observation_limit, paused FROM game_limits WHERE profile_id = ? AND game = ?',
       profile, game)) ?? { daily_limit: DAILY_LIMIT, observation_limit: OBSERVATION_LIMIT, paused: 0 };
@@ -141,7 +162,10 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
       profile, game, day));
     const reserved = (yield get(`SELECT COUNT(*) AS count FROM away_slots WHERE profile_id = ? AND game = ? AND day = ?
       AND ticket IS NULL AND epoch = (SELECT epoch FROM profiles WHERE id = ?)`, profile, game, day, profile)).count;
-    const total = Math.max(0, settings.daily_limit - counts.total - reserved);
+    const extra = (yield get(`SELECT COUNT(*) AS count FROM play_rounds p
+      WHERE p.profile_id = ? AND p.game = ? AND p.day = ? AND NOT EXISTS
+        (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`, profile, game, day)).count;
+    const total = Math.max(0, settings.daily_limit - counts.total - reserved - extra);
     return { ...settings, paused: Boolean(settings.paused), remaining: {
       total, observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
     } };
@@ -354,20 +378,28 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
   });
 
   const dinoSeen = flow(function* dinoSeen(session) {
+    yield checkGameConsent(session);
     return (yield all('SELECT signature FROM dino_observation_seen WHERE profile_id = ? ORDER BY signature',
       session.profile_id)).map(row => row.signature);
   });
 
   const attach = flow(function* attach(session, roundId) {
     return yield transaction(flow(function* () {
-      yield checkGameConsent(session);
+      if (!session.account) yield checkGameConsent(session);
       const round = (yield get('SELECT * FROM rounds WHERE profile_id = ? AND round_id = ? AND epoch = ?',
         session.profile_id, roundId, session.epoch));
+      if (!round && session.account) {
+        const saved = yield get('SELECT * FROM play_rounds WHERE profile_id = ? AND round_id = ?', session.profile_id, roundId);
+        requireThat(saved, 'round_not_found', 404);
+        return { round_id: roundId, game: saved.game, mode: 'play', deadline_utc: saved.deadline_utc,
+          resumed: true, collect: false };
+      }
       requireThat(round, 'round_not_found', 404);
       const assignment = (yield get('SELECT plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?',
         session.profile_id, roundId));
       yield allowRound(session, roundId);
-      return yield roundState(round, true, assignment && JSON.parse(assignment.plan));
+      return { ...(yield roundState(round, true, assignment && JSON.parse(assignment.plan))),
+        ...(session.account ? { collect: session.collect } : {}) };
     }));
   });
 
@@ -379,7 +411,7 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
     requireThat(!body.signature || (body.game === 'dino-ten' && mode === 'observation'));
     return yield transaction(flow(function* () {
       const startedAt = acceptedAt ?? now();
-      yield checkGameConsent(session);
+      if (!session.account || mode === 'observation') yield checkGameConsent(session);
       const profile = session.profile_id;
       const currentQuota = yield quota(profile, body.game, shanghaiDate(startedAt));
       requireThat(!currentQuota.paused, 'game_paused', 409);
@@ -392,8 +424,11 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
         yield allowRound(session, body.round_id);
         const saved = yield get('SELECT difficulty, plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?', profile, body.round_id);
         requireThat(!saved || body.difficulty === saved.difficulty, 'round_conflict', 409);
-        return yield roundState(existing, true, saved && JSON.parse(saved.plan));
+        return { ...(yield roundState(existing, true, saved && JSON.parse(saved.plan))),
+          ...(session.account ? { collect: session.collect } : {}) };
       }
+      if (session.account) requireThat(!(yield get('SELECT 1 FROM play_rounds WHERE profile_id = ? AND round_id = ?',
+        profile, body.round_id)), 'round_conflict', 409);
       const round = {
         profile_id: profile, round_id: body.round_id, game: body.game, mode,
         started_at_utc: startedAt, start_shanghai_date: shanghaiDate(startedAt),
@@ -406,6 +441,10 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
       const plan = assigned ? (yield observationPlan(round, body.difficulty)) : null;
       requireThat(!assigned || plan, 'observation_unavailable', 409);
       yield run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?)', ...Object.values(round));
+      if (session.account && mode === 'play') {
+        yield run('INSERT INTO play_rounds VALUES (?, ?, ?, ?, ?, ?, 0)', profile, round.round_id, round.game,
+          round.start_shanghai_date, round.started_at_utc, round.deadline_utc);
+      }
       if (body.game === 'dino-ten' && mode === 'observation') {
         requireThat(body.signature, 'missing_observation_signature');
         yield claimSignature(profile, round.round_id, body.signature);
@@ -415,7 +454,7 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
           plan.item_id ?? plan.route.id, round.start_shanghai_date, plan.condition, JSON.stringify(plan));
       }
       yield allowRound(session, body.round_id);
-      return yield roundState(round, false, plan);
+      return { ...(yield roundState(round, false, plan)), ...(session.account ? { collect: session.collect } : {}) };
     }));
   });
 
@@ -440,7 +479,14 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
     const round = (yield get(`SELECT r.* FROM rounds r JOIN session_rounds s USING (profile_id, round_id)
       WHERE s.token_hash = ? AND r.round_id = ? AND r.epoch = ?`, session.token_hash, event.round_id, session.epoch));
     requireThat(round, 'round_not_found', 404);
-    const row = eventRow(event, round, received);
+    const accepted = session.account && (yield get('SELECT seq FROM events WHERE profile_id = ? AND event_id = ?',
+      session.profile_id, event.event_id ?? ''));
+    // Each device retains its own event IDs and ordering. The account stream
+    // assigns the shared sequence once, under the same lock as the insert.
+    const seq = session.account ? (accepted?.seq ?? (yield get(`SELECT COALESCE(MAX(seq), 0) + 1 AS seq
+      FROM events WHERE profile_id = ? AND round_id = ?`, session.profile_id, event.round_id)).seq) : event.seq;
+    if (session.account) requireThat(int(event.seq) && event.seq > 0);
+    const row = eventRow({ ...event, seq }, round, received);
     if (round.game === 'dino-ten' && round.mode === 'observation' && row.event_type === 'present') {
       const signature = JSON.parse(row.details)?.signature?.join('+');
       requireThat(dinoSignature(signature) && (yield get(`SELECT 1 FROM dino_observation_seen
@@ -477,7 +523,7 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
       }
       yield insertEvent(row);
     }
-    return { event_id: row.event_id, round_id: row.round_id, seq: row.seq, duplicate: Boolean(previous) };
+    return { event_id: row.event_id, round_id: row.round_id, seq: event.seq, duplicate: Boolean(previous) };
   });
 
   const query = flow(function* query(session, profileId, params) {
@@ -572,6 +618,22 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
     return { deleted: true, queue_scopes };
   }));
 
+  const play = playState({ get, run, clock, limits, profileFor, setLimit });
+  const accountOnly = session => requireThat(accountSync && session.account, 'account_session_required', 403);
+  const accountRead = flow(function* (session) {
+    accountOnly(session);
+    return { ...(yield play.read(session.profile_id)), collect: session.collect };
+  });
+  const accountWrite = (session, body) => transaction(() => {
+    accountOnly(session);
+    return play.write(session.profile_id, body);
+  });
+  const parentPlay = operation => (session, profile, body) => transaction(flow(function* () {
+    requireThat(accountSync, 'account_sync_disabled', 403);
+    yield profileFor(session, profile);
+    return yield operation(session, profile, body);
+  }));
+
   return sqlSession.access(flow(function* initialize() {
     if (production && initializeParent) {
       const existing = yield get('SELECT 1 FROM families LIMIT 1');
@@ -589,7 +651,7 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
     const scope = operation => (...args) => sqlSession.access(() => operation(...args));
     return {
       db: sqlSession.db, sql: sqlSession, access: sqlSession.access, close: sqlSession.close, transaction,
-      policy: { production, retentionDays, collectionEnabled },
+      policy: { production, retentionDays, collectionEnabled, ...(accountSync ? { accountSync } : {}) },
       setLimit: scope(setLimit), bindDevice: scope(bindDevice), pairedDevices: scope(pairedDevices),
       revokeDevice: scope(revokeDevice), awaySlots: scope(awaySlots), redeemAway: scope(redeemAway),
       gameLimits: scope(session => limits(session.profile_id)), parentLimits: scope(parentLimits),
@@ -598,6 +660,10 @@ function createStore(sqlSession, clock, { production = false, retentionDays = pr
       claimDino: scope(claimDino), dinoSeen: scope(dinoSeen), submit: scope(submit), query: scope(query),
       profiles: scope(session => all('SELECT id, consent FROM profiles WHERE family_id = ? ORDER BY id', session.family_id)),
       deleteProfile: scope(deleteProfile),
+      accountSession, accountRead, accountWrite,
+      parentPlay: parentPlay((_, profile) => play.read(profile)),
+      importPlay: parentPlay(play.importSave),
+      playSettings: parentPlay(play.settings),
     };
   }));
 }

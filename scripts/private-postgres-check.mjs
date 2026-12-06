@@ -41,7 +41,7 @@ try {
   run(pgCommand('initdb'), ['-D', data, '-U', adminRole, '--auth-host=scram-sha-256', '--auth-local=trust',
     '--pwfile=' + passwordFile, '--locale=C', '--encoding=UTF8']);
   await rm(passwordFile);
-  run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
+  run(process.env.OPENSSL_BIN ?? 'openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
     '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1', '-out', caFile, '-keyout', keyFile]);
   await chmod(keyFile, 0o600);
   const hba = join(data, 'pg_hba.conf');
@@ -85,12 +85,21 @@ try {
     PRIVATE_STORE_PG_APP_ROLE: appRole, PRIVATE_STORE_PG_CA_FILE: caFile,
     PRIVATE_STORE_PG_MIGRATION_URL: migrationUrl.replace('@127.0.0.1:', '@localhost:') + '?sslmode=verify-full',
   };
-  run(process.execPath, ['scripts/private-postgres-migrate.mjs'], migrationEnv);
-  run(process.execPath, ['scripts/private-postgres-migrate.mjs'], migrationEnv);
-  run(process.execPath, ['--test', 'tests/private-store.test.js', 'tests/private-postgres.test.js'], env);
-  run(process.execPath, ['scripts/private-away-browser.mjs', 'chromium'], {
-    ...env, PRIVATE_AWAY_OUTPUT: '../output/evidence/supabase-connect/',
-  });
+  if (process.env.PRIVATE_TEST_ACCOUNT !== 'only') {
+    run(process.execPath, ['scripts/private-postgres-migrate.mjs'], migrationEnv);
+    run(process.execPath, ['scripts/private-postgres-migrate.mjs'], migrationEnv);
+    run(process.execPath, ['--test', 'tests/private-store.test.js', 'tests/private-postgres.test.js'], env);
+  }
+  if (['1', 'only'].includes(process.env.PRIVATE_TEST_ACCOUNT)) {
+    run(process.execPath, ['scripts/private-postgres-migrate.mjs'], {
+      ...migrationEnv, PRIVATE_STORE_PG_SCHEMA: 'family_private_account',
+    });
+    run(process.execPath, ['scripts/account-sync-browser.mjs'], env);
+  } else {
+    run(process.execPath, ['scripts/private-away-browser.mjs', 'chromium'], {
+      ...env, PRIVATE_AWAY_OUTPUT: '../output/evidence/supabase-connect/',
+    });
+  }
 } finally {
   if (started) {
     run(pgCommand('pg_ctl'), ['-D', data, '-m', 'fast', '-w', 'stop']);

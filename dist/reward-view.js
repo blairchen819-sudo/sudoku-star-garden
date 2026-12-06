@@ -45,7 +45,7 @@ function monthLabel(month) {
   return `${year} 年 ${Number(number)} 月`;
 }
 
-export function setupRewards({ getFamily, synchronize, canRedeem, update, localId }) {
+export function setupRewards({ getFamily, synchronize, canRedeem, update, localId, account, redeem = update }) {
   const dialog = get('reward-dialog');
   const content = get('reward-content');
   const title = get('reward-title');
@@ -181,7 +181,7 @@ export function setupRewards({ getFamily, synchronize, canRedeem, update, localI
       cancel.disabled = true;
       const isCurrent = () => dialog.open && confirm.isConnected;
       const id = `redeem:${localId()}`;
-      const result = await update(family => isCurrent()
+      const result = await redeem(family => isCurrent()
         ? redeemGift(family.rewards, offer, Date.now(), id) : '兑换确认已关闭。');
       if (isCurrent()) gifts(result || `已兑换「${offer.name}」！`);
     }, true);
@@ -192,6 +192,10 @@ export function setupRewards({ getFamily, synchronize, canRedeem, update, localI
   }
 
   function settingsGate(back, notice) {
+    if (account) {
+      location.assign('/');
+      return;
+    }
     const pin = getFamily().parent.pin;
     const creating = !pin;
     draw('settings-gate', creating ? '家长首次设置 PIN' : '家长设置', notice);

@@ -6,6 +6,7 @@
     "test": "node --test",
     "private:dev": "node scripts/private-dev.mjs",
     "private:test": "node --test tests/private-store.test.js",
+    "private:test:account": "node scripts/account-sync-browser.mjs",
     "private:postgres:migrate": "node scripts/private-postgres-migrate.mjs",
     "private:test:postgres": "node scripts/private-postgres-check.mjs"
   },
