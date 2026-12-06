@@ -7,9 +7,12 @@ import { solutions } from '../dist/dino.js';
 import { monthlyProgress } from '../dist/rewards.js';
 import { apiOrigin, siteOrigin, localDatabase, localFetch, localStatus } from './supabase-direct-local.mjs';
 
-const evidence = 'output/evidence/supabase-direct/';
 const oldRevision = '2af9e285393fc36d6d34b65a676637ef4beb7fc0';
-const [, , engine] = process.argv;
+const [, , candidate] = process.argv;
+const concurrent = candidate === 'concurrent-enter';
+const engine = concurrent ? 'chromium' : candidate;
+const evidence = (process.env.SUDOKU_DIRECT_EVIDENCE ??
+  (concurrent ? 'output/evidence/concurrent-enter' : 'output/evidence/supabase-direct')).replace(/\/$/, '') + '/';
 const engines = { chromium, webkit };
 assert.ok(Object.hasOwn(engines, engine), 'Choose chromium or webkit');
 await mkdir(evidence, { recursive: true });
@@ -67,7 +70,7 @@ const api = (path, method = 'GET', data, token) => {
 const summary = { engine, tls: transport.tls, defaultCollectionDisabled: true, oldRevision };
 const network = [];
 const browser = await engines[engine].launch({ headless: true });
-try {
+async function run() {
   const [one, two, other, guest] = await Promise.all(Array.from({ length: 4 }, () =>
     browser.newContext({ acceptDownloads: true, ignoreHTTPSErrors: true })));
   const [a, b, c, publicPage] = await Promise.all([one, two, other, guest].map(context => context.newPage()));
@@ -131,6 +134,8 @@ try {
     await idlePortal(page);
     await button(page, '进入家庭游戏').click();
     await page.locator('#private-shell').waitFor();
+    assert.ok(await sync(page));
+    await page.evaluate(() => dispatchEvent(new Event('online')));
     await accountStatus(page);
   }
   function waitSave(page, game, condition) {
@@ -208,7 +213,9 @@ try {
   await publicPage.locator('#limits-dialog button', { hasText: '关闭' }).click();
   await publicPage.getByRole('link', { name: '家长家庭档案' }).click();
   await publicPage.locator('#login').waitFor();
-  await Promise.all([login(a, primary), login(b, primary), login(c, foreign)]);
+  await login(a, primary);
+  await login(b, primary);
+  await login(c, foreign);
   assert.deepEqual(await optionsFor(a), primary.ids);
   assert.deepEqual(await optionsFor(b), primary.ids);
   assert.deepEqual(await optionsFor(c), foreign.ids);
@@ -218,6 +225,117 @@ try {
   competing.save.score++;
   await upload(a, Buffer.from(JSON.stringify(competing)), '此档案已有进度，无法覆盖或合并。');
   assert.equal((await api(path + '/play-state', 'GET', undefined, parent)).body.revision, 1);
+  if (concurrent) {
+    const safari = await webkit.launch({ headless: true });
+    async function checkEntry(name, credentials, id, parentToken, legacyConflict = false) {
+      const profilePath = '/profiles/' + id + '/play-state';
+      const initial = (await api(profilePath, 'GET', undefined, parentToken)).body;
+      const emptyProfile = name !== 'populated';
+      assert.equal(initial.revision, emptyProfile ? 0 : 1);
+      assert.equal(initial.snapshot.protection.rounds.length === 0, emptyProfile);
+      if (!emptyProfile) assert.equal(initial.snapshot.dino.settings.seconds, 91);
+      const devices = await Promise.all([browser, safari].map(instance =>
+        instance.newContext({ ignoreHTTPSErrors: true })));
+      let release;
+      const bothRead = new Promise(resolve => { release = resolve; });
+      const revisions = [];
+      try {
+        const pages = await Promise.all(devices.map(device => device.newPage()));
+        for (const page of pages) {
+          await page.exposeFunction('initialSaveRead', revision => {
+            revisions.push(revision);
+            if (revisions.length === 2) release();
+            return bothRead;
+          });
+          await page.addInitScript(({ apiOrigin, legacyConflict }) => {
+            window.entryCheck = { writes: [], statuses: [], starts: 0 };
+            document.addEventListener('DOMContentLoaded', () => {
+              const status = document.querySelector('#private-status');
+              if (status) new MutationObserver(() => window.entryCheck.statuses.push(status.textContent))
+                .observe(status, { subtree: true, characterData: true, childList: true });
+            });
+            const fetcher = window.fetch;
+            let read = false;
+            window.fetch = async (url, options) => {
+              const response = await fetcher(url, options);
+              const pathname = String(url).slice(apiOrigin.length);
+              if (!String(url).startsWith(apiOrigin + '/functions/v1/family/game/')) return response;
+              if (pathname.endsWith('/game/rounds') && options?.method === 'POST') window.entryCheck.starts++;
+              if (!pathname.endsWith('/game/play-state')) return response;
+              const result = await response.clone().json();
+              if (options?.method === 'PUT') {
+                const legacy = legacyConflict && response.ok && result.duplicate;
+                const { revision: base, operation_id: operation } = JSON.parse(options.body);
+                window.entryCheck.writes.push({ base, operation, status: response.status, duplicate: result.duplicate,
+                  revision: result.revision, error: result.error, ...(legacy && { clientStatus: 409 }) });
+                if (legacy) return new Response(JSON.stringify({ error: 'save_conflict' }), { status: 409 });
+              } else if (!read && response.ok) {
+                read = true;
+                await window.initialSaveRead(result.revision);
+              }
+              return response;
+            };
+          }, { apiOrigin, legacyConflict });
+        }
+        await Promise.all(pages.map(async page => {
+          await login(page, credentials);
+          await picker(page).selectOption(id);
+          await idlePortal(page);
+        }));
+        await Promise.all(pages.map(async page => {
+          await button(page, '进入家庭游戏').click();
+          await page.locator('#private-shell').waitFor();
+        }));
+        assert.ok((await Promise.all(pages.map(sync))).every(Boolean));
+        await Promise.all(pages.map(page => page.evaluate(() => dispatchEvent(new Event('online')))));
+        await Promise.all(pages.map(accountStatus));
+        const final = (await api(profilePath, 'GET', undefined, parentToken)).body;
+        assert.deepEqual(revisions, [initial.revision, initial.revision]);
+        assert.equal(final.revision, initial.revision + Number(emptyProfile));
+        assert.deepEqual(final.snapshot.protection.rounds, initial.snapshot.protection.rounds);
+        assert.deepEqual(final.snapshot.protection.settings, initial.snapshot.protection.settings);
+        assert.deepEqual(final.snapshot.dino.settings, initial.snapshot.dino.settings);
+        assert.equal(final.snapshot.score, initial.snapshot.score);
+        const results = await Promise.all(pages.map(async (page, index) => {
+          const engine = ['chromium', 'webkit'][index];
+          assert.equal(await page.locator('#lobby:visible nav a').count(), 5);
+          const local = await state(page);
+          assert.deepEqual(local, final.snapshot);
+          const { statuses, writes, starts } = await page.evaluate(() => window.entryCheck);
+          assert.equal(starts, 0);
+          assert.ok(statuses.every(status => !status.includes('待送的本机改动未生效')));
+          await page.screenshot({ path: evidence + name + '-' + engine + '.png' });
+          return { engine, statuses, writes, starts };
+        }));
+        const writes = results.flatMap(device => device.writes);
+        if (!emptyProfile) {
+          assert.deepEqual(writes, []);
+        } else {
+          assert.equal(new Set(writes.map(write => write.operation)).size, 2);
+          assert.deepEqual(writes.map(write => write.base), [initial.revision, initial.revision]);
+          assert.deepEqual(writes.map(write => write.status), [200, 200]);
+          assert.deepEqual(writes.map(write => write.duplicate).sort(), [false, true]);
+          assert.deepEqual(writes.map(write => write.revision), [final.revision, final.revision]);
+        }
+        assert.equal(writes.filter(write => write.clientStatus === 409).length, Number(legacyConflict));
+        return { name, initialRevision: initial.revision, finalRevision: final.revision,
+          rounds: final.snapshot.protection.rounds.length, dinoSeconds: final.snapshot.dino.settings.seconds, devices: results };
+      } finally {
+        await Promise.all(devices.map(device => device.close()));
+      }
+    }
+    try {
+      const results = [];
+      results.push(await checkEntry('empty', primary, alt, parent));
+      results.push(await checkEntry('populated', primary, profile, parent));
+      results.push(await checkEntry('legacy-conflict', foreign, foreign.ids[0], outsider, true));
+      await writeFile(evidence + 'concurrent-enter.json', JSON.stringify(results, null, 2) + '\n');
+      console.log('Concurrent entry passed in Chromium and WebKit');
+    } finally {
+      await safari.close();
+    }
+    return;
+  }
   await Promise.all([enter(a), enter(b)]);
   assert.equal((await grant(a)).collect, false);
   assert.notEqual((await grant(a)).token, (await grant(b)).token);
@@ -550,6 +668,9 @@ try {
     familyRequestCount: familyRequests.length, familyRequestOrigins: [...new Set(familyRequests.map(row => row.origin))] });
   console.log(JSON.stringify(summary, null, 2));
   await writeFile(evidence + engine + '.json', JSON.stringify(summary, null, 2) + '\n');
+}
+try {
+  await run();
 } finally {
   await writeFile(evidence + engine + '-network.json', JSON.stringify(network, null, 2) + '\n');
   await browser.close();

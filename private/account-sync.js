@@ -1,5 +1,27 @@
 import { exportPlaySave, localId, readFamily } from '/play/family.js';
 
+function equalJson(left, right) {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object' ||
+      Array.isArray(left) !== Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length &&
+    keys.every(key => Object.hasOwn(right, key) && equalJson(left[key], right[key]));
+}
+
+function comparable(snapshot) {
+  // The server owns quota settings, and device clock floors stay local.
+  return { ...snapshot, clockFloor: 0, wallFloor: 0, protection: { ...snapshot.protection, settings: null } };
+}
+
+function projectSave(raw) {
+  const snapshot = JSON.parse(exportPlaySave(readFamily(raw, false), { includeOnline: true })).save;
+  // Clock checks and observation-only changes stay local.
+  snapshot.clockFloor = 0;
+  snapshot.wallFloor = 0;
+  return snapshot;
+}
+
 // The cached save and its outbox are written together. One frozen operation can
 // be retried after a lost response while newer local play coalesces into a draft.
 export function createAccountSync({ request, key, grant, beforeAdopt, changed }) {
@@ -16,11 +38,7 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     getItem: () => read().local,
     setItem(_, raw) {
       const current = read();
-      const snapshot = JSON.parse(exportPlaySave(readFamily(raw, false), { includeOnline: true })).save;
-      snapshot.parent = { pin: null, failures: 0, retryAt: 0, attempt: null };
-      // Clock checks and observation-only changes stay local.
-      snapshot.clockFloor = 0;
-      snapshot.wallFloor = 0;
+      const snapshot = projectSave(raw);
       const serialized = JSON.stringify(snapshot);
       if (serialized !== current.projection) notice = undefined;
       put({ ...current, local: raw, draft: serialized === current.projection ? current.draft : snapshot,
@@ -33,13 +51,20 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   let stopped = false;
   const lock = (work) => navigator.locks.request(key + ':sync', work);
 
-  async function adopt(remote, failure) {
+  async function adopt(remote, failure, equivalent = false) {
     await beforeAdopt(remote.snapshot);
     if (stopped) return;
     const current = read();
-    if (!failure && (current.pending || current.draft || remote.revision < current.revision)) return;
+    if (equivalent && current.draft) {
+      // Edits made during the request still need to be sent.
+      put({ ...current, revision: remote.revision, pending: null });
+      return;
+    }
+    if (!failure && !equivalent && (current.pending || current.draft || remote.revision < current.revision)) return;
     const local = JSON.stringify(remote.snapshot);
-    put({ ...empty, revision: remote.revision, local, projection: local });
+    // Use the same projection for the baseline and for subsequent writes.
+    put({ ...empty, revision: remote.revision, local, projection: JSON.stringify(projectSave(local)) });
+    if (equivalent) notice = undefined;
     if (failure) notice = ({
       save_conflict: '其他设备或家长先更新了档案，待送的本机改动未生效。',
       settlement_expired: '本局已过结算时限，待送的本机改动未生效。',
@@ -64,9 +89,16 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
         put({ ...latest, revision, pending: null });
       } catch (error) {
         if (![400, 409, 413].includes(error.status)) throw error;
-        await adopt(await request('/game/play-state'), error.message);
-        return false;
+        const remote = await request('/game/play-state');
+        if (error.message === 'save_conflict' &&
+            equalJson(comparable(record.pending.snapshot), comparable(remote.snapshot))) {
+          await adopt(remote, undefined, true);
+        } else {
+          await adopt(remote, error.message);
+          return false;
+        }
       }
+      if (stopped) return;
       record = read();
     }
     const remote = await request('/game/play-state');

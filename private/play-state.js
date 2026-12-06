@@ -83,9 +83,13 @@ export function playState({ get, run, clock, limits, profileFor, setLimit }) {
     }
     const row = yield rowFor(profile);
     const revision = row?.revision ?? 0;
-    requireThat(body.revision === revision, 'save_conflict', 409);
     const prior = row ? JSON.parse(row.snapshot) : blank();
     snapshot.protection.settings = prior.protection.settings;
+    if (body.revision !== revision) {
+      requireThat(equal(prior, snapshot), 'save_conflict', 409);
+      yield run('INSERT INTO play_operations VALUES (?, ?, ?, ?)', profile, body.operation_id, signature, revision);
+      return { revision, duplicate: true };
+    }
     requireThat(equal(prior.rewards.gifts, snapshot.rewards.gifts) &&
       equal(prior.dino.settings, snapshot.dino.settings), 'parent_settings_required', 403);
 

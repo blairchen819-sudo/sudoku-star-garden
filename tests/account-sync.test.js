@@ -79,7 +79,14 @@ test('a duplicate migration preserves the authoritative balance, quota and redem
   const body = { operation_id: 'redemption', revision: 1, snapshot };
   assert.deepEqual(store.accountWrite(a, body), { revision: 2, duplicate: false });
   assert.deepEqual(store.accountWrite(b, body), { revision: 2, duplicate: true });
-  assert.throws(() => store.accountWrite(b, { ...body, operation_id: 'stale-device' }), { message: 'save_conflict' });
+  const equivalent = { ...body, operation_id: 'stale-device' };
+  equivalent.snapshot = structuredClone(snapshot);
+  equivalent.snapshot.protection.settings = {};
+  assert.deepEqual(store.accountWrite(b, equivalent), { revision: 2, duplicate: true });
+  assert.deepEqual(store.accountWrite(b, equivalent), { revision: 2, duplicate: true });
+  assert.throws(() => store.accountWrite(b, { ...equivalent, snapshot: firstRead.snapshot }), { message: 'operation_conflict' });
+  assert.throws(() => store.accountWrite(b, { ...body, operation_id: 'divergent-device', snapshot: firstRead.snapshot }),
+    { message: 'save_conflict' });
   assert.deepEqual(store.importPlay(parent, profile, fixture), { revision: 2, duplicate: true });
   assert.throws(() => store.importPlay(parent, profile, { ...fixture, save: { ...fixture.save, score: 73 } }),
     { message: 'profile_save_exists' });
@@ -89,6 +96,9 @@ test('a duplicate migration preserves the authoritative balance, quota and redem
   const tampered = structuredClone(now.snapshot);
   tampered.rewards.gifts[0].cost = 1;
   assert.throws(() => store.accountWrite(b, { operation_id: 'gift-edit', revision: 2, snapshot: tampered }), { status: 403 });
+  assert.equal(store.playSettings(parent, profile, { seconds: 92 }).revision, 3);
+  assert.deepEqual(store.accountWrite(b, equivalent), { revision: 2, duplicate: true });
+  assert.equal(store.accountRead(b).revision, 3);
 });
 
 test('two game grants share a Dino settlement and its album draw exactly once', async t => {
