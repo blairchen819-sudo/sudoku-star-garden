@@ -6,7 +6,7 @@ import {
 } from '../dist/dino.js';
 import { readFamily, serializeFamily } from '../dist/family.js';
 import { monthlyProgress, recordCompletion } from '../dist/rewards.js';
-import { collectedCount } from '../dist/dino-album.js';
+import { applyDraw, collectedCount } from '../dist/dino-album.js';
 import { openStore } from '../private/store.js';
 import { seedSynthetic, roles } from '../private/seed.js';
 
@@ -257,20 +257,36 @@ function unchanged(store, session, shared, first, quota) {
 test('family server refuses a settlement that is not one whole round with its own card', async t => {
   const { store, b, first, shared, game } = await accountRound(t, 'synthetic-dino-forged');
   const quota = store.gameLimits(b).games['dino-ten'].remaining;
-  // Never answered: a hand-made summary claiming ten questions and 5 points without a draw.
+  // A hand-made settlement with a correctly drawn card, a 5-point entry and a completed protection row.
   const forged = structuredClone(game);
   recordCompletion(forged.rewards, 'synthetic-dino-forged', 5, first, 'dino');
-  forged.dino.last = { id: 'synthetic-dino-forged', score: 5, base: 5, bonus: 0, issued: 1, completed: 10, at: first,
-    reason: 'ended', feedback: null, count: 2, draw: null, credited: true, variant: 'classic' };
+  const { album, draw } = applyDraw(forged.dino.album, 'synthetic-dino-forged', 2, rolls());
+  forged.dino.album = album;
+  forged.dino.last = { id: 'synthetic-dino-forged', score: 5, base: 5, bonus: 0, issued: 10, completed: 10, at: first,
+    reason: 'completed', feedback: null, count: 2, credited: true, variant: 'classic',
+    draw: { id: draw.id, first: draw.first, count: draw.count, pool: draw.pool } };
   forged.dino.run = null;
   forged.protection.rounds[0].end_reason = 'completed';
-  for (const [index, variant] of [{}, { reason: 'completed' }, { reason: 'completed', issued: 10 }].entries()) {
+  const noLedger = structuredClone(forged);
+  noLedger.rewards = structuredClone(game.rewards);
+  const cases = [
+    [{ issued: 1, reason: 'ended' }, 'invalid_dino_draw'],
+    [{ issued: 1 }, 'invalid_settlement'],
+    [{ completed: 9 }, 'invalid_dino_draw'],
+    [{ variant: 'observation' }, 'invalid_dino_draw'],
+    [{ score: 280, base: 200, bonus: 80 }, 'invalid_settlement'],
+    [{ credited: false }, 'invalid_settlement'],
+  ];
+  for (const [index, [change, message]] of cases.entries()) {
     const attempt = structuredClone(forged);
-    Object.assign(attempt.dino.last, variant);
+    Object.assign(attempt.dino.last, change);
     assert.throws(() => store.accountWrite(b, { operation_id: 'forged-' + index, revision: shared.revision,
-      snapshot: attempt }), { status: 409, message: 'invalid_settlement' });
+      snapshot: attempt }), { status: 409, message }, JSON.stringify(change));
     unchanged(store, b, shared, first, quota);
   }
+  assert.throws(() => store.accountWrite(b, { operation_id: 'forged-no-ledger', revision: shared.revision,
+    snapshot: noLedger }), { status: 409, message: 'invalid_dino_draw' });
+  unchanged(store, b, shared, first, quota);
 });
 
 test('family server refuses 5 points before the tenth question and accepts a resumed older round at 5', async t => {
