@@ -1,0 +1,316 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFamily, serializeFamily, exportPlaySave, localId } from '../dist/family.js';
+import {
+  EGG_MEMORY_BANK_VERSION,
+  EGG_OBSERVATION_CONDITION,
+  EGG_OBSERVATION_DIFFICULTY,
+  rollEggDaily,
+  settleEggDaily,
+  startEggLevel,
+  syncEggPreview,
+  walkEggStep,
+} from '../dist/egg-delivery.js';
+import { previewDurationMs } from '../dist/library/egg-routes.js';
+import { monthlyProgress } from '../dist/rewards.js';
+import { mapRendererEvent } from '../private/game-link.js';
+import { openStore } from '../private/store.js';
+import { roles, seedSynthetic } from '../private/seed.js';
+
+function createFixture(t, startIso = '2026-11-30T14:00:00.000Z') {
+  let now = Date.parse(startIso);
+  const store = openStore(':memory:', () => now, { accountSync: true, retentionDays: 14 });
+  t.after(() => store.close());
+  return {
+    store,
+    now: () => now,
+    setNow: value => { now = value; },
+    advance: ms => { now += ms; },
+  };
+}
+
+function wrongNeighbor(cells, layout = '5x5-open') {
+  const start = cells[0];
+  return [start + 1, start - 1, start + 5, start - 5].find(c =>
+    c >= 0 && c < 25 &&
+    Math.abs((c % 5) - (start % 5)) + Math.abs(Math.floor(c / 5) - Math.floor(start / 5)) === 1 &&
+    c !== cells[1]);
+}
+
+test('account egg daily challenge enforces 1/day concurrency, settles 9 on 10-step failure, 0 on first-level failure, and cross-month rollover', async t => {
+  const { store, now, setNow } = createFixture(t, '2026-11-30T14:00:00.000Z'); // 22:00 Shanghai Nov 30
+  await seedSynthetic(store, now(), { accountSync: true });
+  const parent = store.auth(store.login(roles[0]).token, 'parent');
+  const { id: profile } = store.profiles(parent)[0];
+  store.consent(parent, profile, { enabled: true });
+
+  const deviceA = store.auth(store.accountSession(parent, profile).token, 'game');
+  const deviceB = store.auth(store.accountSession(parent, profile).token, 'game');
+
+  // Device A reserves today's 1 daily challenge; concurrent Device B gets 409 daily_limit!
+  const localRound = localId();
+  const serverRoundId = 'ui-' + localRound.replaceAll(':', '-');
+  const resA = store.start(deviceA, { round_id: serverRoundId, game: 'egg-delivery', mode: 'play' });
+  assert.equal(resA.remaining.play, 0);
+  assert.equal(resA.remaining.observation, 1);
+  assert.throws(() => store.start(deviceB, {
+    round_id: 'ui-concurrent', game: 'egg-delivery', mode: 'play',
+  }), { status: 409, message: 'daily_limit' });
+
+  // Observation remains allowed independently (step-3 only; legacy low/high rejected).
+  assert.throws(() => store.start(deviceA, {
+    round_id: 'ui-bad-obs', game: 'egg-delivery', mode: 'observation', difficulty: 'low',
+  }), { status: 400 });
+  const obs = store.start(deviceA, {
+    round_id: 'ui-obs-1', game: 'egg-delivery', mode: 'observation', difficulty: EGG_OBSERVATION_DIFFICULTY,
+  });
+  assert.equal(obs.plan.bank_version, EGG_MEMORY_BANK_VERSION);
+  assert.equal(obs.plan.condition, EGG_OBSERVATION_CONDITION);
+  assert.equal(obs.plan.routes.length, 3);
+
+  // Submit trial 1 & trial 2 events with mapRendererEvent to prove server event validation.
+  const obsEvents = [
+    { game: 'egg-delivery', event_type: 'item_presented', item_id: obs.plan.routes[0].id, trial: 1,
+      route_length: 3, turns: 2, branches: obs.plan.routes[0].branches, preview_ms: 6000, hint: 'not_applicable' },
+    { game: 'egg-delivery', event_type: 'preview_hidden', item_id: obs.plan.routes[0].id, trial: 1,
+      route_length: 3, turns: 2, branches: obs.plan.routes[0].branches },
+    { game: 'egg-delivery', event_type: 'step', item_id: obs.plan.routes[0].id, trial: 1,
+      route_length: 3, turns: 2, branches: obs.plan.routes[0].branches, step: 1, expected_step: 1, actual_step: 1,
+      expected: obs.plan.routes[0].steps[0], response: obs.plan.routes[0].steps[0], outcome: 'correct',
+      correct_steps: 1, prefix_correct: 1, active_ms: 420 },
+    { game: 'egg-delivery', event_type: 'trial_result', item_id: obs.plan.routes[0].id, trial: 1,
+      route_length: 3, turns: 2, branches: obs.plan.routes[0].branches, outcome: 'correct',
+      correct_steps: 3, prefix_correct: 3, first_error_step: 0, expected_step: 0, active_ms: 1500 },
+    { game: 'egg-delivery', event_type: 'round_end', item_id: obs.plan.item_id, trial: 1,
+      valid_routes: 1, total_routes: 3, correct_steps: 1, end_reason: 'manual_exit', outcome: 'interrupted' },
+  ].map((raw, index) => ({
+    ...mapRendererEvent(raw, { plan: obs.plan, item: obs.plan.item_id }),
+    round_id: 'ui-obs-1',
+    event_id: `obs-ev-${index}`,
+    seq: index + 1,
+    schema_version: 1,
+  }));
+  const receipts = store.submit(deviceA, obsEvents);
+  assert.equal(receipts.length, obsEvents.length);
+
+  // Progress daily challenge on Nov 30 through 8 steps and pause before midnight!
+  let read = store.accountRead(deviceA);
+  let family = readFamily(JSON.stringify(read.snapshot), false);
+  family.protection.rounds.push({
+    game: 'egg-delivery', mode: 'play', round_id: localRound,
+    started_shanghai_date: '2026-11-30', started_at: now(), end_reason: null,
+    plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
+  });
+  for (let len = 3; len <= 8; len++) {
+    const start = startEggLevel(family, now(), { roundId: localRound, length: len });
+    setNow(now() + previewDurationMs(len));
+    syncEggPreview(family, now());
+    for (let i = 1; i < start.route.cells.length; i++) {
+      walkEggStep(family, start.route.cells[i], now() + i * 200);
+    }
+    setNow(now() + 1000);
+  }
+  const writeMid = store.accountWrite(deviceA, {
+    operation_id: 'op-mid', revision: read.revision, snapshot: JSON.parse(serializeFamily(family)),
+  });
+  assert.equal(writeMid.duplicate, false);
+
+  // Tamper check: cannot erase seen or forge extra points!
+  const tampered = JSON.parse(serializeFamily(family));
+  tampered.egg.seen['3'] = [];
+  assert.throws(() => store.accountWrite(deviceA, {
+    operation_id: 'op-tamper-seen', revision: writeMid.revision, snapshot: tampered,
+  }), { status: 409, message: 'round_history_changed' });
+
+  // Cross-month rollover into Dec 1 (2026-12-01 09:00 Shanghai): settles Nov 30 into 2026-11 ledger!
+  setNow(Date.parse('2026-12-01T01:00:00.000Z'));
+  read = store.accountRead(deviceA);
+  family = readFamily(JSON.stringify(read.snapshot), false);
+  assert.equal(rollEggDaily(family, now()), true);
+  const novSnapshot = JSON.parse(serializeFamily(family));
+  const writeNov = store.accountWrite(deviceA, {
+    operation_id: 'op-nov-rollover', revision: read.revision, snapshot: novSnapshot,
+  });
+  assert.equal(writeNov.duplicate, false);
+  // Idempotent replay of the exact same operation_id returns duplicate: true with no double credit!
+  const replayNov = store.accountWrite(deviceA, {
+    operation_id: 'op-nov-rollover', revision: read.revision, snapshot: novSnapshot,
+  });
+  assert.equal(replayNov.duplicate, true);
+  assert.equal(monthlyProgress(store.accountRead(deviceA).snapshot.rewards, Date.parse('2026-11-30T15:00:00.000Z')).earned, 8);
+  assert.equal(monthlyProgress(store.accountRead(deviceA).snapshot.rewards, now()).earned, 0);
+
+  // Day 2 (Dec 1): advance 3..9, fail 10 -> settles 9 points into Dec 1 ledger!
+  const localDay2 = localId();
+  store.start(deviceA, { round_id: 'ui-' + localDay2.replaceAll(':', '-'), game: 'egg-delivery', mode: 'play' });
+  read = store.accountRead(deviceA);
+  family = readFamily(JSON.stringify(read.snapshot), false);
+  family.protection.rounds.push({
+    game: 'egg-delivery', mode: 'play', round_id: localDay2,
+    started_shanghai_date: '2026-12-01', started_at: now(), end_reason: null,
+    plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
+  });
+  for (let len = 3; len <= 9; len++) {
+    const start = startEggLevel(family, now(), { roundId: localDay2, length: len });
+    setNow(now() + previewDurationMs(len));
+    syncEggPreview(family, now());
+    for (let i = 1; i < start.route.cells.length; i++) {
+      walkEggStep(family, start.route.cells[i], now() + i * 200);
+    }
+    setNow(now() + 1000);
+  }
+  const s10 = startEggLevel(family, now(), { length: 10 });
+  setNow(now() + previewDurationMs(10));
+  syncEggPreview(family, now());
+  const bad = wrongNeighbor(s10.route.cells);
+  let cur = s10.route.cells[0];
+  for (let step = 1; step <= 10; step++) {
+    cur = cur === bad ? s10.route.cells[0] : bad;
+    walkEggStep(family, cur, now() + step * 200);
+  }
+  setNow(now() + 2500);
+  const decSnapshot = JSON.parse(serializeFamily(family));
+  const writeDec = store.accountWrite(deviceA, {
+    operation_id: 'op-dec-9pts', revision: read.revision, snapshot: decSnapshot,
+  });
+  assert.equal(writeDec.duplicate, false);
+  assert.equal(monthlyProgress(store.accountRead(deviceA).snapshot.rewards, now()).earned, 9);
+
+  // Cannot submit a forged second reward on Dec 1!
+  const dupDay = localId();
+  assert.throws(() => store.start(deviceA, {
+    round_id: 'ui-' + dupDay.replaceAll(':', '-'), game: 'egg-delivery', mode: 'play',
+  }), { status: 409, message: 'daily_limit' });
+
+  // Day 3 (Dec 2): first-level failure at step 3 -> 0 points!
+  setNow(Date.parse('2026-12-02T01:00:00.000Z'));
+  const localDay3 = localId();
+  store.start(deviceA, { round_id: 'ui-' + localDay3.replaceAll(':', '-'), game: 'egg-delivery', mode: 'play' });
+  read = store.accountRead(deviceA);
+  family = readFamily(JSON.stringify(read.snapshot), false);
+  family.protection.rounds.push({
+    game: 'egg-delivery', mode: 'play', round_id: localDay3,
+    started_shanghai_date: '2026-12-02', started_at: now(), end_reason: null,
+    plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
+  });
+  const s3 = startEggLevel(family, now(), { roundId: localDay3, length: 3 });
+  setNow(now() + 6000);
+  syncEggPreview(family, now());
+  const bad3 = wrongNeighbor(s3.route.cells);
+  cur = s3.route.cells[0];
+  for (let step = 1; step <= 3; step++) {
+    cur = cur === bad3 ? s3.route.cells[0] : bad3;
+    walkEggStep(family, cur, now() + step * 200);
+  }
+  setNow(now() + 800);
+  const writeZero = store.accountWrite(deviceA, {
+    operation_id: 'op-dec2-0pts', revision: read.revision, snapshot: JSON.parse(serializeFamily(family)),
+  });
+  assert.equal(writeZero.duplicate, false);
+  assert.equal(monthlyProgress(store.accountRead(deviceA).snapshot.rewards, now()).earned, 9);
+  assert.equal(store.accountRead(deviceA).snapshot.egg.last.points, 0);
+
+  // Check exportPlaySave strips obsSeen and observation rows.
+  const exported = JSON.parse(exportPlaySave(readFamily(JSON.stringify(store.accountRead(deviceA).snapshot), false), { includeOnline: true }));
+  assert.deepEqual(exported.save.egg.obsSeen, []);
+  assert.ok(exported.save.protection.rounds.every(r => r.mode !== 'observation'));
+});
+
+function playDaily(family, roundId, upTo, clock) {
+  for (let len = 3; len <= upTo; len++) {
+    const start = startEggLevel(family, clock.now(), { roundId, length: len });
+    clock.advance(previewDurationMs(len));
+    syncEggPreview(family, clock.now());
+    for (let i = 1; i < start.route.cells.length; i++) walkEggStep(family, start.route.cells[i], clock.now() + i * 200);
+    clock.advance(1000);
+  }
+}
+
+function reserveDaily(store, device, family, day, at) {
+  const roundId = localId();
+  store.start(device, { round_id: 'ui-' + roundId.replaceAll(':', '-'), game: 'egg-delivery', mode: 'play' });
+  family.protection.rounds.push({
+    game: 'egg-delivery', mode: 'play', round_id: roundId, started_shanghai_date: day, started_at: at, end_reason: null,
+    plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
+  });
+  return roundId;
+}
+
+test('an offline challenge ended at month end syncs the next day into its start month exactly once', async t => {
+  const clock = createFixture(t, '2026-11-30T14:00:00.000Z');
+  const { store, now, setNow } = clock;
+  await seedSynthetic(store, now(), { accountSync: true });
+  const parent = store.auth(store.login(roles[0]).token, 'parent');
+  const { id: profile } = store.profiles(parent)[0];
+  store.consent(parent, profile, { enabled: true });
+  const device = store.auth(store.accountSession(parent, profile).token, 'game');
+
+  let read = store.accountRead(device);
+  const family = readFamily(JSON.stringify(read.snapshot), false);
+  const roundId = reserveDaily(store, device, family, '2026-11-30', now());
+  playDaily(family, roundId, 6, clock);
+  assert.equal(settleEggDaily(family, now(), 'manual_end').points, 6);
+  const snapshot = JSON.parse(serializeFamily(family));
+
+  setNow(Date.parse('2026-12-01T02:00:00.000Z'));
+  const write = store.accountWrite(device, { operation_id: 'op-late', revision: read.revision, snapshot });
+  assert.equal(write.duplicate, false);
+  read = store.accountRead(device);
+  assert.equal(monthlyProgress(read.snapshot.rewards, Date.parse('2026-11-30T15:00:00.000Z')).earned, 6);
+  assert.equal(monthlyProgress(read.snapshot.rewards, now()).earned, 0);
+  assert.equal(store.accountWrite(device, { operation_id: 'op-late', revision: 0, snapshot }).duplicate, true);
+  assert.equal(monthlyProgress(store.accountRead(device).snapshot.rewards, Date.parse('2026-11-30T15:00:00.000Z')).earned, 6);
+});
+
+test('a late offline settlement past the queue window, or one reusing earlier routes, is refused', async t => {
+  const clock = createFixture(t, '2026-11-20T02:00:00.000Z');
+  const { store, now, setNow } = clock;
+  await seedSynthetic(store, now(), { accountSync: true });
+  const parent = store.auth(store.login(roles[0]).token, 'parent');
+  const { id: profile } = store.profiles(parent)[0];
+  store.consent(parent, profile, { enabled: true });
+  const device = store.auth(store.accountSession(parent, profile).token, 'game');
+
+  let read = store.accountRead(device);
+  let family = readFamily(JSON.stringify(read.snapshot), false);
+  const first = reserveDaily(store, device, family, '2026-11-20', now());
+  playDaily(family, first, 4, clock);
+  settleEggDaily(family, now(), 'manual_end');
+  const stale = JSON.parse(serializeFamily(family));
+  setNow(Date.parse('2026-11-28T02:00:00.000Z'));
+  assert.throws(() => store.accountWrite(device, { operation_id: 'op-stale', revision: read.revision, snapshot: stale }),
+    { status: 409, message: 'settlement_expired' });
+
+  // Book day one online, then claim day two points with the routes already shown on day one.
+  setNow(Date.parse('2026-11-20T03:00:00.000Z'));
+  const booked = store.accountWrite(device, { operation_id: 'op-day1', revision: read.revision, snapshot: stale });
+  setNow(Date.parse('2026-11-21T02:00:00.000Z'));
+  read = store.accountRead(device);
+  assert.equal(read.revision, booked.revision);
+  family = readFamily(JSON.stringify(read.snapshot), false);
+  const second = reserveDaily(store, device, family, '2026-11-21', now());
+  const reused = family.egg.last.presented;
+  playDaily(family, second, 4, clock);
+  settleEggDaily(family, now(), 'manual_end');
+  const forged = JSON.parse(serializeFamily(family));
+  forged.egg.last.presented = [...reused];
+  assert.throws(() => store.accountWrite(device, { operation_id: 'op-forged', revision: read.revision, snapshot: forged }),
+    { status: 409, message: 'invalid_settlement' });
+  const honest = store.accountWrite(device, {
+    operation_id: 'op-day2', revision: read.revision, snapshot: JSON.parse(serializeFamily(family)),
+  });
+  assert.equal(honest.duplicate, false);
+});
+
+test('the family staging transform applies to the current bundle and times egg observation events', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { stageAccountPlay } = await import('../scripts/stage-sudoku-account.mjs');
+  const { playAssets } = await import('../private/play-assets.js');
+  for (const file of playAssets.filter(name => name.endsWith('.js'))) {
+    stageAccountPlay(file, await readFile(new URL('../dist/' + file, import.meta.url), 'utf8'));
+  }
+  const lobby = stageAccountPlay('lobby-host.js', await readFile(new URL('../dist/lobby-host.js', import.meta.url), 'utf8'));
+  assert.match(lobby, /onObservationEvent: event => \(eggClock \? timeRendererEvent\(eggClock, event\) : event\)/);
+  const worker = await readFile(new URL('../dist/games-common.js', import.meta.url), 'utf8');
+  assert.match(worker, /`\$\{cachePrefix\}v\$\{cacheGeneration\}(-[a-z0-9-]+)?:\$\{scope\}`/);
+});

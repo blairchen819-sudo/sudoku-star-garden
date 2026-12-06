@@ -1,9 +1,31 @@
-import { createSession, validateSelection } from './games-common.js';
-import { eggBank, EGG_BANK_VERSION, DIRECTIONS } from './library/egg-routes.js';
+import { createSession, shanghaiDate, shuffled, validateSelection } from './games-common.js';
+import {
+  DIRECTIONS,
+  EGG_BANK_VERSION,
+  EGG_LAYOUTS,
+  EGG_MEMORY_BANK_VERSION,
+  EGG_OBSERVATION_CONDITION,
+  EGG_OBSERVATION_DIFFICULTY,
+  directionBetween,
+  eggBank,
+  isWalkable,
+  nextDailyRoute,
+  observationSessions,
+  parseSeenSignature,
+  previewDurationMs,
+  routeSignature,
+  routeStats,
+} from './library/egg-routes.js';
+import { recordCompletion } from './rewards.js';
 
 export const EGG_GAME = 'egg-delivery';
 export const EGG_PREVIEW_MS = 6000;
+export const OBSERVATION_TRIAL_COUNT = 3;
+export const OBSERVATION_ROUND_MS = 180_000;
+export const EGG_WALK_LIMIT_MS = 120_000;
+export { EGG_MEMORY_BANK_VERSION, EGG_OBSERVATION_CONDITION, EGG_OBSERVATION_DIFFICULTY };
 
+// --- Legacy v1 API retained only for in-flight egg-1 rounds ---
 export function planEgg({ mode = 'practice', difficulty = 'low', seen = [], date, cohort = 0 } = {}) {
   validateSelection(mode, difficulty);
   const bank = eggBank(difficulty);
@@ -87,6 +109,524 @@ export function createEggDelivery(plan, options = {}) {
       hints++;
       emit('hint', { step: step + 1, hint: 'next_direction' });
       return route.steps[step];
+    },
+    interrupt: (reason = 'manual_exit') => finish(reason),
+  };
+}
+
+// --- New 5x5 Egg Memory State Machine (egg-memory-v1) ---
+
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const LENGTH_KEY_PATTERN = /^([3-9]|[1-9]\d+)$/;
+const OBS_ID_PATTERN = /^egg-obs-\d{2,}$/;
+
+export function shanghaiDayEnd(day) {
+  return Date.parse(`${day}T00:00:00+08:00`) + 86_400_000;
+}
+
+export function newEggState() {
+  return {
+    version: 1,
+    taught: false,
+    seen: {},
+    obsSeen: [],
+    daily: null,
+    last: null,
+  };
+}
+
+const validPassedLengths = (list, bestPassed) => Array.isArray(list) &&
+  list.length === (bestPassed === 0 ? 0 : bestPassed - 2) &&
+  list.every((value, index) => value === index + 3);
+
+// One route signature per level shown in this challenge, starting at 3 steps.
+const validPresented = list => Array.isArray(list) &&
+  list.every((sig, index) => parseSeenSignature(sig)?.length === index + 3) && new Set(list).size === list.length;
+
+export function normalizeEggState(raw) {
+  if (raw === undefined || raw === null) return newEggState();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (raw.version !== 1 || typeof raw.taught !== 'boolean') return null;
+  if (!raw.seen || typeof raw.seen !== 'object' || Array.isArray(raw.seen)) return null;
+  const seen = {};
+  for (const [key, list] of Object.entries(raw.seen)) {
+    if (!LENGTH_KEY_PATTERN.test(key) || !Array.isArray(list)) return null;
+    const expectedLen = Number(key);
+    const unique = new Set();
+    for (const item of list) {
+      const parsed = parseSeenSignature(item);
+      if (!parsed || parsed.length !== expectedLen || unique.has(item)) return null;
+      unique.add(item);
+    }
+    seen[key] = [...list];
+  }
+  if (!Array.isArray(raw.obsSeen) || !raw.obsSeen.every(id => typeof id === 'string' && OBS_ID_PATTERN.test(id))) {
+    return null;
+  }
+  let daily = null;
+  if (raw.daily !== null && raw.daily !== undefined) {
+    const d = raw.daily;
+    if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
+    if (typeof d.roundId !== 'string' || !d.roundId || !DAY_PATTERN.test(d.day ?? '')) return null;
+    if (!['ready', 'preview', 'walk', 'passed', 'done'].includes(d.phase)) return null;
+    if (!Number.isSafeInteger(d.length) || d.length < 3) return null;
+    if (!Number.isSafeInteger(d.bestPassed) || (d.bestPassed !== 0 && d.bestPassed < 3) || d.bestPassed > d.length) return null;
+    if (!validPassedLengths(d.passedLengths, d.bestPassed)) return null;
+    if (!Object.hasOwn(EGG_LAYOUTS, d.layout)) return null;
+    if (d.route !== null && (!Array.isArray(d.route) || d.route.length !== d.length + 1 || !routeStats(d.route, d.layout))) {
+      return null;
+    }
+    if (!Array.isArray(d.path) || d.path.length > d.length + 1 || !d.path.every(cell => isWalkable(cell, d.layout))) {
+      return null;
+    }
+    if (d.previewStartAt !== null && !Number.isFinite(d.previewStartAt)) return null;
+    if (d.previewDeadline !== null && !Number.isFinite(d.previewDeadline)) return null;
+    if (typeof d.paused !== 'boolean' || !Number.isFinite(d.lastProgressAt) || typeof d.settled !== 'boolean') return null;
+    if (d.settlementReason !== null && typeof d.settlementReason !== 'string') return null;
+    if (!Number.isSafeInteger(d.outcomePoints) || d.outcomePoints < 0 ||
+        (d.settled ? d.outcomePoints !== d.bestPassed : d.outcomePoints !== 0)) return null;
+    if (d.note !== null && typeof d.note !== 'string') return null;
+    if (!validPresented(d.presented) || d.presented.length !== (d.route ? d.length - 2 : 0) ||
+        (d.route && d.presented.at(-1) !== routeSignature(d.route, d.layout))) return null;
+    daily = {
+      roundId: d.roundId,
+      day: d.day,
+      phase: d.phase,
+      length: d.length,
+      bestPassed: d.bestPassed,
+      passedLengths: [...d.passedLengths],
+      layout: d.layout,
+      route: d.route ? [...d.route] : null,
+      path: [...d.path],
+      previewStartAt: d.previewStartAt,
+      previewDeadline: d.previewDeadline,
+      paused: d.paused,
+      lastProgressAt: d.lastProgressAt,
+      settled: d.settled,
+      settlementReason: d.settlementReason,
+      outcomePoints: d.outcomePoints,
+      note: d.note,
+      presented: [...d.presented],
+    };
+  }
+  let last = null;
+  if (raw.last !== null && raw.last !== undefined) {
+    const l = raw.last;
+    if (!l || typeof l !== 'object' || Array.isArray(l)) return null;
+    if (typeof l.roundId !== 'string' || !l.roundId || !DAY_PATTERN.test(l.day ?? '')) return null;
+    if (!Number.isSafeInteger(l.bestPassed) || (l.bestPassed !== 0 && l.bestPassed < 3)) return null;
+    if (!validPassedLengths(l.passedLengths, l.bestPassed)) return null;
+    if (l.points !== l.bestPassed || typeof l.reason !== 'string' || !Number.isFinite(l.at)) return null;
+    if (!validPresented(l.presented) || l.presented.length < l.passedLengths.length ||
+        l.presented.length > l.passedLengths.length + 1) return null;
+    last = {
+      roundId: l.roundId,
+      day: l.day,
+      bestPassed: l.bestPassed,
+      passedLengths: [...l.passedLengths],
+      points: l.points,
+      reason: l.reason,
+      at: l.at,
+      presented: [...l.presented],
+    };
+  }
+  return {
+    version: 1,
+    taught: raw.taught,
+    seen,
+    obsSeen: [...new Set(raw.obsSeen)],
+    daily,
+    last,
+  };
+}
+
+export function planEggObservation({ seen = [], date, random } = {}) {
+  if (!date) throw new TypeError('Observation requires a Shanghai date');
+  const seenSessions = new Set();
+  const seenRouteKeys = new Set();
+  for (const entry of seen) {
+    if (typeof entry === 'string') {
+      seenSessions.add(entry);
+      seenRouteKeys.add(entry);
+    } else if (entry && typeof entry === 'object') {
+      if (entry.item_id) seenSessions.add(entry.item_id);
+      if (entry.pair_id) seenSessions.add(entry.pair_id);
+      if (Array.isArray(entry.routes)) {
+        for (const r of entry.routes) {
+          if (r?.id) seenRouteKeys.add(r.id);
+          if (r?.signature) seenRouteKeys.add(r.signature);
+        }
+      }
+    }
+  }
+  const available = observationSessions().filter(session =>
+    !seenSessions.has(session.id) &&
+    session.routes.every(route => !seenRouteKeys.has(route.id) && !seenRouteKeys.has(route.signature)),
+  );
+  if (!available.length) return null;
+  let session;
+  if (random) {
+    session = available[Math.floor(random() * available.length)];
+  } else {
+    const seed = Number(date.replaceAll('-', '')) + seenSessions.size * 37;
+    session = shuffled(available, seed)[0];
+  }
+  return {
+    mode: 'observation',
+    bank_version: EGG_MEMORY_BANK_VERSION,
+    difficulty: EGG_OBSERVATION_DIFFICULTY,
+    condition: EGG_OBSERVATION_CONDITION,
+    item_id: session.id,
+    pair_id: session.id,
+    presentation_order: 1,
+    duration_ms: EGG_PREVIEW_MS,
+    routes: session.routes,
+  };
+}
+
+export function settleEggDaily(family, at, reason = 'manual_end') {
+  const daily = family?.egg?.daily;
+  if (!daily || daily.settled) return null;
+  const points = daily.bestPassed;
+  const dayStart = Date.parse(`${daily.day}T00:00:00+08:00`);
+  const dayEnd = shanghaiDayEnd(daily.day) - 1;
+  const settleAt = reason === 'day_rollover' || shanghaiDate(at) !== daily.day
+    ? Math.min(Math.max(daily.lastProgressAt || dayStart, dayStart), dayEnd)
+    : at;
+  daily.paused = false;
+  daily.phase = 'done';
+  daily.settled = true;
+  daily.settlementReason = reason;
+  daily.outcomePoints = points;
+  family.egg.last = {
+    roundId: daily.roundId,
+    day: daily.day,
+    bestPassed: points,
+    passedLengths: [...daily.passedLengths],
+    points,
+    reason,
+    at: settleAt,
+    presented: [...daily.presented],
+  };
+  const round = family.protection?.rounds?.find(row => row.game === EGG_GAME && row.round_id === daily.roundId);
+  if (round && !round.end_reason) {
+    round.end_reason = points >= 3 ? 'completed' : (reason === 'first_failure' ? 'failed' : reason);
+    round.settlement_reason = reason;
+    round.summary = { points, bestPassed: points };
+  }
+  if (points >= 3) {
+    recordCompletion(family.rewards, daily.roundId, points, settleAt, EGG_GAME);
+  }
+  return family.egg.last;
+}
+
+// The original 120-second round limit applies to each remembered walk. Pauses
+// and the wait between levels do not count.
+export function eggDailyTimeoutAt(daily) {
+  if (!daily || daily.settled || daily.paused || !['preview', 'walk'].includes(daily.phase)) return null;
+  return Math.max(daily.lastProgressAt, daily.previewDeadline ?? 0) + EGG_WALK_LIMIT_MS;
+}
+
+export function expireEggDaily(family, at) {
+  const daily = family?.egg?.daily;
+  const deadline = eggDailyTimeoutAt(daily);
+  if (deadline === null || at < deadline) return null;
+  daily.note = '这一关超过 2 分钟没有走完，已按最高通过步数结算。';
+  return settleEggDaily(family, deadline, 'timeout');
+}
+
+export function rollEggDaily(family, at) {
+  if (!family?.egg) return false;
+  const daily = family.egg.daily;
+  if (!daily) return false;
+  const today = shanghaiDate(at);
+  if (daily.day === today) return false;
+  if (!daily.settled) expireEggDaily(family, at);
+  if (!daily.settled) settleEggDaily(family, at, 'day_rollover');
+  family.egg.daily = null;
+  return true;
+}
+
+export function syncEggPreview(family, at) {
+  const daily = family?.egg?.daily;
+  if (!daily || daily.settled || daily.phase !== 'preview') return false;
+  if (at < daily.previewDeadline) return false;
+  daily.phase = 'walk';
+  daily.path = [daily.route[0]];
+  return true;
+}
+
+export function startEggLevel(family, at, {
+  roundId,
+  length = 3,
+  random,
+  excludeSigs,
+  candidatesByLayout,
+  layouts,
+} = {}) {
+  if (!family.egg) family.egg = newEggState();
+  rollEggDaily(family, at);
+  const today = shanghaiDate(at);
+  let daily = family.egg.daily;
+  if (!daily) {
+    if (length !== 3 || !roundId) return { error: 'invalid_start' };
+    if (family.egg.last?.day === today) return { error: 'already_played_today' };
+    daily = family.egg.daily = {
+      roundId,
+      day: today,
+      phase: 'ready',
+      length: 3,
+      bestPassed: 0,
+      passedLengths: [],
+      layout: '5x5-open',
+      route: null,
+      path: [],
+      previewStartAt: null,
+      previewDeadline: null,
+      paused: false,
+      lastProgressAt: at,
+      settled: false,
+      settlementReason: null,
+      outcomePoints: 0,
+      note: null,
+      presented: [],
+    };
+  } else {
+    if (daily.settled || daily.day !== today) return { error: 'already_settled' };
+    if (daily.phase === 'ready' && length === 3) {
+      // Starting first level from ready state.
+    } else if (daily.phase === 'passed' && length === daily.bestPassed + 1) {
+      // Advancing to next level.
+    } else {
+      return { error: 'invalid_phase' };
+    }
+  }
+  const key = String(length);
+  const seen = family.egg.seen[key] ?? [];
+  const route = nextDailyRoute(length, seen, { random, excludeSigs, candidatesByLayout, layouts });
+  if (!route) {
+    daily.note = '这一级的路线都走过啦。今天的分数已保留，明天再挑战。';
+    const settled = settleEggDaily(family, at, 'exhausted');
+    return { exhausted: true, settled };
+  }
+  // Persist presentation immediately at preview start (never treat aborted previews as unseen).
+  family.egg.seen[key] = [...seen, route.signature];
+  daily.presented.push(route.signature);
+  const duration = previewDurationMs(length);
+  daily.length = length;
+  daily.layout = route.layout;
+  daily.route = [...route.cells];
+  daily.path = [route.cells[0]];
+  daily.phase = 'preview';
+  daily.previewStartAt = at;
+  daily.previewDeadline = at + duration;
+  daily.paused = false;
+  daily.lastProgressAt = at;
+  return { route, previewDeadline: daily.previewDeadline, durationMs: duration };
+}
+
+export function walkEggStep(family, cell, at) {
+  if (!family?.egg) return null;
+  if (rollEggDaily(family, at)) return { rolled: true };
+  const expired = expireEggDaily(family, at);
+  if (expired) return { phase: 'done', settled: true, points: expired.points, bestPassed: expired.bestPassed, reason: 'timeout' };
+  syncEggPreview(family, at);
+  const daily = family.egg.daily;
+  if (!daily || daily.settled || daily.paused || daily.phase !== 'walk') return null;
+  const move = directionBetween(daily.path.at(-1), cell, daily.layout);
+  if (!move) return null;
+  daily.path.push(cell);
+  daily.lastProgressAt = at;
+  if (daily.path.length <= daily.length) {
+    return { phase: 'walk', walked: daily.path.length - 1, total: daily.length, move };
+  }
+  const correct = daily.path.every((square, index) => square === daily.route[index]);
+  if (correct) {
+    daily.bestPassed = daily.length;
+    daily.passedLengths.push(daily.length);
+    daily.phase = 'passed';
+    return { phase: 'passed', bestPassed: daily.bestPassed, nextLength: daily.length + 1 };
+  }
+  const settled = settleEggDaily(family, at, 'first_failure');
+  return { phase: 'done', settled: true, points: settled.points, bestPassed: settled.bestPassed, reason: 'first_failure' };
+}
+
+export function toggleEggPause(family, paused, at) {
+  const daily = family?.egg?.daily;
+  if (!daily || daily.settled || expireEggDaily(family, at)) return false;
+  daily.paused = Boolean(paused);
+  if (!daily.paused) {
+    daily.lastProgressAt = Math.max(daily.lastProgressAt, at);
+    syncEggPreview(family, at);
+  }
+  return true;
+}
+
+// --- Observation Session Controller (3 unseen 3-step routes x 6s preview, 0 pts) ---
+
+export function createEggObservation(plan, options = {}) {
+  const routes = plan.routes ?? [];
+  const session = createSession(EGG_GAME, plan, options);
+  const now = options.now ?? (() => Date.now());
+  const state = options.snapshot ? structuredClone(options.snapshot) : {
+    trial: 0,
+    phase: 'preview',
+    path: [routes[0].cells[0]],
+    deadline: now() + EGG_PREVIEW_MS,
+    paused: false,
+    results: [],
+  };
+  let ended = state.phase === 'ended';
+
+  const currentRoute = () => routes[state.trial];
+  const emitTrial = (eventType, fields = {}) => {
+    const route = currentRoute();
+    session.emit(eventType, {
+      item_id: route.id,
+      pair_id: plan.pair_id ?? plan.item_id,
+      presentation_order: state.trial + 1,
+      trial: state.trial + 1,
+      route_length: route.length,
+      turns: route.turns,
+      branches: route.branches,
+      ...fields,
+    });
+  };
+
+  if (!options.snapshot) {
+    const first = currentRoute();
+    emitTrial('item_presented', {
+      preview_ms: EGG_PREVIEW_MS,
+      hint: 'not_applicable',
+      route: first.id,
+    });
+    emitTrial('preview_started');
+  }
+
+  function prefixCorrectFor(route, path) {
+    let prefix = 0;
+    for (let i = 1; i < path.length; i++) {
+      if (path[i] === route.cells[i]) prefix++;
+      else break;
+    }
+    return prefix;
+  }
+
+  function firstErrorFor(route, path) {
+    for (let i = 1; i < path.length; i++) {
+      if (path[i] !== route.cells[i]) return i;
+    }
+    return 0;
+  }
+
+  function finish(reason) {
+    if (ended) return;
+    ended = true;
+    const activeTrial = state.phase === 'preview' || state.phase === 'walk';
+    if (activeTrial && currentRoute()) {
+      const route = currentRoute();
+      const prefix = prefixCorrectFor(route, state.path);
+      emitTrial('item_interrupted', {
+        outcome: 'interrupted',
+        correct_steps: prefix,
+        prefix_correct: prefix,
+      });
+    }
+    state.phase = 'ended';
+    state.paused = false;
+    const wholeCorrect = state.results.filter(entry => entry.wholeCorrect).length;
+    session.finish(reason, {
+      item_id: plan.item_id,
+      pair_id: plan.pair_id ?? plan.item_id,
+      presentation_order: 1,
+      valid_routes: state.results.length,
+      total_routes: routes.length,
+      correct_steps: wholeCorrect,
+      points: 0,
+    });
+  }
+
+  return {
+    snapshot: () => structuredClone(state),
+    get phase() { return state.phase; },
+    get trial() { return state.trial; },
+    get route() { return currentRoute(); },
+    get path() { return state.path; },
+    get deadline() { return state.deadline; },
+    get paused() { return state.paused; },
+    get results() { return state.results; },
+    setPaused(paused) {
+      if (ended) return false;
+      state.paused = Boolean(paused);
+      return true;
+    },
+    hidePreview() {
+      if (ended || state.phase !== 'preview' || now() < state.deadline) return false;
+      const route = currentRoute();
+      state.phase = 'walk';
+      state.path = [route.cells[0]];
+      emitTrial('preview_hidden');
+      return true;
+    },
+    walk(cell) {
+      if (ended || state.paused || state.phase !== 'walk') return null;
+      const route = currentRoute();
+      const move = directionBetween(state.path.at(-1), cell, route.layout ?? '5x5-open');
+      if (!move) return null;
+      const stepIndex = state.path.length;
+      state.path.push(cell);
+      const expected = route.steps[stepIndex - 1];
+      const prefix = prefixCorrectFor(route, state.path);
+      emitTrial('step', {
+        step: stepIndex,
+        expected_step: stepIndex,
+        actual_step: stepIndex,
+        expected,
+        response: move.id,
+        outcome: move.id === expected ? 'correct' : 'incorrect',
+        correct_steps: prefix,
+        prefix_correct: prefix,
+      });
+      if (state.path.length <= route.length) {
+        return { phase: 'walk', walked: stepIndex, total: route.length };
+      }
+      const prefixFinal = prefixCorrectFor(route, state.path);
+      const firstError = firstErrorFor(route, state.path);
+      const wholeCorrect = prefixFinal === route.length;
+      state.results.push({
+        trial: state.trial + 1,
+        id: route.id,
+        wholeCorrect,
+        prefixCorrect: prefixFinal,
+        firstErrorStep: firstError,
+      });
+      emitTrial('trial_result', {
+        outcome: wholeCorrect ? 'correct' : 'incorrect',
+        correct_steps: prefixFinal,
+        prefix_correct: prefixFinal,
+        first_error_step: firstError,
+        expected_step: firstError,
+      });
+      state.phase = 'trial-result';
+      if (state.trial < routes.length - 1) return { phase: 'trial-result', trial: state.trial + 1 };
+      finish('completed');
+      return { phase: 'ended', completed: true };
+    },
+    nextTrial() {
+      if (ended || state.phase !== 'trial-result' || state.trial >= routes.length - 1) return false;
+      state.trial += 1;
+      const route = currentRoute();
+      state.phase = 'preview';
+      state.path = [route.cells[0]];
+      state.deadline = now() + EGG_PREVIEW_MS;
+      state.paused = false;
+      emitTrial('item_presented', {
+        preview_ms: EGG_PREVIEW_MS,
+        hint: 'not_applicable',
+        route: route.id,
+      });
+      emitTrial('preview_started');
+      return true;
     },
     interrupt: (reason = 'manual_exit') => finish(reason),
   };

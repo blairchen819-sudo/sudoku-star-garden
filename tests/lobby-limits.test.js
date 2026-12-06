@@ -15,15 +15,17 @@ test('daily protection is shared across mode and difficulty, keeps original day 
     const observed = reserveStart(family, game, 'observation', beforeMidnight, game + ':o', { difficulty: 'low' });
     assert.ok(observed);
     observed.end_reason = 'manual_exit';
-    assert.equal(remainingStarts(family, game, beforeMidnight), 2);
+    assert.equal(remainingStarts(family, game, beforeMidnight), game === 'egg-delivery' ? 1 : 2);
     assert.equal(reserveStart(family, game, 'observation', beforeMidnight, game + ':other'), null);
     reserveStart(family, game, 'practice', beforeMidnight, game + ':1', { difficulty: 'high' });
-    assert.equal(remainingStarts(family, game, beforeMidnight), 1);
-    reserveStart(family, game, 'practice', beforeMidnight, game + ':2');
+    assert.equal(remainingStarts(family, game, beforeMidnight), game === 'egg-delivery' ? 0 : 1);
+    if (game !== 'egg-delivery') {
+      reserveStart(family, game, 'practice', beforeMidnight, game + ':2');
+    }
     assert.equal(reserveStart(family, game, 'practice', beforeMidnight, game + ':3'), null);
     assert.equal(reserveStart(family, game, 'observation', midnight, game + ':o'), observed);
     assert.equal(observed.started_shanghai_date, '2026-12-05');
-    assert.equal(remainingStarts(family, game, midnight), 3);
+    assert.equal(remainingStarts(family, game, midnight), game === 'egg-delivery' ? 1 : 3);
   }
   family.protection.settings['dino-ten'] = { dailyLimit: 2, paused: true };
   assert.equal(remainingStarts(family, 'dino-ten', midnight), 0);

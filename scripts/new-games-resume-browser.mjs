@@ -24,7 +24,8 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await playwright[engine].launch({ headless: true });
 const key = 'sudoku-star-garden-v6';
-const games = ['egg-delivery', 'insect-light', 'number-detective'];
+// The egg daily memory challenge has its own resume matrix in egg-memory-webkit-check.mjs.
+const games = ['insect-light', 'number-detective'];
 const errors = [];
 try {
   for (const game of games) {
@@ -43,7 +44,6 @@ try {
     const wait = (p, predicate, value) => p.waitForFunction(({ key, game, predicate, value }) => {
       const row = JSON.parse(localStorage.getItem(key) ?? '{}').protection?.rounds.filter(row => row.game === game).at(-1);
       if (!row) return false;
-      if (predicate === 'step') return row.snapshot?.step === value;
       if (predicate === 'trial') return (row.snapshot?.active?.trial ?? 0) >= value;
       if (predicate === 'tapped') return row.snapshot?.active?.tapped;
       if (predicate === 'question') return row.snapshot?.index === value;
@@ -53,29 +53,10 @@ try {
     const named = (p, name) => play(p).getByRole('button', { name, exact: true });
     const startGame = p => p.locator('#new-game-options button').click();
     const notice = p => p.locator('#new-game-notice');
-    const moves = { up: '↑ 向上', down: '↓ 向下', left: '← 向左', right: '→ 向右' };
 
     await page.goto(base + '#' + game);
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     await page.selectOption('#new-game-mode', 'observation');
-    if (game === 'egg-delivery') {
-      // The matched second observation is the route with a limited preview.
-      const prior = await page.evaluate(async () => {
-        const { planEgg } = await import('/egg-delivery.js');
-        return planEgg({ mode: 'observation', date: '2026-12-05' });
-      });
-      await page.evaluate(({ key, game, prior }) => {
-        const family = JSON.parse(localStorage.getItem(key));
-        family.protection.rounds.push({
-          game, round_id: 'prior-observation', mode: 'observation',
-          started_shanghai_date: '2026-12-05', item_ids: [prior.route.id],
-          condition: prior.condition, end_reason: 'completed',
-        });
-        localStorage.setItem(key, JSON.stringify(family));
-      }, { key, game, prior });
-      await page.reload();
-      await page.selectOption('#new-game-mode', 'observation');
-    }
     await startGame(page);
     if (game === 'insect-light') {
       await named(page, '点昆虫').click();
@@ -84,13 +65,6 @@ try {
       await wait(page, 'trial', 1);
       await named(page, '点昆虫').click();
       assert.equal((await current(page)).snapshot.active.tapped, undefined);
-    } else if (game === 'egg-delivery') {
-      await wait(page, 'step', 0);
-      assert.equal((await current(page)).plan.condition, 'preview-hidden');
-      await page.clock.fastForward(6100);
-      await play(page).getByText('路线卡已收起。').waitFor();
-      await named(page, moves[(await current(page)).plan.route.steps[0]]).click();
-      await wait(page, 'step', 1);
     } else {
       await wait(page, 'question', 0);
       await named(page, String((await current(page)).plan.questions[0].answer)).click();
@@ -107,10 +81,7 @@ try {
       assert.equal((await rows(p)).length, before);
       assert.equal(row.events, undefined);
       assert.equal(row.snapshot.active?.latency, undefined);
-      if (game === 'egg-delivery') {
-        assert.equal(row.snapshot.step, 1);
-        assert.equal(await play(p).locator('.edu-route-cell').count(), 0);
-      } else if (game === 'number-detective') {
+      if (game === 'number-detective') {
         assert.equal(row.snapshot.index, 1);
       }
     };

@@ -1,4 +1,5 @@
 import { newDino, normalizeDino, questionCompleted, requiredAnswers } from './dino.js';
+import { newEggState, normalizeEggState } from './egg-delivery.js';
 import { DAILY_LIMIT, allowance, shanghaiDate } from "./games-common.js";
 import { readSave } from './progress.js';
 import { DINO_EXTENDED_BANKS } from './library/dino-wide.js';
@@ -20,11 +21,12 @@ export function readFamily(raw, legacy) {
         entry.id = `legacy-redeem:${month}:${index}`;
       });
     }
-    return { ...game, dino: newDino(), parent: { pin: null, failures: 0, retryAt: 0, attempt: null },
+    return { ...game, dino: newDino(), egg: newEggState(), parent: { pin: null, failures: 0, retryAt: 0, attempt: null },
       clockFloor: 0, wallFloor: 0, protection: newProtection(game) };
   }
   const dino = normalizeDino(game.dino);
-  if (!dino || !game.parent ||
+  const egg = normalizeEggState(game.egg);
+  if (!dino || !egg || !game.parent ||
     !Number.isSafeInteger(game.clockFloor) || game.clockFloor < 0 ||
     !Number.isSafeInteger(game.wallFloor) || game.wallFloor < 0) throw new Error('Invalid family save');
   if (dino.run?.progress) {
@@ -47,14 +49,17 @@ export function readFamily(raw, legacy) {
   if (dino.run?.variant === 'observation') dino.run.observationEvents = [];
   if (dino.last) delete dino.last.observationEvents;
   // Keep in-flight runs from older 9-card decks, but route later deals through the new banks.
-  return { ...game, dino, protection: game.protection ?? newProtection(game, dino) };
+  return { ...game, dino, egg, protection: game.protection ?? newProtection(game, dino) };
 }
 
 // The family save is operational state. Detailed events use the authorized queue.
 export function serializeFamily(family) {
   const protection = { ...family.protection, rounds: family.protection.rounds.map(round => {
     const { events, questions, result, last_suspended_at, ...state } = round;
-    if (state.summary) state.summary = { points: state.summary.points ?? 0 };
+    if (state.summary) state.summary = {
+      points: state.summary.points ?? 0,
+      ...(state.summary.bestPassed !== undefined ? { bestPassed: state.summary.bestPassed } : {}),
+    };
     if (state.end_reason) delete state.snapshot;
     if (state.snapshot?.active) {
       const { latency, tapped, start, ...active } = state.snapshot.active;
@@ -83,16 +88,17 @@ const transferFormat = 'star-sudoku-play-save-v1';
 
 export function exportPlaySave(family, { includeOnline = false } = {}) {
   const { version, level, score, wins, hardWins, legacyHistoryIncomplete, lastLevels, rounds, queuedRounds,
-    completed, rewards, dino, clockFloor, wallFloor, protection } = family;
+    completed, rewards, dino, egg, clockFloor, wallFloor, protection } = family;
   const play = { ...dino, observationDay: null, seenWide: dino.seenWide.filter(value => practiceSignatures.has(value)),
     run: dino.run?.variant === 'observation' ? null : dino.run,
     last: dino.last?.variant === 'observation' ? null : dino.last };
+  const playEgg = { ...(egg ?? newEggState()), obsSeen: [] };
   return JSON.stringify({ format: transferFormat, save: JSON.parse(serializeFamily({
     version, level, score, wins, hardWins, legacyHistoryIncomplete, lastLevels, rounds, queuedRounds,
-    completed, rewards, dino: play, parent: { pin: null, failures: 0, retryAt: 0, attempt: null }, clockFloor, wallFloor,
+    completed, rewards, dino: play, egg: playEgg, parent: { pin: null, failures: 0, retryAt: 0, attempt: null }, clockFloor, wallFloor,
     protection: { settings: protection.settings, rounds: protection.rounds
       .filter(row => (row.mode === 'practice' || (includeOnline && row.mode === 'play')) &&
-        (!row.plan || row.plan.mode === 'practice')) },
+        row.plan?.mode !== 'observation') },
   })) });
 }
 

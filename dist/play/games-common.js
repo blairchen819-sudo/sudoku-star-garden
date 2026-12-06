@@ -34,7 +34,10 @@ export function allowance(rounds, { game, mode, date, dailyLimit = DAILY_LIMIT, 
   const today = rounds.filter(round => round.game === game && round.started_shanghai_date === date && chargesStart(round));
   const total = Math.max(0, dailyLimit - today.length);
   const observation = Math.max(0, OBSERVATION_LIMIT - today.filter(round => round.mode === 'observation').length);
-  return paused ? 0 : mode === 'observation' ? Math.min(total, observation) : total;
+  const play = game === 'egg-delivery'
+    ? Math.max(0, 1 - today.filter(round => round.mode !== 'observation').length)
+    : total;
+  return paused ? 0 : mode === 'observation' ? Math.min(total, observation) : Math.min(total, play);
 }
 
 // Stable order for the versioned bank. The host persists reservations before presenting a round.

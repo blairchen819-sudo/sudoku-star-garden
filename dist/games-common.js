@@ -36,7 +36,10 @@ export function allowance(rounds, { game, mode, date, dailyLimit = DAILY_LIMIT, 
   const today = rounds.filter(round => round.game === game && round.started_shanghai_date === date && chargesStart(round));
   const total = Math.max(0, dailyLimit - today.length);
   const observation = Math.max(0, OBSERVATION_LIMIT - today.filter(round => round.mode === 'observation').length);
-  return paused ? 0 : mode === 'observation' ? Math.min(total, observation) : total;
+  const play = game === 'egg-delivery'
+    ? Math.max(0, 1 - today.filter(round => round.mode !== 'observation').length)
+    : total;
+  return paused ? 0 : mode === 'observation' ? Math.min(total, observation) : Math.min(total, play);
 }
 
 // Stable order for the versioned bank. The host persists reservations before presenting a round.
@@ -174,8 +177,8 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheGeneration = 16;
-  const cacheName = `${cachePrefix}v${cacheGeneration}-dino-fixed-score:${scope}`;
+  const cacheGeneration = 17;
+  const cacheName = `${cachePrefix}v${cacheGeneration}-egg-memory:${scope}`;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
@@ -188,6 +191,7 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
       'dino-two', 'dino-three', 'dino-wide', 'dino-two-ext', 'dino-three-ext',
       'dino-two-observe', 'dino-three-observe', 'egg-routes', 'insect-sequences', 'detective-questions',
     ].map(name => `library/${name}.js`),
+    ...['dino', 'fern', 'nest', 'pond', 'rocks'].map(name => `media/egg/${name}.svg`),
     ...[...DINO_CARD_POOL.shared, ...DINO_CARD_POOL.exclusive].flatMap(id => [
       `media/dino/${id}.webp`, `media/dino/voice/${id}.mp3`,
     ]),
@@ -199,7 +203,7 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
   const canonicalCredits = new URL('media/constellations/credits', scope).href;
   const mime = {
     html: /^text\/html$/, css: /^text\/css$/, js: /^(text|application)\/javascript$/,
-    txt: /^text\/plain$/, webp: /^image\/webp$/, mp3: /^audio\/mpeg$/,
+    txt: /^text\/plain$/, webp: /^image\/webp$/, mp3: /^audio\/mpeg$/, svg: /^image\/svg\+xml$/,
   };
 
   async function fetchAsset(url) {

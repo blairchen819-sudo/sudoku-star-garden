@@ -1042,7 +1042,7 @@ async function updateFamily(change, { checkpoint = true, dinoSubmission } = {}) 
       // Never act on a cached snapshot after a storage or validation failure.
       if (loadSnapshot().snapshot !== rawSave) return '存档暂时无法读取，请刷新后重试。';
       const previous = game;
-      const next = { ...game, dino: structuredClone(game.dino), parent: structuredClone(game.parent),
+      const next = { ...game, dino: structuredClone(game.dino), egg: structuredClone(game.egg), parent: structuredClone(game.parent),
         rewards: structuredClone(game.rewards), protection: structuredClone(game.protection) };
       const { now, wall, rollback } = familyClock(next.clockFloor, next.wallFloor);
       if (checkpoint || next.dino.run) {
@@ -1061,6 +1061,7 @@ async function updateFamily(change, { checkpoint = true, dinoSubmission } = {}) 
       }
       if (next.clockFloor === previous.clockFloor && next.wallFloor === previous.wallFloor &&
         JSON.stringify(next.dino) === JSON.stringify(previous.dino) &&
+        JSON.stringify(next.egg) === JSON.stringify(previous.egg) &&
         JSON.stringify(next.parent) === JSON.stringify(previous.parent) &&
         JSON.stringify(next.protection) === JSON.stringify(previous.protection) &&
         JSON.stringify(next.rewards) === JSON.stringify(previous.rewards) &&

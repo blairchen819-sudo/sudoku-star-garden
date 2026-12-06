@@ -33,9 +33,12 @@ export function mapRendererEvent(event, { plan, item }) {
   let details;
   if (event.game === 'egg-delivery') {
     details = { route: common.item_id, route_length: event.route_length, turns: event.turns,
-      branches: event.branches, step: event.step, expected_direction: event.expected, direction: event.response,
-      sequence_error: event.event_type === 'step' ? event.outcome === 'order_error' : undefined,
-      correct_steps: event.correct_steps };
+      branches: event.branches, step: event.step, expected_step: event.expected_step,
+      actual_step: event.actual_step, expected_direction: event.expected, direction: event.response,
+      sequence_error: event.event_type === 'step'
+        ? (event.outcome === 'order_error' || event.outcome === 'incorrect') : undefined,
+      correct_steps: event.correct_steps, prefix_correct: event.prefix_correct,
+      first_error_step: event.first_error_step, valid_routes: event.valid_routes, total_routes: event.total_routes };
     if (event.response) common.response = { action: 'select', choice: event.response };
   } else if (event.game === 'insect-light') {
     details = { trial: event.trial, target: event.target === 'stop' ? 'no_go' : event.target,
@@ -452,7 +455,7 @@ async function launch(status) {
         const roundId = 'ui-' + row.round_id.replaceAll(':', '-');
         const result = await request('/game/rounds/' + roundId + '/attach', 'POST', {});
         remember(row.round_id, result, { plan: row.plan ?? row.observation_plan, item: row.item_ids?.[0] ?? row.observation_plan?.item,
-          bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : 'dino-v10' });
+          bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : row.game === 'egg-delivery' ? 'egg-memory-v1' : 'dino-v10' });
       } catch (error) {
         if (grant.account) throw error;
       }
@@ -524,7 +527,7 @@ async function launch(status) {
       const row = limits?.games[game];
       const held = mode !== 'observation' && Boolean(availableSlot(game)) ? 1 : 0;
       const online = limits?.shanghai_date === shanghaiDate(new Date().toISOString())
-        ? (mode === 'observation' ? row?.remaining.observation : row?.remaining.total) : 0;
+        ? (mode === 'observation' ? row?.remaining.observation : (row?.remaining.play ?? row?.remaining.total)) : 0;
       const available = Math.max(0, (offline ? held : held + (online ?? 0)) - importedStarts(game));
       return { ...row, paused: closed() || Boolean(paused[game]), available };
     },
@@ -660,6 +663,11 @@ async function launch(status) {
   if (grant.account && !grant.collect) {
     document.querySelector('#new-game-mode option[value="observation"]')?.remove();
     document.querySelector('#dino-variant option[value="observation"]')?.remove();
+    const eggObserve = document.getElementById('egg-observe');
+    if (eggObserve) {
+      eggObserve.hidden = true;
+      eggObserve.disabled = true;
+    }
   }
   setInterval(() => {
     if (!directFamily() || !document.hidden) void flush();

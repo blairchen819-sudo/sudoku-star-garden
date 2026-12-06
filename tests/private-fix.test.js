@@ -34,7 +34,7 @@ test('private quotas count the legacy ordinary alias and apply a shared limit ac
 test('egg and Sudoku allocations are stable across grants, and missing evidence stays explicit', t => {
   const { store, parent, profile, authorize, nextDay } = fixture(t);
   const a = authorize();
-  const egg = { round_id: 'egg-1', game: 'egg-delivery', mode: 'observation', difficulty: 'low' };
+  const egg = { round_id: 'egg-1', game: 'egg-delivery', mode: 'observation', difficulty: 'step-3' };
   const sudoku = { round_id: 'sudoku-1', game: 'sudoku', mode: 'observation', difficulty: 'warmup' };
   const first = store.start(a, egg);
   const board = store.start(a, sudoku);
@@ -43,12 +43,14 @@ test('egg and Sudoku allocations are stable across grants, and missing evidence 
   assert.deepEqual(store.attach(b, sudoku.round_id).plan, board.plan);
   nextDay();
   const second = store.start(b, { ...egg, round_id: 'egg-2' });
-  assert.equal(first.plan.pair_id, second.plan.pair_id);
-  assert.notEqual(first.plan.condition, second.plan.condition);
-  assert.notEqual(first.plan.route.id, second.plan.route.id);
+  assert.equal(first.plan.difficulty, 'step-3');
+  assert.equal(first.plan.condition, second.plan.condition);
+  assert.notEqual(first.plan.item_id, second.plan.item_id);
+  const firstIds = new Set(first.plan.routes.map(route => route.id));
+  assert.ok(second.plan.routes.every(route => !firstIds.has(route.id)));
   assert.notEqual(store.start(b, { ...sudoku, round_id: 'sudoku-2' }).plan.item_id, board.plan.item_id);
   const comparison = store.query(parent, profile, new URLSearchParams(
-    'from=2026-12-05&to=2026-12-06&game=egg-delivery&difficulty=low&mode=observation'));
+    'from=2026-12-05&to=2026-12-06&game=egg-delivery&difficulty=step-3&mode=observation'));
   assert.deepEqual(comparison.assignments.map(row => row.evidence_state), ['missing_presentation', 'missing_presentation']);
   assert.deepEqual(comparison.events, []);
 });

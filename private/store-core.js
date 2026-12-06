@@ -1,5 +1,4 @@
-import { eggBank, EGG_BANK_VERSION } from '../dist/library/egg-routes.js';
-import { planEgg } from '../dist/egg-delivery.js';
+import { EGG_OBSERVATION_DIFFICULTY, planEggObservation } from '../dist/egg-delivery.js';
 import { DAILY_LIMIT, OBSERVATION_LIMIT } from '../dist/games-common.js';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
 import { flow } from './sql-flow.js';
@@ -174,7 +173,9 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
   const quota = flow(function* quota(profile, game, day) {
     const settings = (yield get('SELECT daily_limit, observation_limit, paused FROM game_limits WHERE profile_id = ? AND game = ?',
       profile, game)) ?? { daily_limit: DAILY_LIMIT, observation_limit: OBSERVATION_LIMIT, paused: 0 };
-    const counts = (yield get(`SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE mode = 'observation') AS observation
+    const counts = (yield get(`SELECT COUNT(*) AS total,
+      COUNT(*) FILTER (WHERE mode = 'observation') AS observation,
+      COUNT(*) FILTER (WHERE mode <> 'observation') AS play
       FROM rounds WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`,
       profile, game, day));
     const reserved = (yield get(`SELECT COUNT(*) AS count FROM away_slots WHERE profile_id = ? AND game = ? AND day = ?
@@ -184,8 +185,13 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
         (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`, profile, game, day)).count;
     const released = game === 'dino-ten' ? (yield releasedDino(profile, day)) : 0;
     const total = Math.max(0, settings.daily_limit - counts.total - reserved - extra + released);
+    const play = game === 'egg-delivery'
+      ? Math.min(total, Math.max(0, 1 - counts.play - reserved - extra))
+      : total;
     return { ...settings, paused: Boolean(settings.paused), remaining: {
-      total, observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
+      total,
+      observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
+      ...(game === 'egg-delivery' ? { play } : {}),
     } };
   });
 
@@ -282,7 +288,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
         const slotDay = shanghaiDate(future);
         for (const game of games) {
           const state = yield quota(session.profile_id, game, slotDay);
-          if (!state.paused && state.remaining.total > 0) {
+          if (!state.paused && (state.remaining.play ?? state.remaining.total) > 0) {
             (yield run('INSERT INTO away_slots VALUES (?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT DO NOTHING',
               randomUUID(), session.token_hash, session.profile_id, session.epoch, game, slotDay, issued));
           }
@@ -314,6 +320,11 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       const profile = session.profile_id;
       requireThat(!(yield get('SELECT 1 FROM rounds WHERE profile_id = ? AND round_id = ?', profile, body.round_id)),
         'round_conflict', 409);
+      if (slot.game === 'egg-delivery') {
+        requireThat(!(yield get(`SELECT 1 FROM rounds WHERE profile_id = ? AND game = 'egg-delivery'
+          AND start_shanghai_date = ? AND mode NOT IN ('teaching', 'observation')`, profile, slot.day)),
+        'daily_limit', 409);
+      }
       (yield run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?)', profile, body.round_id, slot.game, 'play',
         body.started_at, slot.day, body.duration_ms ? iso(Date.parse(body.started_at) + body.duration_ms) : null, session.epoch));
       yield allowRound(session, body.round_id);
@@ -323,34 +334,20 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
   });
 
   const exposures = flow(function* exposures(profile, game, difficulty) {
-    return (yield all(`SELECT item_id, started_shanghai_date, condition FROM observation_assignments
+    return (yield all(`SELECT item_id, started_shanghai_date, condition, plan FROM observation_assignments
       WHERE profile_id = ? AND game = ? AND difficulty = ? ORDER BY started_shanghai_date, ${assignmentOrder}`, profile, game, difficulty));
-  });
-
-  const importEarlierEggRounds = flow(function* importEarlierEggRounds(profile, difficulty) {
-    const earlier = (yield all(`SELECT e.round_id, e.item_id, e.condition, e.frozen_ref, e.presentation_order,
-        r.start_shanghai_date FROM events e JOIN rounds r USING (profile_id, round_id)
-        WHERE e.profile_id = ? AND e.game = 'egg-delivery' AND e.mode = 'observation' AND e.event_type = 'present'
-          AND e.bank_version = ? AND e.difficulty = ? AND substr(e.round_id, 1, 3) = 'ui-'
-        ORDER BY r.started_at_utc, e.seq`, profile, EGG_BANK_VERSION, difficulty));
-    for (const row of earlier) {
-      const pair = eggBank(difficulty).pairs.find(entry => entry.id === row.frozen_ref);
-      const route = pair?.routes[row.presentation_order - 1];
-      if (route?.id !== row.item_id || !['visible', 'preview-hidden'].includes(row.condition)) continue;
-      const plan = { mode: 'observation', difficulty, bank_version: EGG_BANK_VERSION, route, pair_id: pair.id,
-        condition: row.condition, presentation_order: row.presentation_order };
-      yield run(`${assignmentInsert} ON CONFLICT DO NOTHING`, profile, 'egg-delivery', difficulty, row.round_id,
-        row.item_id, row.start_shanghai_date, row.condition, JSON.stringify(plan));
-    }
   });
 
   const observationPlan = flow(function* observationPlan(round, difficulty) {
     const { profile_id: profile, game, start_shanghai_date: day } = round;
     if (!['egg-delivery', 'sudoku'].includes(game)) return null;
     if (game === 'egg-delivery') {
-      requireThat(['low', 'high'].includes(difficulty));
-      yield importEarlierEggRounds(profile, difficulty);
-      return planEgg({ mode: 'observation', difficulty, seen: (yield exposures(profile, game, difficulty)), date: day });
+      requireThat(difficulty === EGG_OBSERVATION_DIFFICULTY);
+      const seen = (yield exposures(profile, game, difficulty)).map(row => {
+        try { return { item_id: row.item_id, ...JSON.parse(row.plan) }; }
+        catch { return { item_id: row.item_id }; }
+      });
+      return planEggObservation({ seen, date: day });
     }
     const seen = yield exposures(profile, game, difficulty);
     requireThat(Object.hasOwn(LEVELS, difficulty));
@@ -431,6 +428,9 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       duration_ms: v => int(v) && v > 0, difficulty: id, signature: dinoSignature });
     requireThat(body.round_id && body.game && body.mode && body.mode !== 'teaching');
     const mode = canonicalMode(body.mode);
+    const effectiveDifficulty = body.game === 'egg-delivery' && mode === 'observation'
+      ? (body.difficulty ?? EGG_OBSERVATION_DIFFICULTY)
+      : body.difficulty;
     requireThat(!body.signature || (body.game === 'dino-ten' && mode === 'observation'));
     return yield transaction(flow(function* () {
       const startedAt = acceptedAt ?? now();
@@ -446,7 +446,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
           duration === (body.duration_ms ?? null), 'round_conflict', 409);
         if (!preview) yield allowRound(session, body.round_id);
         const saved = yield get('SELECT difficulty, plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?', profile, body.round_id);
-        requireThat(!saved || body.difficulty === saved.difficulty, 'round_conflict', 409);
+        requireThat(!saved || effectiveDifficulty === saved.difficulty, 'round_conflict', 409);
         return { ...(yield roundState(existing, true, saved && JSON.parse(saved.plan))),
           ...(session.account ? { collect: session.collect } : {}) };
       }
@@ -459,12 +459,14 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
         epoch: session.epoch,
       };
       const { remaining } = currentQuota;
-      requireThat(remaining.total > 0 && (mode !== 'observation' || remaining.observation > 0), 'daily_limit', 409);
+      requireThat(remaining.total > 0 &&
+        (mode !== 'observation' || remaining.observation > 0) &&
+        (mode !== 'play' || (remaining.play ?? remaining.total) > 0), 'daily_limit', 409);
       if (preview) return { ...round, ...currentQuota, shanghai_date: round.start_shanghai_date,
         resumed: false, provisional: true, collect: session.collect,
         ...(session.collect && { first_event_id: sudokuOpeningId(profile, round.round_id, 2) }) };
       const assigned = mode === 'observation' && ['egg-delivery', 'sudoku'].includes(body.game);
-      const plan = assigned ? (yield observationPlan(round, body.difficulty)) : null;
+      const plan = assigned ? (yield observationPlan(round, effectiveDifficulty)) : null;
       requireThat(!assigned || plan, 'observation_unavailable', 409);
       yield run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?)', ...Object.values(round));
       if (session.account && mode === 'play') {
@@ -476,7 +478,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
         yield claimSignature(profile, round.round_id, body.signature);
       }
       if (plan) {
-        yield run(assignmentInsert, profile, body.game, body.difficulty, round.round_id,
+        yield run(assignmentInsert, profile, body.game, effectiveDifficulty, round.round_id,
           plan.item_id ?? plan.route.id, round.start_shanghai_date, plan.condition, JSON.stringify(plan));
       }
       yield allowRound(session, body.round_id);
@@ -523,10 +525,13 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       round.profile_id, round.round_id));
     if (assignment) {
       const plan = JSON.parse(assignment.plan);
-      requireThat(row.item_id === assignment.item_id && row.difficulty === plan.difficulty &&
+      const trialRoute = Array.isArray(plan.routes) && row.presentation_order >= 1 && row.presentation_order <= plan.routes.length
+        ? plan.routes[row.presentation_order - 1] : null;
+      const expectedItem = row.item_id === assignment.item_id && row.presentation_order === plan.presentation_order
+        ? assignment.item_id : trialRoute?.id;
+      requireThat(expectedItem && row.item_id === expectedItem && row.difficulty === plan.difficulty &&
         row.bank_version === plan.bank_version && row.condition === plan.condition &&
-        row.frozen_ref === (plan.pair_id ?? assignment.item_id) &&
-        row.presentation_order === plan.presentation_order, 'observation_context_conflict', 409);
+        row.frozen_ref === (plan.pair_id ?? assignment.item_id), 'observation_context_conflict', 409);
     }
     const previous = yield get('SELECT * FROM events WHERE profile_id = ? AND event_id = ?', row.profile_id, row.event_id);
     if (previous) {
@@ -541,6 +546,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       // interruption timestamp while keeping ordinary responses time-gated.
       const interruption = row.event_type === 'answer' && row.outcome === 'interrupted' && (
         (round.game === 'number-detective' && row.response === null) ||
+        (round.game === 'egg-delivery' && row.response === null) ||
         (round.game === 'insect-light' && event.details?.opportunity === false)
       );
       if (round.deadline_utc && !interruption && !['end', 'pause', 'resume'].includes(row.event_type)) {

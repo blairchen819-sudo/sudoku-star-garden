@@ -54,6 +54,42 @@
       <div id="new-game-play"></div>
     </section>
   </main>
+  <main id="egg-memory" class="egg-shell" aria-labelledby="egg-title" hidden>
+    <header class="egg-masthead">
+      <div class="egg-brand"><img src="./media/egg/dino.svg" alt="" width="48" height="48"><span>恐龙送蛋</span></div>
+      <button id="egg-observe" class="egg-quiet" type="button">家长观察</button>
+    </header>
+    <div class="egg-layout">
+      <section class="egg-play" aria-label="送蛋地图">
+        <div class="egg-board-frame">
+          <div id="egg-board" class="egg-board" role="group" aria-label="5 × 5 送蛋地图" aria-describedby="egg-hint"></div>
+        </div>
+      </section>
+      <aside class="egg-panel" aria-label="挑战进度">
+        <p id="egg-kicker" class="egg-kicker"></p>
+        <h1 id="egg-title" tabindex="-1"></h1>
+        <p id="egg-hint" class="egg-hint"></p>
+        <p id="egg-notice" class="egg-notice" role="status" hidden></p>
+        <div id="egg-meter" class="egg-meter"></div>
+        <div id="egg-steps" class="egg-steps"></div>
+        <div class="egg-actions">
+          <button id="egg-primary" type="button"></button>
+          <button id="egg-secondary" class="egg-quiet" type="button" hidden></button>
+          <button id="egg-pause" class="egg-quiet" type="button" hidden>暂停</button>
+        </div>
+        <p id="egg-status" class="egg-sr-only" role="status" aria-atomic="true"></p>
+      </aside>
+    </div>
+    <footer class="egg-footer"><span id="egg-quota" role="status"></span></footer>
+    <dialog id="egg-sheet" class="egg-sheet" aria-labelledby="egg-sheet-title">
+      <h2 id="egg-sheet-title"></h2>
+      <p id="egg-sheet-copy"></p>
+      <div class="egg-actions">
+        <button id="egg-sheet-confirm" type="button"></button>
+        <button id="egg-sheet-cancel" class="egg-quiet" type="button">返回</button>
+      </div>
+    </dialog>
+  </main>
   <p id="protective-quota" role="status" hidden></p>
   <main id="sudoku" aria-label="星星数独" hidden>
     <div class="intro">

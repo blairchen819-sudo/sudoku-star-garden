@@ -1,0 +1,662 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { FAMILY_SAVE_KEY, readFamily, serializeFamily } from '../dist/family.js';
+import { newRound } from '../dist/progress.js';
+import { recordCompletion } from '../dist/rewards.js';
+import { openStore } from '../private/store.js';
+import { privateServer } from '../private/server.js';
+import { roles, seedSynthetic } from '../private/seed.js';
+
+const require = createRequire(import.meta.url);
+const { webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+
+const rootDir = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const distDir = join(rootDir, 'dist');
+const outDir = join(rootDir, 'output/playwright/egg-memory');
+const tmpDir = await mkdtemp(join(tmpdir(), 'egg-memory-webkit-'));
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+let publicOffline = false;
+const publicRequests = [];
+const publicHttp = createServer(async (req, res) => {
+  publicRequests.push(req.url);
+  if (publicOffline) {
+    res.destroy();
+    return;
+  }
+  const url = new URL(req.url, 'http://127.0.0.1');
+  let rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+  if (rel === 'play/' || rel === 'parent/') rel += 'index.html';
+  const file = resolve(distDir, rel);
+  if (!file.startsWith(distDir)) {
+    res.writeHead(403).end();
+    return;
+  }
+  try {
+    const data = await readFile(file);
+    res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' });
+    res.end(data);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+
+let simNow = Date.parse('2026-11-30T14:00:00.000Z'); // 22:00 Shanghai Nov 30
+const clock = () => simNow;
+
+publicHttp.listen(0, '127.0.0.1');
+await once(publicHttp, 'listening');
+const publicUrl = `http://127.0.0.1:${publicHttp.address().port}/`;
+
+const keyfile = join(tmpDir, 'tls.key');
+const certfile = join(tmpDir, 'tls.crt');
+execFileSync('openssl', [
+  'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+  '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
+  '-keyout', keyfile, '-out', certfile,
+], { stdio: 'ignore' });
+const tls = { key: await readFile(keyfile), cert: await readFile(certfile) };
+const store = openStore(':memory:', clock, { accountSync: true, retentionDays: 14 });
+await seedSynthetic(store, clock(), { accountSync: true });
+const privateHttps = privateServer(store, { tls }).listen(0, '127.0.0.1');
+await once(privateHttps, 'listening');
+const privateUrl = `https://127.0.0.1:${privateHttps.address().port}`;
+
+await mkdir(outDir, { recursive: true });
+const browser = await webkit.launch({ headless: true });
+
+let allowOfflineNetErrors = false;
+let allowExpected409 = false;
+function attachErrorGuard(page, problems) {
+  page.on('pageerror', err => {
+    if (allowOfflineNetErrors && /access control checks|Load failed|cancelled/i.test(err.message)) return;
+    problems.push(`pageerror: ${err.message}`);
+  });
+  page.on('console', msg => {
+    if (msg.type() === 'error') {
+      const text = msg.text();
+      if (text.includes('Content Security Policy')) return;
+      if (allowExpected409 && text.includes('409')) return;
+      if (allowOfflineNetErrors && /Failed to load resource|access control checks|offline|127\.0\.0\.1/i.test(text)) return;
+      problems.push(`console.error: ${text}`);
+    }
+  });
+}
+
+async function inspectLayout(page, label) {
+  const metrics = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const tiles = [...document.querySelectorAll('#egg-board .tile')].map(el => el.getBoundingClientRect());
+    const buttons = ['#egg-primary', '#egg-secondary', '#egg-pause', '#egg-observe']
+      .map(sel => document.querySelector(sel))
+      .filter(el => el && !el.hidden)
+      .map(el => ({ id: el.id, rect: el.getBoundingClientRect() }));
+    const board = document.querySelector('#egg-board').getBoundingClientRect();
+    return {
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      scrollWidth: doc.scrollWidth,
+      clientWidth: doc.clientWidth,
+      scrollHeight: doc.scrollHeight,
+      tileCount: tiles.length,
+      minTileW: Math.min(...tiles.map(r => r.width)),
+      minTileH: Math.min(...tiles.map(r => r.height)),
+      boardBottom: board.bottom,
+      buttons,
+    };
+  });
+  assert.equal(metrics.tileCount, 25, `${label}: 25 tiles`);
+  assert.ok(metrics.scrollWidth <= metrics.clientWidth + 1, `${label}: no horizontal overflow (${metrics.scrollWidth} > ${metrics.clientWidth})`);
+  assert.ok(metrics.minTileW >= 48 && metrics.minTileH >= 48, `${label}: tiles >= 48px (${metrics.minTileW}x${metrics.minTileH})`);
+  for (const btn of metrics.buttons) {
+    assert.ok(btn.rect.height >= 48, `${label}: button ${btn.id} height >= 48 (${btn.rect.height})`);
+  }
+  return metrics;
+}
+
+async function assertWalkDOMHidden(page) {
+  const hiddenCheck = await page.evaluate(() => {
+    const arrows = document.querySelectorAll('#egg-board .arrow').length;
+    const nests = document.querySelectorAll('#egg-board img.nest').length;
+    const beats = document.querySelectorAll('#egg-board [data-beat]').length;
+    const labels = [...document.querySelectorAll('#egg-board .tile')].map(el => el.getAttribute('aria-label') || '');
+    const leaked = labels.some(l => l.includes('蛋巢') || l.includes('向'));
+    return { arrows, nests, beats, leaked };
+  });
+  assert.deepEqual(hiddenCheck, { arrows: 0, nests: 0, beats: 0, leaked: false }, 'Walk DOM must not expose route/nest/arrows');
+}
+
+async function setPageTime(page, targetMs) {
+  simNow = targetMs;
+  await page.clock.setSystemTime(targetMs);
+}
+
+async function advanceTime(page, ms) {
+  simNow += ms;
+  await page.clock.runFor(ms);
+}
+
+async function reloadKeepingClock(page, waitUntil = 'domcontentloaded') {
+  const exactNow = await page.evaluate(() => Date.now()).catch(() => simNow);
+  simNow = Math.max(simNow, exactNow);
+  await page.clock.setSystemTime(simNow);
+  await page.reload({ waitUntil });
+  const afterNow = await page.evaluate(() => Date.now()).catch(() => simNow);
+  if (afterNow < simNow) await page.clock.setSystemTime(simNow);
+  else simNow = afterNow;
+}
+
+async function wrongNeighborOnBoard(page, route) {
+  const start = route[0];
+  const bad = [start + 1, start - 1, start + 5, start - 5].find(c =>
+    c >= 0 && c < 25 &&
+    Math.abs((c % 5) - (start % 5)) + Math.abs(Math.floor(c / 5) - Math.floor(start / 5)) === 1 &&
+    c !== route[1]);
+  return bad;
+}
+
+async function playDailyLevel(page, { pass = true, expectedDurationMs }) {
+  try {
+    await page.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview', null, { timeout: 6000 });
+  } catch (err) {
+    const diag = await page.evaluate(() => ({
+      title: document.getElementById('egg-title')?.textContent,
+      notice: document.getElementById('egg-notice')?.textContent,
+      phase: document.getElementById('egg-board')?.dataset.phase,
+      now: Date.now(),
+      save: JSON.parse(localStorage.getItem('sudoku-star-garden-v6')),
+    }));
+    throw new Error(`Preview timeout: ${JSON.stringify({ ...diag, saveEgg: diag.save?.egg, wallFloor: diag.save?.wallFloor, clockFloor: diag.save?.clockFloor })}`);
+  }
+  const stateBefore = await page.evaluate(() => JSON.parse(localStorage.getItem('sudoku-star-garden-v6')).egg.daily);
+  const route = stateBefore.route;
+  const duration = stateBefore.previewDeadline - stateBefore.previewStartAt;
+  if (expectedDurationMs !== undefined) assert.equal(duration, expectedDurationMs);
+  assert.equal(stateBefore.phase, 'preview');
+
+  // Verify mid-preview shows arrows + nest, then advance to end of preview.
+  await page.waitForSelector('#egg-board img.nest');
+  await page.waitForSelector('#egg-board .arrow');
+  await advanceTime(page, duration + 30);
+  await page.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+  await assertWalkDOMHidden(page);
+
+  if (pass) {
+    for (let i = 1; i < route.length; i++) {
+      await page.locator(`#egg-board .tile[data-cell="${route[i]}"]`).click();
+    }
+    await page.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '送到啦！');
+  } else {
+    const bad = await wrongNeighborOnBoard(page, route);
+    let cur = route[0];
+    const total = route.length - 1;
+    for (let step = 1; step <= total; step++) {
+      cur = step === 1 ? bad : (cur === bad ? route[0] : bad);
+      await page.locator(`#egg-board .tile[data-cell="${cur}"]`).click();
+      if (step < total) {
+        const phase = await page.evaluate(() => document.querySelector('#egg-board')?.dataset.phase);
+        assert.equal(phase, 'walk', `Must stay in walk until full ${total} steps`);
+      }
+    }
+    await page.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天结束啦');
+  }
+}
+
+const problems = [];
+try {
+  // === PART 1: Public Client (iPad Portrait 768x1024, 820x1180, Landscape 1024x768 + Legacy Upgrade) ===
+  {
+    const ctx = await browser.newContext({ viewport: { width: 768, height: 1024 } });
+    const page = await ctx.newPage();
+    attachErrorGuard(page, problems);
+    await page.clock.install({ time: simNow });
+
+    // Seed an old v6 save WITHOUT `egg` field (legacy score + historical rewards + sudoku round + dino).
+    const oldFamily = readFamily(null, true);
+    oldFamily.score = 60;
+    recordCompletion(oldFamily.rewards, 'old-sudoku-1', 60, simNow - 86_400_000, 'sudoku');
+    oldFamily.rounds.warmup = newRound('warmup', 1);
+    const oldSaveObj = JSON.parse(serializeFamily(oldFamily));
+    delete oldSaveObj.egg;
+
+    await page.addInitScript(({ key, val }) => {
+      if (!sessionStorage.getItem('__seeded')) {
+        localStorage.setItem(key, val);
+        sessionStorage.setItem('__seeded', '1');
+      }
+    }, { key: FAMILY_SAVE_KEY, val: JSON.stringify(oldSaveObj) });
+
+    await page.goto(publicUrl + '#egg-delivery', { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天送蛋去哪儿？');
+    await inspectLayout(page, 'public-768x1024-home');
+    await page.screenshot({ path: join(outDir, '01-ipad-portrait-768-home.png'), fullPage: false });
+
+    // Check legacy data preserved + other tabs/dialogs intact.
+    const upgraded = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), FAMILY_SAVE_KEY);
+    assert.equal(upgraded.score, 60);
+    assert.equal(Object.values(upgraded.rewards.months).flatMap(m => m.completions).length, 1);
+    assert.deepEqual(upgraded.egg.seen, {});
+
+    // Check 820x1180 portrait & 1024x768 landscape layouts.
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await inspectLayout(page, 'public-820x1180-home');
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await inspectLayout(page, 'public-1024x768-landscape');
+    await page.screenshot({ path: join(outDir, '02-ipad-landscape-1024-home.png'), fullPage: false });
+    await page.setViewportSize({ width: 768, height: 1024 });
+
+    // Teaching flow (independent of daily quota & score).
+    await page.locator('#egg-secondary', { hasText: '先练习一下' }).click();
+    await page.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await advanceTime(page, 6050);
+    await page.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    await page.locator('#egg-secondary', { hasText: '提示一步' }).click();
+    await page.locator('#egg-pause', { hasText: '结束练习' }).click();
+    await page.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天送蛋去哪儿？');
+
+    // Day 1 (Nov 30): pass 3..9, fail 10 -> 9 points!
+    await page.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await page.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await playDailyLevel(page, { pass: true, expectedDurationMs: 6000 }); // 3
+    for (let len = 4; len <= 9; len++) {
+      await page.locator('#egg-primary', { hasText: `挑战 ${len} 步` }).click();
+      const expectedDurationMs = len <= 6 ? 6000 : len * 1000;
+      await playDailyLevel(page, { pass: true, expectedDurationMs });
+    }
+    await page.locator('#egg-primary', { hasText: '挑战 10 步' }).click();
+    // Verify preview 10s & screenshot mid-preview and during walk!
+    await page.waitForSelector('#egg-board .arrow');
+    await page.screenshot({ path: join(outDir, '03-ipad-portrait-768-preview10.png'), fullPage: false });
+    await advanceTime(page, 10030);
+    await page.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    await assertWalkDOMHidden(page);
+    await page.screenshot({ path: join(outDir, '04-ipad-portrait-768-walk10.png'), fullPage: false });
+
+    // Check keyboard & illegal diagonal click do not move dinosaur.
+    const route10 = await page.evaluate(() => JSON.parse(localStorage.getItem('sudoku-star-garden-v6')).egg.daily.route);
+    const start10 = route10[0];
+    const diag = [start10 + 6, start10 - 6, start10 + 4, start10 - 4].find(c =>
+      c >= 0 && c < 25 && Math.abs((c % 5) - (start10 % 5)) === 1 && Math.abs(Math.floor(c / 5) - Math.floor(start10 / 5)) === 1);
+    await page.locator(`#egg-board .tile[data-cell="${diag}"]`).click({ force: true });
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sudoku-star-garden-v6')).egg.daily.path.length), 1);
+
+    // Arrow key moves focus without walking!
+    await page.locator(`#egg-board .tile[data-cell="${start10}"]`).focus();
+    const rightCell = start10 % 5 < 4 ? start10 + 1 : start10 - 1;
+    await page.keyboard.press(start10 % 5 < 4 ? 'ArrowRight' : 'ArrowLeft');
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.cell), String(rightCell));
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sudoku-star-garden-v6')).egg.daily.path.length), 1);
+
+    // Finish 10-step with error -> settles 9 points!
+    const bad10 = await wrongNeighborOnBoard(page, route10);
+    let cur = start10;
+    for (let s = 1; s <= 10; s++) {
+      cur = s === 1 ? bad10 : (cur === bad10 ? start10 : bad10);
+      await page.locator(`#egg-board .tile[data-cell="${cur}"]`).click();
+    }
+    await page.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天结束啦');
+    assert.match(await page.locator('#egg-meter').textContent(), /9 分/);
+    await page.screenshot({ path: join(outDir, '05-ipad-portrait-768-settled9.png'), fullPage: false });
+
+    // Reload stays locked with 9 points and 1 ledger entry.
+    await reloadKeepingClock(page, 'networkidle');
+    await page.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天结束啦');
+    assert.match(await page.locator('#egg-meter').textContent(), /9 分/);
+    const afterDay1 = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), FAMILY_SAVE_KEY);
+    const novCompletions = afterDay1.rewards.months['2026-11'].completions.filter(c => c.source === 'egg-delivery');
+    assert.equal(novCompletions.length, 1);
+    assert.equal(novCompletions[0].points, 9);
+
+    // Verify lobby quota = 0 today, sudoku + constellation album still intact!
+    await page.locator('#choose-lobby').click();
+    assert.match(await page.locator('[data-quota="egg-delivery"]').textContent(), /剩余 0 次/);
+    await page.locator('#lobby a[href="#sudoku"]').click();
+    await page.waitForSelector('#board .cell');
+    await page.locator('#star-album-open').click();
+    await page.waitForSelector('#star-album[open]');
+    await page.locator('#star-album-close').click();
+
+    // Day 2 (Dec 1): advance past midnight -> pass 3..11 -> opens 12!
+    await setPageTime(page, Date.parse('2026-12-01T02:00:00.000Z'));
+    await page.locator('#choose-lobby').click();
+    assert.match(await page.locator('[data-quota="egg-delivery"]').textContent(), /剩余 1 次/);
+    await page.locator('#lobby a[href="#egg-delivery"]').click();
+    await page.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await page.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    for (let len = 3; len <= 11; len++) {
+      if (len > 3) await page.locator('#egg-primary', { hasText: `挑战 ${len} 步` }).click();
+      await playDailyLevel(page, { pass: true, expectedDurationMs: len <= 6 ? 6000 : len * 1000 });
+    }
+    assert.equal(await page.locator('#egg-primary').textContent(), '挑战 12 步');
+
+    // Day 3 (Dec 2): cross-day rollover settles 11 points into Dec ledger, Day 3 first-level failure -> 0 points!
+    await setPageTime(page, Date.parse('2026-12-02T02:00:00.000Z'));
+    await reloadKeepingClock(page, 'networkidle');
+    await page.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天送蛋去哪儿？');
+    await page.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await page.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await playDailyLevel(page, { pass: false, expectedDurationMs: 6000 });
+    assert.match(await page.locator('#egg-meter').textContent(), /0 分/);
+    const afterDay3 = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), FAMILY_SAVE_KEY);
+    const decCompletions = afterDay3.rewards.months['2026-12'].completions.filter(c => c.source === 'egg-delivery');
+    assert.equal(decCompletions.length, 1);
+    assert.equal(decCompletions[0].points, 11);
+
+    // Check legacy in-flight egg-1 save falls back to #new-game without breaking!
+    const legacyEggCtx = await browser.newContext({ viewport: { width: 768, height: 1024 } });
+    const legacyPage = await legacyEggCtx.newPage();
+    attachErrorGuard(legacyPage, problems);
+    const legacyEggFamily = readFamily(null, true);
+    legacyEggFamily.protection.rounds.push({
+      game: 'egg-delivery', mode: 'practice', round_id: 'legacy-egg-inflight',
+      started_shanghai_date: '2026-12-02', started_at: simNow, end_reason: null,
+      plan: {
+        mode: 'practice', difficulty: 'low', bank_version: 'egg-1', condition: 'practice-visible',
+        route: { id: 'egg-low-p01', cells: [[0, 0], [1, 0], [2, 0]], steps: ['right', 'right'], length: 2, turns: 0, branches: 2 },
+      },
+      snapshot: { step: 0, errors: 0, reviews: 0, hints: 0, phase: 'walking', readyAt: simNow },
+    });
+    await legacyPage.addInitScript(({ key, val }) => {
+      localStorage.setItem(key, val);
+    }, { key: FAMILY_SAVE_KEY, val: serializeFamily(legacyEggFamily) });
+    await legacyPage.goto(publicUrl + '#egg-delivery', { waitUntil: 'networkidle' });
+    await legacyPage.waitForSelector('#new-game:not([hidden]) .edu-egg-board');
+    // Finishing the in-flight egg-1 round hands the page over to the memory challenge.
+    for (let i = 0; i < 2; i++) await legacyPage.locator('#new-game button', { hasText: '→ 向右' }).click();
+    await legacyPage.waitForSelector('#egg-memory:not([hidden])');
+    await legacyPage.waitForFunction(() => document.querySelector('#egg-title')?.textContent.trim().length > 0 &&
+      !document.querySelector('#egg-primary')?.hidden);
+    await legacyEggCtx.close();
+
+    // A walk left unfinished past the 120-second round limit settles at the highest passed level.
+    const timeoutCtx = await browser.newContext({ viewport: { width: 768, height: 1024 } });
+    const timeoutPage = await timeoutCtx.newPage();
+    attachErrorGuard(timeoutPage, problems);
+    await timeoutPage.clock.install({ time: simNow });
+    await timeoutPage.goto(publicUrl + '#egg-delivery', { waitUntil: 'networkidle' });
+    await timeoutPage.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天送蛋去哪儿？');
+    await timeoutPage.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await timeoutPage.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await playDailyLevel(timeoutPage, { pass: true, expectedDurationMs: 6000 });
+    await timeoutPage.locator('#egg-primary', { hasText: '挑战 4 步' }).click();
+    const route4 = await timeoutPage.evaluate(() => JSON.parse(localStorage.getItem('sudoku-star-garden-v6')).egg.daily.route);
+    await advanceTime(timeoutPage, 6030);
+    await timeoutPage.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    await timeoutPage.locator(`#egg-board .tile[data-cell="${route4[1]}"]`).click();
+    await advanceTime(timeoutPage, 120_500);
+    await timeoutPage.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天结束啦');
+    const timedOut = await timeoutPage.evaluate(() => JSON.parse(localStorage.getItem('sudoku-star-garden-v6')));
+    assert.equal(timedOut.egg.last.reason, 'timeout');
+    assert.equal(timedOut.egg.last.points, 3);
+    const timeoutCompletions = Object.values(timedOut.rewards.months).flatMap(m => m.completions)
+      .filter(c => c.source === 'egg-delivery');
+    assert.deepEqual(timeoutCompletions.map(c => c.points), [3]);
+    await timeoutCtx.close();
+
+    // Verify long route revisit & sequential step labels during preview + pseudo-variant rejection (background doesn't add variants).
+    const revisitCheck = await page.evaluate(async () => {
+      const { nextDailyRoute } = await import('/library/egg-routes.js');
+      const longRoute = nextDailyRoute(11, []);
+      const uniqueCells = new Set(longRoute.cells).size;
+      // Check pseudo-variant: changing background label in seen array doesn't bypass direction dedup.
+      const r1 = nextDailyRoute(3, []);
+      const r2 = nextDailyRoute(3, [r1.signature]);
+      return {
+        length: longRoute.length,
+        hasRevisitOrValid: longRoute.cells.length === 12 && uniqueCells <= 12,
+        r1Dirs: r1.dirs,
+        r2Dirs: r2.dirs,
+        dirsDistinct: r1.dirs !== r2.dirs,
+      };
+    });
+    assert.equal(revisitCheck.length, 11);
+    assert.equal(revisitCheck.hasRevisitOrValid, true);
+    assert.equal(revisitCheck.dirsDistinct, true);
+
+    // Check 32-day cross-day distinct 3-step direction routes in browser engine.
+    const dedupCheck = await page.evaluate(async () => {
+      const { nextDailyRoute } = await import('/library/egg-routes.js');
+      const seen = [];
+      const dirs = new Set();
+      for (let i = 0; i < 32; i++) {
+        const r = nextDailyRoute(3, seen);
+        dirs.add(r.dirs);
+        seen.push(r.signature);
+      }
+      return { total: seen.length, uniqueDirs: dirs.size };
+    });
+    assert.deepEqual(dedupCheck, { total: 32, uniqueDirs: 32 });
+
+    // Check public anonymous client made zero private/API requests!
+    assert.equal(publicRequests.some(u => u.startsWith('/api/') || u.startsWith('/play/')), false, 'Public client stays anonymous');
+
+    // Check public WebKit Service Worker offline preview reload on Day 4 (Dec 3)!
+    await setPageTime(page, Date.parse('2026-12-03T02:00:00.000Z'));
+    await reloadKeepingClock(page, 'networkidle');
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await page.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await page.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await page.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    await advanceTime(page, 2500);
+    publicOffline = true;
+    await reloadKeepingClock(page, 'domcontentloaded');
+    publicOffline = false;
+    await page.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    const pubRem = await page.evaluate(() => {
+      const d = JSON.parse(localStorage.getItem('sudoku-star-garden-v6')).egg.daily;
+      return d.previewDeadline - Date.now();
+    });
+    assert.ok(pubRem > 1500 && pubRem <= 3700, `Public offline reload keeps remaining preview (~3.5s), got ${pubRem}`);
+
+    await ctx.close();
+  }
+
+  // === PART 2: Private /play/ Family Account + Concurrency + Offline + Consent + Observation (WebKit iPad 768x1024) ===
+  {
+    simNow = Date.parse('2026-12-05T14:00:00.000Z'); // 22:00 Shanghai Dec 5
+    const ctxA = await browser.newContext({ viewport: { width: 768, height: 1024 }, ignoreHTTPSErrors: true });
+    const ctxB = await browser.newContext({ viewport: { width: 768, height: 1024 }, ignoreHTTPSErrors: true });
+    const pageA = await ctxA.newPage();
+    const pageB = await ctxB.newPage();
+    attachErrorGuard(pageA, problems);
+    attachErrorGuard(pageB, problems);
+    await pageA.clock.install({ time: simNow });
+    await pageB.clock.install({ time: simNow });
+
+    async function openPrivateAccount(page, enableConsent = true) {
+      await page.goto(privateUrl, { waitUntil: 'domcontentloaded' });
+      await page.locator('[name="username"]').fill(roles[0].username);
+      await page.locator('[name="password"]').fill(roles[0].password);
+      await page.locator('#login button').click();
+      await page.locator('#parent:not([hidden])').waitFor();
+      if (enableConsent && await page.locator('#consent').isEnabled()) {
+        await page.locator('#consent').click();
+        await page.locator('#profile').getByText(/已同意/).waitFor();
+      }
+      await page.locator('#launch').click();
+      await page.locator('#private-shell:not([hidden])').waitFor();
+      await page.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    }
+
+    await openPrivateAccount(pageA, true);
+    await openPrivateAccount(pageB, true);
+
+    await pageA.locator('#lobby a[href="#egg-delivery"]').click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天送蛋去哪儿？');
+    await inspectLayout(pageA, 'private-play-768x1024');
+    await pageA.screenshot({ path: join(outDir, '06-private-play-768-home.png'), fullPage: false });
+
+    // Start daily challenge on Device A, then verify Device B is blocked by server 1/day concurrency!
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+
+    allowExpected409 = true;
+    const concurrentResult = await pageB.evaluate(async () => {
+      return await syntheticGame.reserve('concurrent-b-1', 'egg-delivery', { mode: 'play', bankVersion: 'egg-memory-v1' });
+    });
+    allowExpected409 = false;
+    assert.match(concurrentResult, /次数已用完/);
+
+    // Complete 3 steps on Device A, advance to 4 steps, reload mid-preview -> still has remaining ~3s, finish 4 steps -> fail 5 steps offline = 4 pts!
+    const route3 = await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.route);
+    await advanceTime(pageA, 6050);
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    for (let i = 1; i < route3.length; i++) {
+      await pageA.locator(`#egg-board .tile[data-cell="${route3[i]}"]`).click();
+    }
+    await pageA.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '送到啦！');
+
+    await pageA.locator('#egg-primary', { hasText: '挑战 4 步' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    await advanceTime(pageA, 3000);
+    await reloadKeepingClock(pageA, 'domcontentloaded');
+    await pageA.locator('#private-shell:not([hidden])').waitFor();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    const remainingBefore = await pageA.evaluate(() => {
+      const d = JSON.parse(syntheticGame.storage.getItem()).egg.daily;
+      return d.previewDeadline - Date.now();
+    });
+    assert.ok(remainingBefore > 1000 && remainingBefore <= 3200, `Expected remaining preview ~3s after reload, got ${remainingBefore}`);
+    await advanceTime(pageA, remainingBefore + 50);
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    const route4 = await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.route);
+    for (let i = 1; i < route4.length; i++) {
+      await pageA.locator(`#egg-board .tile[data-cell="${route4[i]}"]`).click();
+    }
+    await pageA.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '送到啦！');
+
+    // Start 5 steps, go OFFLINE via ctxA.setOffline(true), fail offline -> settles locally at 4 points, then reconnect online -> syncs once to server!
+    await pageA.locator('#egg-primary', { hasText: '挑战 5 步' }).click();
+    await advanceTime(pageA, 6050);
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    allowOfflineNetErrors = true;
+    await ctxA.setOffline(true);
+    await pageA.locator('#private-status').getByText(/设备离线/).waitFor();
+
+    const route5 = await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.route);
+    const bad5 = await wrongNeighborOnBoard(pageA, route5);
+    let cur = route5[0];
+    for (let s = 1; s <= 5; s++) {
+      cur = s === 1 ? bad5 : (cur === bad5 ? route5[0] : bad5);
+      await pageA.locator(`#egg-board .tile[data-cell="${cur}"]`).click();
+    }
+    await pageA.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天结束啦');
+
+    await ctxA.setOffline(false);
+    allowOfflineNetErrors = false;
+    await pageA.evaluate(() => dispatchEvent(new Event('online')));
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    // Replay idempotency: a second sync does not double-credit!
+    await pageA.evaluate(() => syntheticGame.sync());
+
+    // Verify server monthly ledger on Device B matches authoritative 4 points (single entry)!
+    await pageB.evaluate(() => syntheticGame.sync());
+    const serverPoints = await pageB.evaluate(() => {
+      const snap = JSON.parse(syntheticGame.storage.getItem());
+      return snap.rewards.months['2026-12'].completions.filter(c => c.source === 'egg-delivery');
+    });
+    assert.equal(serverPoints.length, 1);
+    assert.equal(serverPoints[0].points, 4);
+
+    // Run independent observation (fixed 3-step x 6s x 3 routes): complete Trial 1, pause+resume Trial 2, exit Trial 3!
+    await pageA.locator('#egg-observe').click();
+    await pageA.locator('#egg-sheet-confirm', { hasText: '进入观察' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-kicker')?.textContent.includes('第 1 / 3 条'));
+    const obsPlan = await pageA.evaluate(() => {
+      const r = JSON.parse(syntheticGame.storage.getItem()).protection.rounds.findLast(x => x.mode === 'observation');
+      return r.plan;
+    });
+    assert.equal(obsPlan.difficulty, 'step-3');
+    assert.equal(obsPlan.condition, 'fixed-3step-6s-no-rewatch');
+    await advanceTime(pageA, 6050);
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    for (let i = 1; i < obsPlan.routes[0].cells.length; i++) {
+      await pageA.locator(`#egg-board .tile[data-cell="${obsPlan.routes[0].cells[i]}"]`).click();
+    }
+    await pageA.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '走完一条啦');
+    await pageA.locator('#egg-primary', { hasText: '看第 2 条' }).click();
+    await advanceTime(pageA, 6050);
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    await pageA.locator('#egg-pause', { hasText: '暂停' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '先休息一下');
+    await pageA.locator('#egg-secondary', { hasText: '结束观察' }).click();
+    await pageA.locator('#egg-sheet-confirm', { hasText: '结束观察' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天结束啦');
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+
+    // Inspect recorded observation events on server API!
+    const loginRes = await ctxA.request.post(privateUrl + '/api/login', { data: roles[0] });
+    const { token: pTok } = await loginRes.json();
+    const profRes = await ctxA.request.get(privateUrl + '/api/profiles', { headers: { Authorization: `Bearer ${pTok}` } });
+    const [{ id: profId }] = await profRes.json();
+    const evRes = await ctxA.request.get(
+      `${privateUrl}/api/profiles/${profId}/events?from=2026-12-05&to=2026-12-06&game=egg-delivery&mode=observation`,
+      { headers: { Authorization: `Bearer ${pTok}` } },
+    );
+    const evBody = await evRes.json();
+    const endEv = evBody.events.find(e => e.event_type === 'end');
+    assert.ok(endEv, 'Observation round_end recorded');
+    assert.equal(endEv.details.valid_routes, 1);
+    assert.equal(endEv.details.total_routes, 3);
+    const steps = evBody.events.filter(e => e.event_type === 'step');
+    assert.ok(steps.length >= 3 && steps.every(e => Number.isInteger(e.active_ms) && e.active_ms >= 0),
+      'every observation step carries active time');
+    const interruptedTrials = evBody.events.filter(e => e.event_type === 'answer' && e.outcome === 'interrupted')
+      .map(e => e.presentation_order);
+    assert.deepEqual(interruptedTrials, [2]);
+    assert.equal(evBody.assignments[0].evidence_state, 'interrupted');
+
+    // Verify revoked consent hides observation button!
+    await ctxA.request.put(`${privateUrl}/api/profiles/${profId}/consent`, {
+      headers: { Authorization: `Bearer ${pTok}` }, data: { enabled: false },
+    });
+    const noConsentCtx = await browser.newContext({ viewport: { width: 768, height: 1024 }, ignoreHTTPSErrors: true });
+    const noConsentPage = await noConsentCtx.newPage();
+    attachErrorGuard(noConsentPage, problems);
+    await noConsentPage.clock.install({ time: simNow });
+    await noConsentPage.goto(privateUrl, { waitUntil: 'domcontentloaded' });
+    await noConsentPage.locator('[name="username"]').fill(roles[0].username);
+    await noConsentPage.locator('[name="password"]').fill(roles[0].password);
+    await noConsentPage.locator('#login button').click();
+    await noConsentPage.locator('#parent:not([hidden])').waitFor();
+    await noConsentPage.locator('#launch').click();
+    await noConsentPage.locator('#private-shell:not([hidden])').waitFor();
+    await noConsentPage.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    await noConsentPage.locator('#lobby a[href="#egg-delivery"]').click();
+    await noConsentPage.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天结束啦');
+    assert.equal(await noConsentPage.locator('#egg-observe').isHidden(), true);
+    await noConsentCtx.close();
+
+    await ctxA.close();
+    await ctxB.close();
+  }
+
+  assert.deepEqual(problems, [], `Browser errors occurred:\n${problems.join('\n')}`);
+  console.log('PASS headless iPad WebKit verification (768x1024, 820x1180, 1024x768, legacy upgrade and egg-1 handover, 3->10->9pts, 120s walk timeout, 11->12, first-fail 0, 32-day dedup, private account concurrency/offline/observation/consent)');
+} finally {
+  await browser.close();
+  await new Promise(resolve => publicHttp.close(resolve));
+  await new Promise(resolve => privateHttps.close(resolve));
+  await store.close();
+  await rm(tmpDir, { recursive: true, force: true });
+}

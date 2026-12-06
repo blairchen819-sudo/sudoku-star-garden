@@ -7,9 +7,11 @@ import { RequestError, requireThat } from './events.js';
 import { flow } from './sql-flow.js';
 import { playAssets } from './play-assets.js';
 import { routes } from './routes.js';
+import { stageAccountPlay } from '../scripts/stage-sudoku-account.mjs';
 
 const contentTypes = {
   js: 'text/javascript', css: 'text/css', json: 'application/json', webp: 'image/webp', mp3: 'audio/mpeg',
+  svg: 'image/svg+xml',
 };
 const files = { '/portal.js': './portal.js', '/game-link.js': './game-link.js',
   '/sudoku-observation.js': './sudoku-observation.js', '/account-sync.js': './account-sync.js' };
@@ -33,11 +35,16 @@ function offlineShell() {
   for (const path of ['/game-link.js', '/sudoku-observation.js', '/account-sync.js']) {
     assets.set(path, { type: contentTypes.js, data: readFileSync(new URL(files[path], import.meta.url)) });
   }
+  assets.set('/play/account-evidence.js', { type: contentTypes.js,
+    data: readFileSync(new URL('./account-evidence.js', import.meta.url)) });
   // The bundle and its puzzle libraries are static. Optional exhibit media and
-  // every parent route stay outside this manifest.
+  // every parent route stay outside this manifest. Scripts carry the same
+  // account evidence transform as the family site.
   for (const name of playAssets) {
     const type = contentTypes[name.split('.').at(-1)];
-    assets.set('/play/' + name, { type, data: readFileSync(new URL(name, dist)) });
+    const data = readFileSync(new URL(name, dist));
+    assets.set('/play/' + name, { type, data: type === contentTypes.js
+      ? Buffer.from(stageAccountPlay(name, data.toString('utf8'))) : data });
   }
   const worker = readFileSync(new URL('./offline-worker.js', import.meta.url), 'utf8');
   const hash = createHash('sha256').update(worker);
@@ -131,7 +138,7 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
         res.end(readFileSync(new URL(files[url.pathname], import.meta.url)));
         return;
       }
-      const asset = /^\/play\/((?:[\w-]+\/)*[\w.-]+\.(js|css|json|webp|mp3))$/.exec(url.pathname);
+      const asset = /^\/play\/((?:[\w-]+\/)*[\w.-]+\.(js|css|json|webp|mp3|svg))$/.exec(url.pathname);
       if (req.method === 'GET' && asset) {
         const data = await new Promise((resolve, reject) => {
           readFile(new URL('../dist/' + asset[1], import.meta.url), (error, bytes) => {
