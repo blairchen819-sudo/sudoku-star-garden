@@ -129,9 +129,9 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheName = cachePrefix + 'v4:' + scope;
+  const cacheName = cachePrefix + 'v5:' + scope;
   const paths = [
-    'index.html', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
+    '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
     'dino.js', 'dino-view.js', 'dino-album.js',
     'egg-delivery.js', 'egg-delivery-view.js', 'insect-light.js', 'insect-light-view.js',
@@ -156,9 +156,10 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
 
   async function fetchAsset(url) {
     const response = await fetch(url, { credentials: 'omit', redirect: 'error', cache: 'reload' });
-    const type = response.headers.get('Content-Type')?.split(';')[0];
-    if (response.status !== 200 || !mime[url.split('.').at(-1)].test(type) ||
-        (url === index && !(await response.clone().text()).includes('id="public-offline-status"'))) {
+    const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+    const extension = url === scope ? 'html' : url.split('.').at(-1);
+    if (response.status !== 200 || !mime[extension].test(type) ||
+        (url === scope && !(await response.clone().text()).includes('id="public-offline-status"'))) {
       throw new Error('Invalid public game asset: ' + url);
     }
     return response;
@@ -173,6 +174,7 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
       await caches.delete(cacheName);
       throw error;
     }
+    await self.skipWaiting();
   })()));
 
   self.addEventListener('activate', event => event.waitUntil((async () => {
@@ -200,7 +202,7 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
     const shell = request.mode === 'navigate' && (url.href === scope || url.href === index);
     if (!shell && !assets.has(url.href)) return;
     event.respondWith((async () => {
-      const asset = shell ? index : url.href;
+      const asset = shell ? scope : url.href;
       const response = await (await caches.open(cacheName)).match(asset) ?? await fetchAsset(asset);
       const range = request.headers.get('Range');
       return range && asset.endsWith('.mp3') ? audioRange(response, range) : response;

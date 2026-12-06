@@ -2,25 +2,58 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
+import { newGame, newRound } from '../dist/progress.js';
+import { puzzleFor } from '../dist/puzzles.js';
 
 const require = createRequire(import.meta.url);
 const playwright = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.env.PUBLIC_OFFLINE_BROWSER || 'chromium';
+const sitesRedirect = process.argv.includes('--sites-307');
+// Workers already installed in browsers: v11 caches index.html under v3, live v12 caches / under v4.
+const legacyWorkers = Object.fromEntries(await Promise.all(
+  [['v3', process.env.PUBLIC_OFFLINE_V3_WORKER], ['v4', process.env.PUBLIC_OFFLINE_V4_WORKER]]
+    .filter(([, path]) => path).map(async ([version, path]) => [version, await readFile(path)])));
+let servingLegacy = null;
+let allowLegacyIndex = false;
+let invalidAsset;
+let indexRedirects = 0;
 const privateRequests = [];
 const preloadCredentials = [];
+const network = new Set();
 const validTypes = { js: 'text/javascript', html: 'text/html', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg' };
 const server = createServer(async (req, res) => {
-  const path = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';
-  if (path.startsWith('api/') || /^(play|portal|private-client)([/.]|$)/.test(path)) {
+  const pathname = new URL(req.url, 'http://localhost').pathname;
+  const path = pathname.slice(1) || 'index.html';
+  network.add(pathname);
+  if (path.startsWith('api/') || /^(play|portal|private-client)([/.]|$)|^(family|private)(\/|$)/.test(path)) {
     privateRequests.push(path);
     return res.writeHead(503, { 'Cache-Control': 'no-store' }).end('Private service down');
   }
+  if (req.headers.authorization && pathname === '/style.css') return res.writeHead(401).end();
   if (req.headers['sec-fetch-dest'] === 'empty' && (req.headers.cookie || req.headers.authorization)) {
     preloadCredentials.push(req.url);
   }
+  if (pathname === '/offline-test-probe.html') {
+    return res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end('<title>Offline test</title>');
+  }
+  if (pathname === '/index.html' && sitesRedirect && !allowLegacyIndex) {
+    indexRedirects++;
+    return res.writeHead(307, { Location: '/', 'Cache-Control': 'no-store' }).end();
+  }
+  if (pathname === '/' && invalidAsset?.root) {
+    return res.writeHead(invalidAsset.status, { 'Content-Type': invalidAsset.type }).end(invalidAsset.body);
+  }
+  if (pathname === '/style.css' && invalidAsset?.redirect) {
+    return res.writeHead(307, { Location: '/redirected-style.css' }).end();
+  }
+  if (pathname === '/redirected-style.css') {
+    return res.writeHead(200, { 'Content-Type': 'text/css' }).end('body {}');
+  }
   try {
     if (!/^[\w./-]+$/.test(path) || path.includes('..')) throw new Error('Invalid path');
-    const body = await readFile(new URL('../dist/' + path, import.meta.url));
+    const body = servingLegacy && path === 'games-common.js'
+      ? servingLegacy : await readFile(new URL('../dist/' + path, import.meta.url));
     res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': validTypes[path.split('.').at(-1)] ?? 'application/octet-stream' });
     res.end(body);
   } catch {
@@ -32,11 +65,38 @@ await listen(0);
 const { port } = server.address();
 const base = `http://127.0.0.1:${port}/`;
 const outageEvidence = engine === "chromium" ? "origin unavailable + browser offline" : "origin unavailable";
-console.log(`Testing ${engine} with ${outageEvidence}`);
+console.log(`Testing ${engine} with ${outageEvidence} (${sitesRedirect ? 'Sites 307' : 'static 200'})`);
 const browser = await playwright[engine].launch({ headless: true });
 const key = 'sudoku-star-garden-v6';
 const games = ['egg-delivery', 'insect-light', 'number-detective'];
 const errors = [];
+const offOrigin = new Set();
+async function newContext(options) {
+  const context = await browser.newContext(options);
+  context.on('request', request => {
+    if (new URL(request.url()).origin !== new URL(base).origin) offOrigin.add(request.url());
+  });
+  return context;
+}
+
+async function cacheEntries(page, version) {
+  return page.evaluate(async name => {
+    const cache = await caches.open(name);
+    return (await cache.keys()).map(request => new URL(request.url).pathname).sort();
+  }, `star-garden-offline-${version}:${base}`);
+}
+
+async function assertCanonicalCache(page) {
+  const entries = await cacheEntries(page, 'v5');
+  assert.equal(entries.length, 118);
+  assert.ok(entries.includes('/'));
+  assert.ok(!entries.includes('/index.html'));
+  assert.ok(entries.every(path => /^(?:\/|\/(?:style\.css|star-cards\.css|[a-z-]+\.js|library\/[a-z0-9-]+\.js|media\/dino\/(?:[a-z]+\.webp|voice\/[a-z]+\.mp3)|media\/constellations\/constellation-[a-z]{3}\.webp))$/.test(path)));
+  assert.equal(entries.filter(path => path.startsWith('/media/constellations/')).length, 12);
+  for (const path of ['/star-album.js', '/star-view.js', '/star-cards.css']) assert.ok(entries.includes(path), path);
+  assert.equal(await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL), base + 'games-common.js');
+}
+
 async function waitForCache(page) {
   try {
     await page.waitForFunction(() => document.getElementById('public-offline-status').textContent.includes('已就绪'));
@@ -65,9 +125,109 @@ async function disconnect(context) {
   if (engine === 'chromium') await context.setOffline(true);
 }
 
+async function waitForWorkerCondition(page, condition, label) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    if (await page.evaluate(condition, base)) return;
+    await delay(50);
+  }
+  assert.fail(`${label}: ${JSON.stringify(await page.evaluate(async () => ({
+    controller: navigator.serviceWorker.controller?.state,
+    worker: (await navigator.serviceWorker.getRegistration())?.installing?.state,
+    caches: await caches.keys(),
+  })))}`);
+}
+
+async function assertInstallRejected(label) {
+  const context = await newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(base + 'offline-test-probe.html');
+    await page.evaluate(() => navigator.serviceWorker.register('/games-common.js', {
+      type: 'module', updateViaCache: 'none',
+    }).then(() => undefined));
+    await waitForWorkerCondition(page, async () => !await navigator.serviceWorker.getRegistration() &&
+      (await caches.keys()).length === 0, label);
+    assert.equal(await page.evaluate(() => navigator.serviceWorker.controller), null);
+    console.log(`PASS ${engine} · rejects ${label} and discards incomplete cache`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function assertUpgrade(version) {
+  const context = await newContext();
+  try {
+    const page = await context.newPage();
+    const legacySave = newGame();
+    const round = newRound('warmup');
+    const blank = round.values.indexOf(0);
+    round.values[blank] = puzzleFor('warmup').solution[blank];
+    legacySave.rounds.warmup = round;
+    await page.goto(base + 'offline-test-probe.html');
+    await page.evaluate(save => localStorage.setItem('sudoku-star-garden-v5', JSON.stringify(save)), legacySave);
+    servingLegacy = legacyWorkers[version];
+    // v3 only installs where index.html answers 200.
+    allowLegacyIndex = version === 'v3';
+    await page.goto(base);
+    await waitForCache(page);
+    const entries = await cacheEntries(page, version);
+    assert.equal(entries.length, 103);
+    assert.equal(entries.includes('/index.html'), version === 'v3');
+    assert.equal(entries.includes('/'), version !== 'v3');
+    assert.ok(!entries.some(path => path.includes('star-') || path.includes('constellation')));
+    // Keep a reference to the incumbent controller so activation in this open tab is observable.
+    await page.evaluate(() => {
+      window.originalController = navigator.serviceWorker.controller;
+      document.getElementById('public-offline-status').textContent = '等待新版本';
+    });
+    servingLegacy = null;
+    allowLegacyIndex = false;
+    await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration()).update(); });
+    await waitForWorkerCondition(page, async base => navigator.serviceWorker.controller?.state === 'activated' &&
+      navigator.serviceWorker.controller !== window.originalController &&
+      (await caches.keys()).join() === `star-garden-offline-v5:${base}`, 'v5 activation');
+    await assertCanonicalCache(page);
+    await waitForCache(page);
+
+    const probe = await context.newPage();
+    await probe.goto(base + 'offline-test-probe.html');
+    const privatePaths = ['/play/', '/family/', '/private/'];
+    assert.deepEqual(await probe.evaluate(async paths => Promise.all(paths.map(async path =>
+      (await fetch(path)).status)), privatePaths), [503, 503, 503]);
+    assert.deepEqual(privateRequests.splice(0).sort(), privatePaths.map(path => path.slice(1)).sort());
+    assert.equal(await probe.evaluate(async () => (await fetch('/style.css', {
+      headers: { Authorization: 'Bearer fixture-only' },
+    })).status), 401);
+    await probe.close();
+
+    await disconnect(context);
+    await page.goto(base + 'index.html#sudoku');
+    await page.locator('#sudoku-start').click();
+    await page.locator(`#board[data-puzzle-id="${round.id}"]:visible`).waitFor();
+    assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).rounds.warmup, key), round);
+    await listen(port);
+    console.log(`PASS ${engine} · ${version}→v5 takes control in an open tab at the same script URL, removes ${version}, and resumes a synthetic v5 save offline; private routes and Authorization bypass the cache`);
+  } finally {
+    servingLegacy = null;
+    allowLegacyIndex = false;
+    await context.close();
+  }
+}
+
 try {
+  if (sitesRedirect) {
+    const alias = await fetch(base + 'index.html', { redirect: 'manual' });
+    assert.equal(alias.status, 307);
+    assert.equal(alias.headers.get('location'), '/');
+    const root = await fetch(base);
+    assert.equal(root.status, 200);
+    assert.match(await root.text(), /id="public-offline-status"/);
+    console.log('PASS real HTTP GET /index.html → 307 Location: /; GET / → 200 lobby');
+  }
+  const redirectsBeforeGameplay = indexRedirects;
   for (const game of games) {
-    const context = await browser.newContext();
+    const context = await newContext();
     context.setDefaultTimeout(8000);
     const createPage = async time => {
       const page = await context.newPage();
@@ -193,7 +353,7 @@ try {
     await listen(port);
   }
   for (const game of ['sudoku', 'dino']) {
-    const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+    const context = await newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
     context.setDefaultTimeout(10000);
     await context.addInitScript(() => {
       const NativeAudio = window.Audio;
@@ -212,14 +372,7 @@ try {
     await context.addCookies([{ name: 'fixture-only', value: 'public-offline-check', url: base }]);
     await page.goto(base);
     await waitForCache(page);
-    const entries = await page.evaluate(async () => {
-      const names = await caches.keys();
-      const cache = await caches.open(names.find(name => name.startsWith('star-garden-offline-v4:')));
-      return (await cache.keys()).map(request => new URL(request.url).pathname.slice(1)).sort();
-    });
-    assert.equal(entries.length, 118);
-    assert.ok(entries.every(path => /^(index\.html|style\.css|star-cards\.css|[a-z-]+\.js|library\/[a-z0-9-]+\.js|media\/dino\/(?:[a-z]+\.webp|voice\/[a-z]+\.mp3)|media\/constellations\/constellation-[a-z]{3}\.webp)$/.test(path)));
-    assert.equal(entries.filter(path => path.startsWith('media/constellations/')).length, 12);
+    await assertCanonicalCache(page);
     assert.equal(await page.locator('#lobby a:visible').count(), 5);
     await open();
     let verify;
@@ -255,6 +408,11 @@ try {
         await page.getByText(/过关啦！获得/).first().waitFor();
         await page.waitForFunction(() => document.getElementById('star-card-dialog')?.open &&
           document.querySelector('#star-card-body .star-picture')?.naturalWidth > 0);
+        assert.deepEqual(await page.evaluate(() => ({
+          css: [...document.styleSheets].some(sheet => sheet.href?.endsWith('/star-cards.css') && sheet.cssRules.length > 0),
+          js: performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname)
+            .filter(path => path === '/star-album.js' || path === '/star-view.js').sort(),
+        })), { css: true, js: ['/star-album.js', '/star-view.js'] });
         assert.equal(Object.keys((await save()).constellations.draws).length, 1);
         await page.locator('#star-card-close').click();
       };
@@ -306,6 +464,10 @@ try {
     await disconnect(context);
     await page.reload();
     await verify();
+    const alias = await page.goto(base + 'index.html#' + game);
+    assert.equal(alias.status(), 200);
+    assert.equal(page.url(), base + 'index.html#' + game);
+    await verify();
     await lobby();
     await open();
     await verify();
@@ -320,10 +482,36 @@ try {
     await listen(port);
     console.log(`PASS ${engine} ${game} · offline reload, lobby reentry, exact saved state, one completion credit`);
   }
+  assert.equal(indexRedirects, redirectsBeforeGameplay);
   assert.deepEqual(errors, []);
   assert.deepEqual(privateRequests, []);
   assert.deepEqual(preloadCredentials, []);
-  const cold = await browser.newContext();
+  assert.deepEqual([...offOrigin], []);
+  assert.ok(![...network].some(path => /supabase|\/auth\/v1|\/rest\/v1|\/functions\/v1/i.test(path)));
+  console.log(`PASS ${engine} · 118 cached assets (103 + 15 constellation) keyed by /, no redirected prefetch, no cross-origin or Supabase endpoints`);
+  if (sitesRedirect) {
+    const marker = '<p id="public-offline-status"></p>';
+    for (const [label, fixture] of [
+      ['non-200 lobby', { root: true, status: 203, type: 'text/html', body: marker }],
+      ['incorrect lobby MIME', { root: true, status: 200, type: 'text/plain', body: marker }],
+      ['missing lobby marker', { root: true, status: 200, type: 'text/html', body: '<p>Wrong HTML</p>' }],
+      ['redirected static asset', { redirect: true }],
+    ]) {
+      invalidAsset = fixture;
+      await assertInstallRejected(label);
+    }
+    invalidAsset = undefined;
+    assert.ok(!network.has('/redirected-style.css'));
+    if (legacyWorkers.v3) {
+      servingLegacy = legacyWorkers.v3;
+      await assertInstallRejected('baseline v3 on Sites 307');
+      servingLegacy = null;
+      assert.equal(indexRedirects, redirectsBeforeGameplay + 1);
+    }
+    for (const version of Object.keys(legacyWorkers)) await assertUpgrade(version);
+    assert.equal(indexRedirects, redirectsBeforeGameplay + (legacyWorkers.v3 ? 1 : 0));
+  }
+  const cold = await newContext();
   const probe = await cold.newPage();
   const down = await probe.goto(base + 'api/game/limits');
   assert.equal(down.status(), 503);

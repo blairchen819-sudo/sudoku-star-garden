@@ -2,7 +2,7 @@
 
 基线为五款公开站 v11 提交 `efc7c4a15d8379261d33885d5e932b840c0f2e8d`。卡片、素材与实现取自已验收候选 `acf7ff2c249092598455489d42d6444a531afea9`，候选工作树只读。本单只在 `feat/edu-star-cards-v11-integration-1206` 做本地提交，没有推送、Sites 发布或访问权限变更。
 
-首次集成提交为 `7785c530d841d8d1f608fc60a29619f24423a24a`。独立评审在该提交上提出三项阻断，修复提交为 `2094207a06e3ddb2998a06949bf320ac830fb1bc`，见「独立评审修复」。复审确认这三项已通过，但又在待发补卡路径上提出两项新阻断，修复见「复审修复」。
+首次集成提交为 `7785c530d841d8d1f608fc60a29619f24423a24a`。独立评审在该提交上提出三项阻断，修复提交为 `2094207a06e3ddb2998a06949bf320ac830fb1bc`，见「独立评审修复」。复审确认这三项已通过，但又在待发补卡路径上提出两项新阻断，修复提交为 `cfc309fef671eaa714a652840b078f62b44e3a01`，见「复审修复」。之后以 `--no-ff` 合并线上 Sites v12 源 `e03640d7f1f968ca7aeab5ee81619082afdf2034`，见「合并线上 v12」。
 
 ## 方案
 
@@ -25,7 +25,7 @@
 
 **入口与样式。** 「星座」按钮位于顶栏「贴纸册」之后。`lobby-host.js` 与 `dino-view.js` 的顶栏可见性列表加入该按钮，所以它只在数独路由显示。`style.css` 用 `#star-album-open:not([data-ready])` 隐藏未就绪的按钮，私库壳和模块加载失败时都不显示。两个星座弹窗包在 `<div class="star-dialogs">` 中。原因是 `star-cards.css` 中有 `body:has(> .constellation-ui)` 规则，原本为独立预览页设计，原候选中这条规则命中游戏页，把整页背景染成深蓝。包裹后 `star-cards.css` 仍与候选逐字节一致，页面背景恢复 v11 原色（无头断言）。顶栏不需要移植原候选的 ≤640px 断点改动，因为 v11 已在 ≤700px 改为换行布局，实测五种竖屏宽度下顶栏高度和棋盘位置与 v11 完全一致（`layout-compare.txt`）。
 
-**公开离线。** 按 [NX-01 公开入口与断网续玩](public-offline-external.md) 的规则，`games-common.js` 新增 `PUBLIC_STAR_ASSETS`（3 个模块/样式与 12 张 WebP），并入精确预取清单，缓存从 v3 升到 v4，共 118 项（v11 为 103 项）。清单直接列出卡 ID，不引入 `star-album.js`，原因同上：私库壳和 Edge 包也带 `games-common.js`。`cards.json` 和 `source/D3-CELESTIAL-LICENSE.txt` 不进预取清单，运行时不读取它们。断网时详情里的「授权说明」链接打不开，游戏、抽卡与卡面不受影响。若星座模块加载失败（只可能发生在首次联网未完成时），数独照常结算，不显示「星座」按钮。结算时写下的待发标记留在存档里，下次模块加载成功后补发。
+**公开离线。** 按 [NX-01 公开入口与断网续玩](public-offline-external.md) 的规则，`games-common.js` 新增 `PUBLIC_STAR_ASSETS`（3 个模块/样式与 12 张 WebP），并入精确预取清单。合并 v12 后缓存为 v5，共 118 项：v12 的 103 项（离线壳按根地址 `/` 缓存）加 15 项星座资源（见「合并线上 v12」）。清单直接列出卡 ID，不引入 `star-album.js`，原因同上：私库壳和 Edge 包也带 `games-common.js`。`cards.json` 和 `source/D3-CELESTIAL-LICENSE.txt` 不进预取清单，运行时不读取它们。断网时详情里的「授权说明」链接打不开，游戏、抽卡与卡面不受影响。若星座模块加载失败（只可能发生在首次联网未完成时），数独照常结算，不显示「星座」按钮。结算时写下的待发标记留在存档里，下次模块加载成功后补发。
 
 ## 独立评审修复
 
@@ -121,6 +121,39 @@
 
 **与候选的差异。** `dist/star-view.js` 不再与候选逐字节一致。候选 sha256 为 `d5903617c45005cffdc0ab5682c57e50d9f717877398d9e625be25b724726b8a`，v11 版为 `98d17cc3a7962ff2cc4611d09f028f1fce97bc043a95bf65c297f9bc9db3dd57`，只改了 `renderGrid`，原因见第 3 项。卡面、文字与样式不变，`cards.json`、12 张 WebP、`star-album.js`、`star-cards.css`、授权文件仍与候选逐字节一致。测试的 sha 表把 `star-view.js` 单列为 v11 值。
 
+## 合并线上 v12
+
+**背景。** 公开站当前为 Sites v12，源提交 `e03640d7f1f968ca7aeab5ee81619082afdf2034`。它是 v11 `efc7c4a` 之上的单个提交「Cache the public offline shell at canonical root instead of index.html.」，只改了 `dist/games-common.js` 和 `scripts/public-offline-browser.mjs`，两个文件都与本分支相交。本分支用 `git merge --no-ff` 合并 v12，没有 rebase，`7785c53`、`2094207`、`cfc309f` 原样保留为祖先。
+
+**`dist/games-common.js`。** Git 自动合并，没有文本冲突，但缓存版本需要人工决定：
+
+- 保留 v12 的全部修复：离线壳按 `new URL('', scope)`（即 `/`）预取与提供，不再预取 `index.html`；Content-Type 规整；根入口按 HTML 校验并检查入口标记；安装成功后 `skipWaiting`。
+- 15 项 `PUBLIC_STAR_ASSETS` 并入 v12 清单。
+- 缓存版本：v12 现值为 `v4`（103 项，无星座）；本分支合并前也叫 `v4`（118 项，仍预取 `index.html`）。两者同名但内容不同，所以合并后升为 `v5`，共 118 项。
+- 清单逐项核对：`npm test` 检查每个星座资源都存在且非空；public-offline 两种引擎都实测 118 项全部写入缓存，包含 `/`，不含 `/index.html`。
+- v12 与 v11 的旧缓存在 v5 激活时按同作用域前缀清理。
+
+**`scripts/public-offline-browser.mjs`。** 一处文本冲突，处理如下：
+
+- 冲突块改用 v12 的 `assertCanonicalCache`，期望值改为 v5、118 项、包含 `/`、不含 `/index.html`、12 张星座图，以及 `star-album.js`、`star-view.js`、`star-cards.css`。
+- 本分支的离线星座检查保留在离线完成数独的步骤中，并新增一项断言：离线页面的 `star-cards.css` 已应用（有规则），`star-album.js` 和 `star-view.js` 已加载。
+- v12 新增的 `--sites-307` 场景全部保留：真实 HTTP `/index.html` 307→`/`、四种非法根入口或重定向资源拒绝安装、v3 在 307 下拒绝安装。
+- v12 的 v3→v4 升级用例泛化为 `assertUpgrade(version)`。`PUBLIC_OFFLINE_V3_WORKER`（v11 worker）与新增的 `PUBLIC_OFFLINE_V4_WORKER`（线上 v12 worker）分别验证 v3→v5 和 v4→v5：打开中的页面被新 worker 接管、旧缓存清除、合成旧档断网续玩。其中 v4→v5 是线上用户实际会经历的升级。
+
+**其他随合并更新的文件。** `tests/star-cards-v11.test.js` 断言缓存为 v5、清单首项为 `''`、不再含 `'index.html'`。`docs/public-offline-external.md` 补充 v12 与 v5 的说明。
+
+**祖先验证**（合并提交上执行）：
+
+```sh
+git merge-base --is-ancestor e03640d7f1f968ca7aeab5ee81619082afdf2034 HEAD   # 0
+git merge-base --is-ancestor 2094207a06e3ddb2998a06949bf320ac830fb1bc HEAD   # 0
+git merge-base --is-ancestor cfc309fef671eaa714a652840b078f62b44e3a01 HEAD   # 0
+git merge-base --is-ancestor 7785c530d841d8d1f608fc60a29619f24423a24a HEAD   # 0
+git diff --quiet e03640d HEAD -- private supabase dist/family.js             # 0（无差异）
+```
+
+**路由形态。** 线上 `/` 返回 200，`/index.html` 307 到 `/`。`public-offline-browser.mjs --sites-307` 用自带的 loopback 源站复现这一形态，Chromium 与 WebKit 都完成五款离线续玩、星座卡图/CSS/JS 离线可用，并达成「离线游戏文件已就绪」。`public-offline-route-probe` 在两种形态下都得到 `star-garden-offline-v5=118`、`ready: true`，没有向 `/index.html` 发出预取（`route-offline-probe-v12-merge.txt`）。
+
 ## 改动文件
 
 | 文件 | 改动 |
@@ -129,7 +162,7 @@
 | `dist/index.html` | 顶栏「星座」按钮；包裹后的图鉴与卡片弹窗 |
 | `dist/style.css` | 未就绪时隐藏「星座」按钮 |
 | `dist/lobby-host.js`、`dist/dino-view.js` | 顶栏按路由显示列表加入 `star-album-open` |
-| `dist/games-common.js` | `PUBLIC_STAR_ASSETS` 进入公开预取清单，缓存 v4 |
+| `dist/games-common.js` | `PUBLIC_STAR_ASSETS` 进入公开预取清单；合并 v12 的根地址离线壳后缓存为 v5 |
 | `dist/family.js` | 未改动（理由见上文） |
 | `dist/star-album.js`、`dist/star-cards.css`、`dist/media/constellations/*`、`dist/source/D3-CELESTIAL-LICENSE.txt` | 与候选逐字节一致 |
 | `dist/star-view.js` | 仅 `renderGrid` 改为卡片节点建一次、原地更新（与候选的差异见上文） |
@@ -140,7 +173,7 @@
 | `scripts/star-cards-browser-check.mjs` | 候选脚本；改为直接进入 `#sudoku` |
 | `scripts/star-dialog.mjs` | 与候选逐字节一致 |
 | `scripts/browser-check.mjs`、`scripts/dino-browser-check.mjs` | 并入候选的抽卡弹窗关闭钩子 |
-| `scripts/public-offline-browser.mjs` | 缓存 v4、118 项、12 张星座图；断网完成数独时断言抽卡弹窗与卡面可显示 |
+| `scripts/public-offline-browser.mjs` | 合并 v12 的根地址与 307 场景；缓存 v5、118 项、12 张星座图；断网完成数独时断言抽卡弹窗、卡面、星座 CSS/JS 可用；v3/v4→v5 升级 |
 | `scripts/public-offline-route-probe.mjs` | 两种路由形态下的公开离线就绪探针 |
 | `README.md`、`docs/public-offline-external.md` | 玩法说明、复跑命令、缓存版本记录 |
 
@@ -175,29 +208,37 @@
 
 `npm test`：125 项，118 通过，7 跳过，0 失败（`npm-test.txt`）。7 项跳过都需要一次性本地 PostgreSQL 集群，与 v11 基线相同（基线 109 项，102 通过，7 跳过）。新增 16 项全部通过。
 
-下表为评审修复后的复跑结果，日志在 `runs/`，汇总在 `runs/summary-fix.txt`。复审修复只改了 `game.js` 的补发路径，之后复跑了 `npm test`（结果同上）、`star-cards-v11-regressions`、`star-cards-v11-browser-check`、`public-offline-browser` 双引擎与 `lobby-browser-check`，全部通过（`runs/summary-reaudit.txt`）。
+复跑分三批，每批汇总在 `runs/` 下：
 
-无头浏览器脚本用 Playwright 1.57 全局安装（WebKit 26.4，私库脚本用 Chromium），只连 loopback 源站与内存 SQLite 私库，不连 Supabase。对照组在 `/tmp` 下的基线克隆中运行同一脚本。日志在 `runs/`，基线日志在 `runs/v11-baseline/`。
+- 评审修复后：`runs/summary-fix.txt`。
+- 复审修复后：`runs/summary-reaudit.txt`。复审修复只改了 `game.js` 的补发路径，复跑了 `npm test`、`star-cards-v11-regressions`、`star-cards-v11-browser-check`、`public-offline-browser` 双引擎与 `lobby-browser-check`，全部通过。
+- 合并 v12 后：`runs/summary-v12-merge.txt`，下表即这一批的结果。`npm test` 结果同上。
 
-| 脚本 | 集成版 | v11 基线 | 结论 |
+无头浏览器脚本用 Playwright 1.57 全局安装（WebKit 26.4，私库脚本用 Chromium），只连 loopback 源站与内存 SQLite 私库，不连 Supabase。
+
+- 合并前的对照组：`/tmp` 下的 v11 基线克隆，日志在 `runs/v11-baseline/`。
+- 合并后的对照组：同一克隆检出 v12 `e03640d`。五款旧红灯脚本两侧都以各自的 loopback 静态源（127.0.0.1:8801 与 8802）运行，日志与汇总在 `runs/legacy-v12/`。
+
+| 脚本 | 合并 v12 后 | 对照基线 | 结论 |
 | --- | --- | --- | --- |
 | `star-cards-v11-browser-check` | 通过 | 不适用 | 本单 |
 | `star-cards-v11-regressions` | 五项通过（`7785c53` 上原三项失败，`2094207` 上新两项失败） | 不适用 | 评审与复审修复 |
-| `star-cards-browser-check`（候选） | 通过 | 不适用 | 本单 |
+| `star-cards-browser-check`（候选） | 通过（合并前） | 不适用 | 本单；合并没有改动它涉及的文件 |
+| `public-offline-browser` Chromium / WebKit × 静态 200 / `--sites-307` | 四组通过；307 组含 v3→v5、v4→v5 升级 | v12 通过 | 合并后无回归，另验离线星座卡图/CSS/JS |
+| `public-offline-route-probe` Chromium / WebKit | 两种形态都就绪，v5=118 | v11 在 307 下不就绪 | v12 修复已生效 |
 | `lobby-browser-check` | 通过 | 通过 | 无回归 |
 | `new-games-browser-check` | 通过 | 通过 | 无回归 |
-| `new-games-resume-browser` | 通过 | 通过 | 无回归 |
-| `public-offline-browser`（Chromium / WebKit） | 通过 | 通过 | 无回归，另验断网卡面 |
+| `new-games-resume-browser` Chromium / WebKit | 通过 | 通过 | 无回归 |
 | `private-browser-check` | 通过 | 通过 | 私库壳无回归 |
 | `private-offline-resume-browser`（Chromium / WebKit） | 通过 | 通过 | 私库离线无回归 |
 | `private-first-sync-browser` | 通过 | 通过 | 无回归 |
 | `account-sync-browser`（SQLite） | 通过 | 通过 | 无回归 |
-| `browser-check` | 失败 | 失败（同一步） | v11 既有 |
-| `dino-browser-check` | 失败 | 失败（同一步） | v11 既有 |
-| `dino-cards-browser-check` | 失败 | 失败（同一步） | v11 既有 |
-| `dino-voice-rules-browser-check` | 失败 | 失败（同一步） | v11 既有 |
-| `private-fix-browser` | 失败 | 失败（同一步） | v11 既有 |
-| `private-closeout-browser` | 失败 | 失败（同一步） | v11 既有 |
+| `browser-check` | 失败：等待可见 `#board` | v12 同一步失败 | 既有，未恶化 |
+| `dino-browser-check` | 失败：点击 `#new` | v12 同一步失败 | 既有，未恶化；行号差 3 来自并入的抽卡弹窗关闭钩子 |
+| `dino-cards-browser-check` | 失败：第 68 行 | v12 同一行失败 | 既有，未恶化 |
+| `dino-voice-rules-browser-check` | 失败：第 142 行 | v12 同一行失败 | 既有，未恶化 |
+| `private-fix-browser` | 4 次中 3 次在第 94 行超时，1 次通过 | v12 4 次均在第 94 行超时 | 既有、不稳定，未恶化 |
+| `private-closeout-browser` | 失败：第 341 行 | v12 同一行失败 | 既有，未恶化 |
 
 `star-cards-v11-browser-check` 用 WebKit 竖屏触控视口（834×1194 与 390×844），只用合成存档，依次验证：
 
@@ -214,7 +255,7 @@
 11. 手机竖屏图鉴可用，页面背景保持 v11 原色。
 12. 全部请求都是同源静态文件，没有跨源、私库、账号或 Supabase 路径，没有页面错误。
 
-截图：
+截图都是 WebKit 模拟的 iPad 竖屏（834×1194）或手机竖屏（390×844）触控视口，不是真机截图。真机 iPad Safari 回归仍待做。
 
 - `lobby-phone.png`：大厅
 - `album-locked-phone.png`、`detail-locked-phone.png`：锁定
@@ -239,43 +280,87 @@
 
 线上 `/` 是根入口，`/index.html` 返回 307 到 `/`。本单的资源引用全部相对文档基址（`./star-album.js`、`./media/constellations/...`），不依赖 `/index.html` 路径，无头脚本按 307 形态验证通过。
 
-`public-offline-route-probe.mjs`（`route-offline-probe.txt`）发现一个 v11 既有问题：公开 Service Worker 安装时以 `redirect: 'error'` 预取 `index.html`。直接返回 `index.html` 的源站上，基线 v3 预取 103 项后就绪，集成版 v4 预取 118 项后就绪。按线上 307 形态时，基线与集成版都安装失败，没有缓存，「离线游戏文件已就绪」不会出现。按工单要求，本单只标注、不修复。该结论来自 loopback 模拟，Sites 正式站上的实际表现待发布方核对。
+`public-offline-route-probe.mjs`（`route-offline-probe.txt`）曾发现一个 v11 既有问题：公开 Service Worker 安装时以 `redirect: 'error'` 预取 `index.html`，线上 307 形态下安装失败，不会出现「离线游戏文件已就绪」。线上 v12 已修复这个问题，改为按根地址 `/` 缓存离线壳。合并 v12 后，Chromium 与 WebKit 在两种形态下都就绪，缓存为 `star-garden-offline-v5=118`，没有向 `/index.html` 发出预取请求（`route-offline-probe-v12-merge.txt`）。这一结论来自 loopback 模拟，发布后仍需在正式站核对。
 
 ## 五款集成影响与独立故障
 
-本单对五款的影响仅限于以下几点：数独结算后多写一个收藏字段并弹出卡片；数独路由顶栏多一个按钮；公开缓存升到 v4，多 15 项。大厅、其余四款、限次、家长锁、观察样本、私库壳、账号同步与 Edge 代码路径都没有改动，复跑结果见上表。
+本单对五款的影响仅限于以下几点：数独结算后多写一个收藏字段并弹出卡片；数独路由顶栏多一个按钮；公开缓存在 v12 的 v4 之上升到 v5，多 15 项。大厅、其余四款、限次、家长锁、观察样本、私库壳、账号同步与 Edge 代码路径都没有改动，复跑结果见上表。
 
-下列为 v11 既有故障，本单不修：
+下列为既有故障，本单不修。合并 v12 后复核，前 5 项在 v12 上同样存在，合并后没有恶化：
 
 1. `browser-check`：起步等待可见 `#board`，但 v11 默认先进入大厅并需点「开始这题」。
 2. `dino-browser-check`：`#new` 不可见，原因同为大厅与开局门控。
 3. `dino-cards-browser-check`、`dino-voice-rules-browser-check`：点击已被大厅取代、处于隐藏状态的 `#choose-dino`。
-4. `private-fix-browser`：第 94 行 `waitForFunction` 超时。
+4. `private-fix-browser`：第 94 行 `waitForFunction` 超时，结果不稳定（偶尔通过）。
 5. `private-closeout-browser`：第 341 行期望迁移后的家长 PIN，实际为 `pin: null`。
-6. 公开离线在线上 `/index.html` 307 形态下无法就绪（见「路由形态」）。
+6. ~~公开离线在线上 `/index.html` 307 形态下无法就绪~~：已由 v12 修复，合并后验证通过（见「路由形态」）。
 
 前 3 项是脚本过时；`browser-check` 与 `dino-browser-check` 已并入抽卡弹窗关闭钩子，脚本修好后不会被星座弹窗卡住。
+
+## 本机 loopback 受控预览
+
+候选只在本机回环地址预览，不开隧道、不绑定局域网地址、不上外网。README 里「家庭同 Wi‑Fi 试玩」那一步（把 `127.0.0.1` 换成局域网 IP）不适用于本候选。
+
+1. 选一个空闲端口。本机 8765 已被一个无关的局域网预览进程占用，下面用 8799：
+
+   ```sh
+   lsof -nP -iTCP:8799 -sTCP:LISTEN          # 无输出才可用
+   python3 -m http.server 8799 --bind 127.0.0.1 --directory dist
+   ```
+
+2. 用一个全新的浏览器无痕窗口或独立配置打开 `http://127.0.0.1:8799/#sudoku`。空存储会生成全新的合成家庭存档，不会读到家庭设备上的数据。按 Ctrl+C 结束服务；关闭无痕窗口即丢弃存档和离线缓存。
+
+3. 需要已有卡片的合成存档时，在仓库根目录生成：
+
+   ```sh
+   node --input-type=module -e "import { readFamily, serializeFamily } from './dist/family.js'; import { newStarAlbum } from './dist/star-album.js'; const family = readFamily(null, true); family.constellations = { ...newStarAlbum(), counts: { 'constellation-ori': 2, 'constellation-leo': 1 } }; console.log(serializeFamily(family));"
+   ```
+
+   在该预览页的开发者工具控制台执行 `localStorage.setItem('sudoku-star-garden-v6', '<上面的输出>'); location.reload()`。
+
+4. `python3 -m http.server` 对 `/index.html` 直接返回 200，不能复现线上的 307。需要线上路由形态时，运行下面的脚本：它们各自启动只监听 `127.0.0.1` 的源站，测试结束即关闭。
+   - `public-offline-browser.mjs --sites-307`
+   - `public-offline-route-probe`
+   - `star-cards-v11-browser-check`
+   - `star-cards-v11-regressions`
 
 ## 本地测试入口（仅 loopback）
 
 ```sh
 npm test
-python3 -m http.server 8765 --bind 127.0.0.1 --directory dist   # 浏览器打开 http://127.0.0.1:8765/#sudoku
+python3 -m http.server 8799 --bind 127.0.0.1 --directory dist   # 浏览器打开 http://127.0.0.1:8799/#sudoku
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-v11-browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-v11-regressions.mjs
 # 对照旧提交：git archive 7785c53 dist | tar -x -C /tmp/old && STAR_DIST=/tmp/old/dist/ STAR_LABEL=7785c53 …（同上，预期 startup/quota/focus 与两项待发用例失败）
 # 对照 2094207：同样解出后以 STAR_LABEL=2094207 运行，预期只有 pendingPeer、pendingRead 失败；STAR_REGRESSION=pendingPeer,pendingRead 可只跑这两项
-SUDOKU_URL=http://127.0.0.1:8765/ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-browser-check.mjs
-PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-browser.mjs
-PUBLIC_OFFLINE_BROWSER=webkit PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-browser.mjs
-PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-route-probe.mjs
+SUDOKU_URL=http://127.0.0.1:8799/ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-browser-check.mjs
+git show efc7c4a:dist/games-common.js > /tmp/worker-v3.js   # v11 worker
+git show e03640d:dist/games-common.js > /tmp/worker-v4.js   # 线上 v12 worker
+for engine in chromium webkit; do
+  PUBLIC_OFFLINE_BROWSER=$engine PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-browser.mjs
+  PUBLIC_OFFLINE_BROWSER=$engine PUBLIC_OFFLINE_V3_WORKER=/tmp/worker-v3.js PUBLIC_OFFLINE_V4_WORKER=/tmp/worker-v4.js \
+    PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-browser.mjs --sites-307
+  PUBLIC_OFFLINE_BROWSER=$engine PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/public-offline-route-probe.mjs
+done
 ```
 
 `star-cards-v11-browser-check` 自带 loopback 源站，并模拟 307 路由形态。私库脚本中，用 `await import(...)` 加载 Playwright 的那些需要可解析的 `playwright` 包（本机用 gitignore 的 `node_modules` 软链），运行时不要设置 `PLAYWRIGHT_MODULE`。全部只用合成资料，不需要外网预览。
 
 ## 在服基线变更时的再验条件
 
-v12 及以后改动下列文件时，需复跑对应项目：
+本分支已合并线上 v12（`e03640d`）。v13 及以后改动下列文件或行为时，需复跑对应项目。在服基线再前进时，同样以 `--no-ff` 合并（不 rebase），并在合并提交上复核祖先关系与受保护路径无差异：
+
+```sh
+git merge-base --is-ancestor <在服源> HEAD
+git merge-base --is-ancestor cfc309fef671eaa714a652840b078f62b44e3a01 HEAD
+git diff --quiet <在服源> HEAD -- private supabase dist/family.js
+```
+
+- **公开 Service Worker 清单或版本**（`dist/games-common.js`）：新版本必须高于线上现值（当前线上 v4，本分支 v5）。清单需保留根地址 `''`，不得重新加入 `index.html`，并保留全部 `PUBLIC_STAR_ASSETS`。同步更新 `public-offline-browser.mjs` 中 `assertCanonicalCache` 的版本与项数，以及 `tests/star-cards-v11.test.js` 中的版本断言。复跑：`npm test`；`public-offline-browser` 双引擎 × 静态 200 与 `--sites-307`，并用 `PUBLIC_OFFLINE_V4_WORKER` 指向当时线上的 worker 验证升级；`public-offline-route-probe` 双引擎。
+- **根路由形态**（Sites 对 `/`、`/index.html` 或其他别名的处理变化）：`public-offline-browser --sites-307` 的服务器分支需要跟着调整；复跑 `public-offline-route-probe`、`star-cards-v11-browser-check` 第 1 步、`public-offline-browser` 双引擎。
+- **`dist/game.js` 的结算或启动顺序**：复跑 `star-cards-v11-regressions` 全部五项、`star-cards-v11-browser-check`，以及 `public-offline-browser` 双引擎（离线完成数独时的弹卡、星座 CSS/JS 断言）。
+
+其余文件：
 
 - `dist/family.js`、`dist/progress.js`（存档形状、`readSave` 字段透传、`exportPlaySave` 投影）：`npm test`（重点是 `star-cards-v11` 的导出/导入、账号同步与旧档升级用例）和 `star-cards-v11-browser-check`。若投影改为透传未知字段，或 `readFamily` 改为白名单重建，必须重新确认星座收藏既不丢失也不外传。
 - `dist/game.js`（`applyMove`、`awardCompletion` 调用、`save()` 失败路径与 `#save-warning`、`refreshFromStorage`、`refreshFamilyView`、写锁、启动顺序、`victoryMessage`）：`star-cards-v11-browser-check`（结算、错误填满、刷新、跨标签）、`star-cards-v11-regressions`（启动不等模块、待发补发、写失败不弹卡、跨标签焦点、竞争补发两标签文案一致、补发读失败不抛出）、`public-offline-browser` 双引擎、`lobby-browser-check`。注意以下约束：
@@ -288,6 +373,5 @@ v12 及以后改动下列文件时，需复跑对应项目：
 - `dist/index.html`（顶栏、弹窗结构、CSP）：`star-cards-v11-browser-check`（入口可见性、背景色断言、同源请求）、布局对照、`private-browser-check`（私库壳由该 HTML 生成）。弹窗不可再变回 `body` 的直接子元素。CSP 必须继续允许同源 `style-src` 与 `img-src`。
 - `dist/style.css`：`star-cards-v11-browser-check` 截图、布局对照，以及 `#star-album-open:not([data-ready])` 规则是否仍然存在。
 - `dist/lobby-host.js`、`dist/dino-view.js`（顶栏按路由显示列表）：`star-cards-v11-browser-check` 的五入口步骤。
-- `dist/games-common.js`（公开 Service Worker）：递增缓存版本并核对 `PUBLIC_STAR_ASSETS`，复跑 `npm test`、`public-offline-browser` 双引擎与 `public-offline-route-probe`。
 - `private/play-assets.js`、`private/offline-worker.js`、`private/server.js`、`scripts/stage-supabase-direct.mjs`（私库白名单）：`npm test`（私库隔离用例）、`private-browser-check`、`private-offline-resume-browser`。若私库将来也要启用星座，需要另开工单，同时评估白名单、Edge 包与同步投影。
 - 新增或替换卡片与素材：更新 `star-album.js`、`PUBLIC_STAR_ASSETS`、测试中的 sha256 表并递增缓存版本。

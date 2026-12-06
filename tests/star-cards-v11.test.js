@@ -94,12 +94,15 @@ test('a pending card marker survives the family save and is consumed by the draw
   assert.equal(settleStarDraw(stored, id, [5]).id, draw.id);
 });
 
-test('public offline cache lists every album module and card image at cache v4', () => {
+test('public offline cache lists every album module and card image at cache v5, shell keyed by /', () => {
   assert.deepEqual(PUBLIC_STAR_ASSETS, ['star-album.js', 'star-view.js', 'star-cards.css',
     ...STAR_CARDS.map(card => card.image.src)]);
   for (const path of PUBLIC_STAR_ASSETS) assert.ok(statSync(new URL(path, dist)).size > 0, path);
   const worker = read('../dist/games-common.js');
-  assert.match(worker, /cachePrefix \+ 'v4:'/);
+  // Live v12 already uses v4 (root shell, no album); the album build must move past it.
+  assert.match(worker, /cachePrefix \+ 'v5:'/);
+  assert.match(worker, /const paths = \[\n {4}'', 'style\.css'/);
+  assert.doesNotMatch(worker, /'index\.html', 'style\.css'/);
   assert.match(worker, /\.\.\.PUBLIC_STAR_ASSETS,\n {2}\];/);
 });
 
