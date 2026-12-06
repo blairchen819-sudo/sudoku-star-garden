@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openStore } from '../private/store.js';
 import { seedSynthetic, roles } from '../private/seed.js';
+import { editCell, ensureRound, puzzleForRound } from '../dist/progress.js';
 import { exportPlaySave, readFamily } from '../dist/family.js';
 import { monthKey, recordCompletion, redemptionOffer, monthlyProgress, redeemGift, setGift } from '../dist/rewards.js';
 import { applyDraw, collectedCount } from '../dist/dino-album.js';
-import { dinoAction, solutions, startDino } from '../dist/dino.js';
+import { dinoAction, dinoRoundDuration, solutions, startDino } from '../dist/dino.js';
 
 const first = Date.parse('2026-12-05T15:59:50Z');
 const newSave = () => readFamily(null, true);
@@ -112,8 +113,9 @@ test('two game grants share a Dino settlement and its album draw exactly once', 
   const round = 'synthetic-dino';
   startDino(family.dino, 2, first, round);
   const { deadline_utc } = store.start(a, {
-    round_id: 'ui-' + round, game: 'dino-ten', mode: 'play', duration_ms: 60_000,
+    round_id: 'ui-' + round, game: 'dino-ten', mode: 'play', duration_ms: dinoRoundDuration(family.dino.run),
   });
+  assert.equal(Date.parse(deadline_utc) - Date.parse(new Date(first).toISOString()), 200_000);
   family.protection.rounds.push({ game: 'dino-ten', mode: 'play', round_id: round,
     started_shanghai_date: '2026-12-05', deadline: Date.parse(deadline_utc), end_reason: null });
   store.accountWrite(a, { operation_id: 'dino-start', revision: 0, snapshot: family });
@@ -126,14 +128,15 @@ test('two game grants share a Dino settlement and its album draw exactly once', 
   }
   for (let number = 0; number < 10; number++) {
     const { cards } = resumed.dino.run.questions.at(-1);
-    const picks = [];
-    for (const value of [...solutions(cards, 2)][0].split('+').map(Number)) {
-      const index = cards.findIndex((card, i) => card === value && !picks.includes(i));
-      picks.push(index);
-      action('pick', index);
+    for (const key of [...solutions(cards, 2)].slice(0, 2)) {
+      const picks = [];
+      for (const value of key.split('+').map(Number)) {
+        const index = cards.findIndex((card, i) => card === value && !picks.includes(i));
+        picks.push(index);
+        action('pick', index);
+      }
+      action('submit');
     }
-    action('submit');
-    if (resumed.dino.run) action('next');
   }
   resumed.protection.rounds[0].end_reason = 'completed';
   const body = { operation_id: 'dino-settled', revision: shared.revision, snapshot: resumed };
@@ -141,5 +144,42 @@ test('two game grants share a Dino settlement and its album draw exactly once', 
   assert.equal(store.accountWrite(a, body).duplicate, true);
   const result = store.accountRead(a).snapshot;
   assert.equal(collectedCount(result.dino.album), 1);
-  assert.equal(monthlyProgress(result.rewards, first).earned, 150);
+  assert.equal(monthlyProgress(result.rewards, first).earned, 300);
+});
+
+test('account Sudoku preview and rejected first saves leave quota and dictionary unchanged', t => {
+  const store = openStore(':memory:', () => first, { accountSync: true, atomicSudoku: true });
+  t.after(() => store.close());
+  const { profile } = store.createFamily('first-move-fixture', 'synthetic-fixture-secret');
+  const parent = store.auth(store.login({ username: 'first-move-fixture', password: 'synthetic-fixture-secret' }).token, 'parent');
+  store.consent(parent, profile, { enabled: true });
+  const game = store.auth(store.accountSession(parent, profile).token, 'game');
+  const { revision, snapshot } = store.accountRead(game);
+  const level = snapshot.level;
+  const board = ensureRound(snapshot, level);
+  const roundId = 'ui-' + board.id.replaceAll(':', '-');
+  const ticket = { round_id: roundId, game: 'sudoku', mode: 'play' };
+  const remaining = () => store.gameLimits(game).games.sudoku.remaining.total;
+  const events = () => store.query(parent, profile, new URLSearchParams('from=2026-12-05&to=2026-12-05')).events;
+  const starts = remaining();
+  assert.equal(store.start(game, ticket).provisional, true);
+  assert.equal(store.start(game, ticket).provisional, true);
+  assert.equal(remaining(), starts);
+  assert.equal(events().length, 0);
+  snapshot.protection.rounds.push({ ...ticket, round_id: board.id, level, started_at: first,
+    started_shanghai_date: '2026-12-05', end_reason: null });
+  const operation = { snapshot, revision, operation_id: 'synthetic-first-actual-move' };
+  assert.throws(() => store.accountWrite(game, operation), { message: 'sudoku_move_required' });
+  const puzzle = puzzleForRound(level, board);
+  const cell = puzzle.clues.indexOf(0);
+  assert.equal(editCell(board, cell, puzzle.solution[cell]), true);
+  snapshot.score++;
+  assert.throws(() => store.accountWrite(game, operation), { message: 'invalid_score' });
+  assert.equal(remaining(), starts);
+  assert.equal(events().length, 0);
+  snapshot.score--;
+  assert.equal(store.accountWrite(game, operation).duplicate, false);
+  assert.equal(store.accountWrite(game, operation).duplicate, true);
+  assert.equal(remaining(), starts - 1);
+  assert.deepEqual(events().map(row => row.event_type), ['start', 'present', 'edit']);
 });

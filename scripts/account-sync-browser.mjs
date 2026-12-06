@@ -5,14 +5,16 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { get } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright';
 import { openPostgresStore, openStore } from '../private/store.js';
 import { privateServer } from '../private/server.js';
 import { roles, seedSynthetic } from '../private/seed.js';
 import { solutions } from '../dist/dino.js';
 import { monthlyProgress } from '../dist/rewards.js';
 
-const evidence = new URL('../output/evidence/multidevice-sync/', import.meta.url);
+const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const engine = process.argv[2] ?? 'chromium';
+assert.ok(['chromium', 'webkit'].includes(engine), 'Choose chromium or webkit');
+const evidence = new URL(process.env.PRIVATE_ACCOUNT_OUTPUT ?? '../output/evidence/multidevice-sync/', import.meta.url);
 const directory = await mkdtemp(join(tmpdir(), 'sudoku-account-preview-'));
 const baseline = '193266a68c1a4d6825e7bceb6886ef7dc4caff82';
 const published = '2af9e285393fc36d6d34b65a676637ef4beb7fc0';
@@ -21,7 +23,8 @@ const publishedOrigin = 'https://synthetic-published.test';
 let shanghaiToday = Date.parse('2026-12-05T14:00:00Z');
 const realStart = Date.now();
 const clock = () => shanghaiToday + Date.now() - realStart;
-const options = { accountSync: true };
+const production = process.env.PRIVATE_ACCOUNT_PRODUCTION === '1';
+const options = { accountSync: true, ...(production ? { production, retentionDays: 8 } : {}) };
 const databaseUrl = process.env.PRIVATE_TEST_PG_URL;
 const driver = databaseUrl ? 'postgres' : 'sqlite';
 let browser;
@@ -57,7 +60,9 @@ try {
   const base = 'https://127.0.0.1:' + server.address().port;
   const transport = await tlsPolicy(base, tls.cert);
   assert.ok(transport.accountSync && transport.protocol.startsWith('TLS'));
-  browser = await chromium.launch({ headless: true });
+  assert.equal(transport.production, production);
+  assert.equal(transport.retentionDays, production ? 8 : 14);
+  browser = await playwright[engine].launch({ headless: true });
   const [one, two, other, guest] = await Promise.all(Array.from({ length: 4 }, () =>
     browser.newContext({ ignoreHTTPSErrors: true, acceptDownloads: true })));
   const [a, b, c, publicPage] = await Promise.all([one, two, other, guest].map(context => context.newPage()));
@@ -82,11 +87,19 @@ try {
     return { status: response.status(), body: await response.json() };
   }
   async function login(page, credentials) {
-    await page.goto(base, { waitUntil: 'domcontentloaded' });
+    const response = await page.goto(base, { waitUntil: 'domcontentloaded' });
+    const heading = production ? '家长私库' : '家长私库 · 本机合成';
+    const markup = await response.text();
+    assert.ok(markup.includes('<title>' + heading + '</title>'));
+    assert.ok(markup.includes('<h1>' + heading + '</h1>'));
+    assert.equal(await page.title(), heading);
+    assert.equal(await page.locator('h1').innerText(), heading);
+    assert.ok(await page.locator('#parent').isHidden());
     await page.locator('[name=username]').fill(credentials.username);
     await page.locator('[name=password]').fill(credentials.password);
     await button(page, '登录').click();
     await page.locator('#parent').waitFor();
+    await button(page, production ? '删除档案' : '删除合成档案').waitFor();
   }
   async function enter(page) {
     await page.locator('#parent:not([aria-busy])').waitFor();
@@ -140,6 +153,7 @@ try {
   });
   assert.equal((await api(guest, '/game/play-state')).status, 401);
   assert.equal((await api(guest, '/game/play-state', 'PUT', {})).status, 401);
+  assert.equal((await api(guest, '/profiles')).status, 401);
   assert.equal(await publicPage.evaluate(() => typeof globalThis.syntheticGame), 'undefined');
   await Promise.all([login(a, roles[0]), login(b, roles[0]), login(c, roles[1])]);
   const parent = (await api(one, '/login', 'POST', roles[0])).body.token;
@@ -152,6 +166,11 @@ try {
   const [foreign] = await optionsFor(c);
   assert.ok(!ids.includes(foreign));
   const path = '/profiles/' + profile;
+  const range = '?from=2026-12-05&to=2026-12-06';
+  assert.equal((await api(guest, path + '/export' + range)).status, 401);
+  assert.equal((await api(guest, path, 'DELETE')).status, 401);
+  assert.equal((await api(other, path + '/export' + range, 'GET', undefined, outsider)).status, 404);
+  assert.equal((await api(other, path, 'DELETE', undefined, outsider)).status, 404);
   assert.equal((await api(other, path + '/account-session', 'POST', {}, outsider)).status, 404);
   assert.equal((await api(other, path + '/play-state', 'GET', undefined, outsider)).status, 404);
   const oldPage = await guest.newPage();
@@ -161,9 +180,12 @@ try {
   await oldPage.locator('#keypad button').first().click();
   const officialRaw = await oldPage.evaluate(async () => {
     const { applyDraw } = await import('/dino-album.js');
+    const { pinDigest } = await import('/family.js');
     const { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } = await import('/rewards.js');
     const save = JSON.parse(localStorage.getItem('sudoku-star-garden-v6'));
     const at = Date.now();
+    const salt = '169acd5a1cf0299de15c9e481fd302da';
+    save.parent = { pin: { salt, digest: await pinDigest('317925', salt) }, failures: 4, retryAt: at + 60000, attempt: null };
     save.score = 63;
     save.dino.settings.seconds = 91;
     save.dino.usage = { day: '2026-12-05', questions: 10, starts: 2, completes: 1 };
@@ -176,6 +198,7 @@ try {
   assert.equal((await api(other, '/profiles/' + foreign + '/play-import', 'POST', officialRaw, outsider)).status, 200);
   await enter(c);
   assert.equal((await state(c)).score, 63);
+  assert.deepEqual((await state(c)).parent, { pin: null, failures: 0, retryAt: 0, attempt: null });
   assert.equal((await state(c)).dino.settings.seconds, 91);
   assert.equal((await state(c)).protection.rounds.filter(row => row.game === 'dino-ten').length, 2);
   assert.equal(Object.keys((await state(c)).dino.album.counts).length, 1);
@@ -191,6 +214,7 @@ try {
   assert.equal((await api(two, path + '/play-import', 'POST', competing, parent)).body.error, 'profile_save_exists');
   await Promise.all([enter(a), enter(b)]);
   assert.equal((await grant(a)).collect, false);
+  assert.deepEqual((await state(b)).parent, { pin: null, failures: 0, retryAt: 0, attempt: null });
   assert.notEqual((await grant(a)).token, (await grant(b)).token);
   assert.equal((await state(b)).score, 45);
   assert.equal((await state(b)).dino.settings.seconds, 95);
@@ -321,6 +345,7 @@ try {
   await b.locator('#new-game-notice').getByText('已继续上一局。', { exact: true }).waitFor();
   assert.equal((await state(b)).protection.rounds.findLast(row => row.game === 'number-detective').round_id, detective.round_id);
   await two.setOffline(true);
+  await b.locator('#private-status').getByText(/设备离线/).waitFor();
   const answer = String(detective.plan.questions[1].answer);
   await button(b, answer).click();
   const pending = await b.waitForFunction(() => Object.keys(localStorage).filter(key => key.startsWith('private-synthetic-v1:'))
@@ -328,13 +353,50 @@ try {
   const queued = await pending.jsonValue();
   assert.equal((await api(one, path + '/events?from=2026-12-05&to=2026-12-06', 'GET', undefined, parent)).body.events
     .some(event => event.event_id === queued.event_id), false);
+  const freshBefore = (await state(b)).protection.rounds.filter(row => row.game === 'sudoku').length;
+  await back(b);
+  await open(b, 'sudoku');
+  await b.locator('#modes button', { hasText: '9×9' }).click();
+  // The constellation board has no start button: offline, the fresh puzzle stays locked.
+  await b.locator('#sudoku-blocked:not([hidden])').waitFor();
+  assert.ok(await b.locator('#board').evaluate(node => node.inert));
+  assert.equal((await state(b)).protection.rounds.filter(row => row.game === 'sudoku').length, freshBefore);
+  let discardReceipts = true;
+  const replayEvidence = { committed: false, duplicate: false };
+  const interceptReceipt = (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/api/game/events') return;
+    const end = response.end.bind(response);
+    // The handler ends the response only after its SQLite transaction commits.
+    response.end = raw => {
+      const receipt = JSON.parse(raw).receipts?.find(item => item.event_id === queued.event_id);
+      if (receipt && discardReceipts) {
+        replayEvidence.committed ||= !receipt.duplicate;
+        response.statusCode = 503;
+        return end(JSON.stringify({ error: 'fixture_receipt_lost' }));
+      }
+      replayEvidence.duplicate ||= Boolean(receipt?.duplicate);
+      return end(raw);
+    };
+  };
+  server.prependListener('request', interceptReceipt);
   await two.setOffline(false);
   await b.evaluate(() => dispatchEvent(new Event('online')));
+  const eventQuery = path + '/events' + range;
+  await b.waitForFunction(id => Object.keys(localStorage).some(key => key.endsWith(':' + id)), queued.event_id);
+  await b.locator('#private-status').getByText(/同步失败/).waitFor();
+  assert.equal(replayEvidence.committed, true);
+  assert.equal((await api(one, eventQuery, 'GET', undefined, parent)).body.events.filter(row => row.event_id === queued.event_id).length, 1);
+  assert.ok(await b.evaluate(id => Object.keys(localStorage).some(key => key.endsWith(':' + id)), queued.event_id));
+  discardReceipts = false;
+  await b.evaluate(() => dispatchEvent(new Event('online')));
   await accountStatus(b);
+  await b.waitForFunction(id => !Object.keys(localStorage).some(key => key.endsWith(':' + id)), queued.event_id);
+  assert.deepEqual(replayEvidence, { committed: true, duplicate: true });
+  server.off('request', interceptReceipt);
   const replay = await api(two, '/game/events', 'POST', [queued], (await grant(b)).token);
   assert.equal(replay.body.receipts[0].duplicate, true);
-  await a.screenshot({ path: new URL(driver + '-device-a.png', evidence).pathname });
-  await b.screenshot({ path: new URL(driver + '-device-b.png', evidence).pathname });
+  await a.screenshot({ path: new URL(driver + '-' + engine + '-device-a.png', evidence).pathname });
+  await b.screenshot({ path: new URL(driver + '-' + engine + '-device-b.png', evidence).pathname });
 
   // Move both server and browser time across Shanghai midnight.
   shanghaiToday += 86400000;
@@ -372,6 +434,24 @@ try {
       rows.filter(row => row.shanghai_date === day && row.game === game).length]))]));
   for (const group of Object.values(counts)) for (const count of Object.values(group)) assert.ok(count > 0, JSON.stringify(counts));
   assert.equal(rows.filter(event => event.event_id === queued.event_id).length, 1);
+  await login(a, roles[0]);
+  const versioned = rows.find(row => row.bank_version && row.condition && row.occurred_at_utc);
+  assert.ok(versioned);
+  for (const [name, value] of Object.entries({ from: versioned.shanghai_date, to: versioned.shanghai_date,
+    bank_version: versioned.bank_version, condition: versioned.condition })) {
+    await a.locator('[name=' + name + ']').fill(value);
+  }
+  await a.locator('[name=game]').selectOption(versioned.game);
+  await a.locator('[name=schema_version]').selectOption(String(versioned.schema_version));
+  await button(a, '查询流水').click();
+  await a.waitForFunction(() => document.querySelector('#results').textContent.includes('event_id'));
+  const filtered = JSON.parse(await a.locator('#results').innerText());
+  assert.deepEqual(filtered.events, rows.filter(row => ['shanghai_date', 'game', 'bank_version', 'condition', 'schema_version']
+    .every(key => row[key] === versioned[key])));
+  const exportDownload = a.waitForEvent('download');
+  await button(a, '下载当前页 JSON').click();
+  assert.deepEqual(JSON.parse(await readFile(await (await exportDownload).path())), filtered);
+  await enter(a);
   assert.equal((await api(one, '/game/check', 'POST', {}, activeToken)).status, 401);
   const latest = (await api(one, path + '/play-state', 'GET', undefined, renewed)).body;
   assert.ok(latest.snapshot.score > 45);
@@ -391,20 +471,37 @@ try {
   const postRevoke = (await api(one, path + '/account-session', 'POST', {}, renewed)).body;
   assert.equal(postRevoke.collect, false);
   assert.equal((await api(one, '/game/play-state', 'GET', undefined, postRevoke.token)).body.revision, afterGift.revision);
-  assert.equal((await api(one, path, 'DELETE', undefined, renewed)).status, 200);
+  await login(a, roles[0]);
+  await a.getByRole('combobox', { name: '切换家庭档案' }).selectOption(profile);
+  await a.locator('#parent:not([aria-busy])').waitFor();
+  const deleting = a.waitForResponse(response => response.url() === base + '/api' + path && response.request().method() === 'DELETE');
+  const confirmDelete = a.waitForEvent('dialog');
+  const clickDelete = button(a, production ? '删除档案' : '删除合成档案').click();
+  const prompt = await confirmDelete;
+  const promptText = prompt.message();
+  await prompt.accept();
+  await clickDelete;
+  assert.equal(promptText, production ? '永久删除这个档案及其流水？' : '永久删除这个合成档案及其流水？');
+  assert.equal((await deleting).status(), 200);
+  await a.locator('#parent:not([aria-busy])').waitFor();
+  assert.deepEqual(await optionsFor(a), [alt]);
   assert.equal((await api(one, '/game/play-state', 'GET', undefined, postRevoke.token)).status, 401);
   assert.equal((await store.sql.get('SELECT COUNT(*) AS n FROM events WHERE profile_id = ?', profile)).n, 0);
-  const summary = { driver, browser: 'headless Chromium', transport: transport.protocol, baseline, publishedSaveFixture: published,
+  const summary = { driver, browser: 'headless ' + engine, transport: transport.protocol, production, retentionDays: transport.retentionDays,
+    baseline, publishedSaveFixture: published,
     independentContexts: 4, authorizedProfiles: 2, concurrencyStatuses: [200, 409],
     duplicateImport: true, competingImport: 409, anonReadWrite: 401, gameParentRoutes: 403, swappedDevices: true,
-    sameOfflineEventIdExactlyOnce: true, repeatedSettlement: true, redeemedGift: true, shanghaiDates: counts,
-    revokedQueuesRejected: true, deleteCascades: true,
+    noCollectionBeforeConsent: true, accountOfflineNewRoundDisabled: true,
+    parentExportMatchesTimeGameVersionConditionFilter: filtered.events.length, anonymousExportDelete: 401, crossFamilyExportDelete: 404,
+    sameOfflineEventIdExactlyOnce: true, receiptLostAfterCommitAndReplayed: replayEvidence,
+    repeatedSettlement: true, redeemedGift: true, shanghaiDates: counts,
+    revokedQueuesRejected: true, deleteFromParentPage: true, deleteCascades: true,
     pairedDeviceCount: (await store.sql.get('SELECT COUNT(*) AS n FROM paired_devices')).n };
   if (databaseUrl) {
     summary.databaseTls = (await store.sql.get('SELECT version FROM pg_stat_ssl WHERE pid = pg_backend_pid()')).version;
     summary.readOnlySqlCount = readOnlySqlCount;
   }
-  await writeFile(new URL(driver + '-chromium.json', evidence), JSON.stringify(summary, null, 2) + '\n');
+  await writeFile(new URL(driver + '-' + engine + '.json', evidence), JSON.stringify(summary, null, 2) + '\n');
   console.log(JSON.stringify(summary, null, 2));
 } finally {
   await browser?.close();

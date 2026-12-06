@@ -1,0 +1,43 @@
+候选 280b8de 与基线各自用 scripts/stage-supabase-direct.mjs 生成。
+站点：候选 = 280b8de 自身 dist/；v17 = Sites 提交 65b692d 的 dist/（= 655124c 生成脚本 + f2e578f dist/，逐字节复现）。两侧用同一份 v17 公开配置（只含 URL 与 publishable key，未入库）。
+Edge：supabase/functions/_generated，候选 280b8de 对 655124c。supabase/functions/family/index.ts 与 supabase/migrations 无差异。
+
+== 站点文件差异（候选 vs v17）
+Files v17/dino-view.js and candidate/dino-view.js differ
+Files v17/dino.js and candidate/dino.js differ
+Files v17/family.js and candidate/family.js differ
+Files v17/game-link.js and candidate/game-link.js differ
+Files v17/game.js and candidate/game.js differ
+Files v17/games-common.js and candidate/games-common.js differ
+Files v17/index.html and candidate/index.html differ
+Files v17/play/dino-view.js and candidate/play/dino-view.js differ
+Files v17/play/dino.js and candidate/play/dino.js differ
+Files v17/play/family.js and candidate/play/family.js differ
+Files v17/play/game.js and candidate/play/game.js differ
+Files v17/play/games-common.js and candidate/play/games-common.js differ
+Files v17/play/index.html and candidate/play/index.html differ
+Files v17/play/offline-worker.js and candidate/play/offline-worker.js differ
+Files v17/play/reward-view.js and candidate/play/reward-view.js differ
+Files v17/portal.js and candidate/portal.js differ
+Files v17/reward-view.js and candidate/reward-view.js differ
+
+== Edge 生成层差异（候选 vs 655124c）
+Files v8/dist/dino-view.js and candidate/dist/dino-view.js differ
+Files v8/dist/dino.js and candidate/dist/dino.js differ
+Files v8/dist/family.js and candidate/dist/family.js differ
+Files v8/dist/game.js and candidate/dist/game.js differ
+Files v8/dist/games-common.js and candidate/dist/games-common.js differ
+Files v8/dist/lobby-host.js and candidate/dist/lobby-host.js differ
+Files v8/dist/progress.js and candidate/dist/progress.js differ
+Files v8/dist/reward-view.js and candidate/dist/reward-view.js differ
+Files v8/private/store-core.js and candidate/private/store-core.js differ
+
+== family/index.ts 与迁移
+(空 = 无差异)
+
+== 文件数
+v17 253  candidate 253
+
+== 缓存键
+v17 cachePrefix + 'v7-family-parent:
+candidate cachePrefix + 'v8-family-parent:

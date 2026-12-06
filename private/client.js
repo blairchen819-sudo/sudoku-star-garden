@@ -42,7 +42,7 @@ export function privateApi({ base = '', token, fetcher = globalThis.fetch, timeo
       // A browser may reject fetch or JSON parsing with a generic abort error.
       throw signal.reason ?? error;
     }
-    if (!result.ok) throw new PrivateStoreError(result.status, directLogin ? '家长登录失败，请核对账号和密码。' : payload.error);
+    if (!result.ok) throw new PrivateStoreError(result.status, directLogin ? '登录失败，请核对账号和密码。' : payload.error);
     if (directLogin) return { token: payload.access_token };
     return payload;
   };
@@ -177,7 +177,7 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
     let sent = 0;
     try {
       discardExpiredRounds();
-      await request('/game/check', 'POST');
+      await request('/game/check', 'POST', {});
       while (!closed()) {
         discardExpiredRounds();
         let batch = entries().slice(0, 10);

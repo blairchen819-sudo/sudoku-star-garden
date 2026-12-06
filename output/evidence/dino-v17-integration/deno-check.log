@@ -1,0 +1,3 @@
+$ node scripts/stage-supabase-direct.mjs && deno check --no-lock --node-modules-dir=none supabase/functions/family/index.ts
+[0m[32mCheck[0m supabase/functions/family/index.ts
+exit=0

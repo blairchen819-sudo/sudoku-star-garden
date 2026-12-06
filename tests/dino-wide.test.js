@@ -17,12 +17,12 @@ function act(game, type, now, index) {
   assert.equal(dinoAction(game, expected, { type, index }, now), null);
 }
 
-function answer(game, now) {
+function answer(game, now, nth = 0) {
   const { count } = game.dino.run;
   const { cards } = currentQuestion(game.dino.run);
   const keys = solutions(cards, count);
   const selected = new Set();
-  for (const digit of keys.values().next().value.split('+').map(Number)) {
+  for (const digit of [...keys][nth].split('+').map(Number)) {
     const index = cards.findIndex((value, index) => value === digit && !selected.has(index));
     selected.add(index);
     act(game, 'pick', now, index);
@@ -65,7 +65,7 @@ for (const [count, width, capacity] of [[2, 7, 1228], [3, 8, 1446]]) {
           assert.ok(!seen.has(key));
           seen.add(key);
           answer(game, now + item * 100);
-          if (item < 9) act(game, 'next', now + item * 100);
+          answer(game, now + item * 100, 1);
         }
         assert.equal(game.dino.last.completed, 10);
         assert.ok(game.dino.last.credited && game.dino.last.draw);

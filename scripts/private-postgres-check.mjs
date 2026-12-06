@@ -80,25 +80,29 @@ try {
     PRIVATE_TEST_PG_CA_FILE: caFile,
     PRIVATE_TEST_PG_ADMIN_URL: connection(adminRole, adminPassword, database),
   };
-  const migrationEnv = {
-    ...env, PRIVATE_STORE_MODE: 'production', PRIVATE_STORE_PG_SCHEMA: 'family_private_browser',
-    PRIVATE_STORE_PG_APP_ROLE: appRole, PRIVATE_STORE_PG_CA_FILE: caFile,
-    PRIVATE_STORE_PG_MIGRATION_URL: migrationUrl.replace('@127.0.0.1:', '@localhost:') + '?sslmode=verify-full',
-  };
-  if (process.env.PRIVATE_TEST_ACCOUNT !== 'only') {
-    run(process.execPath, ['scripts/private-postgres-migrate.mjs'], migrationEnv);
-    run(process.execPath, ['scripts/private-postgres-migrate.mjs'], migrationEnv);
-    run(process.execPath, ['--test', 'tests/private-store.test.js', 'tests/private-postgres.test.js'], env);
-  }
-  if (['1', 'only'].includes(process.env.PRIVATE_TEST_ACCOUNT)) {
-    run(process.execPath, ['scripts/private-postgres-migrate.mjs'], {
-      ...migrationEnv, PRIVATE_STORE_PG_SCHEMA: 'family_private_account',
-    });
-    run(process.execPath, ['scripts/account-sync-browser.mjs'], env);
+  if (process.env.PRIVATE_TEST_HOSTED === '1') {
+    run(process.execPath, ['scripts/supabase-public-parent-check.mjs'], env);
   } else {
-    run(process.execPath, ['scripts/private-away-browser.mjs', 'chromium'], {
-      ...env, PRIVATE_AWAY_OUTPUT: '../output/evidence/supabase-connect/',
-    });
+    const migrationEnv = {
+      ...env, PRIVATE_STORE_MODE: 'production', PRIVATE_STORE_PG_SCHEMA: 'family_private_browser',
+      PRIVATE_STORE_PG_APP_ROLE: appRole, PRIVATE_STORE_PG_CA_FILE: caFile,
+      PRIVATE_STORE_PG_MIGRATION_URL: migrationUrl.replace('@127.0.0.1:', '@localhost:') + '?sslmode=verify-full',
+    };
+    if (process.env.PRIVATE_TEST_ACCOUNT !== 'only') {
+      run(process.execPath, ['scripts/private-postgres-migrate.mjs'], migrationEnv);
+      run(process.execPath, ['scripts/private-postgres-migrate.mjs'], migrationEnv);
+      run(process.execPath, ['--test', 'tests/private-store.test.js', 'tests/private-postgres.test.js'], env);
+    }
+    if (['1', 'only'].includes(process.env.PRIVATE_TEST_ACCOUNT)) {
+      run(process.execPath, ['scripts/private-postgres-migrate.mjs'], {
+        ...migrationEnv, PRIVATE_STORE_PG_SCHEMA: 'family_private_account',
+      });
+      run(process.execPath, ['scripts/account-sync-browser.mjs'], env);
+    } else {
+      run(process.execPath, ['scripts/private-away-browser.mjs', 'chromium'], {
+        ...env, PRIVATE_AWAY_OUTPUT: '../output/evidence/supabase-connect/',
+      });
+    }
   }
 } finally {
   if (started) {

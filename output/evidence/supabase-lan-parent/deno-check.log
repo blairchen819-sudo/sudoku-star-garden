@@ -1,0 +1,1 @@
+PASS deno check --no-lock --node-modules-dir=none supabase/functions/family/index.ts

@@ -12,8 +12,8 @@ const playwright = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.env.PUBLIC_OFFLINE_BROWSER || 'chromium';
 const sitesRedirect = process.argv.includes('--sites-307');
 // Releases already installed in browsers, each upgraded in turn: v11 caches index.html under v3,
-// v12 caches / under v4, v13 caches / under v5, live v14 caches / under v6. A legacy dist serves
-// every public asset from that release; a legacy worker swaps only the worker script.
+// v12 caches / under v4, v13 caches / under v5, v14 caches / under v6, live v15 caches / under v7.
+// A legacy dist serves every public asset from that release; a legacy worker swaps only the worker script.
 // PUBLIC_OFFLINE_LEGACY_DIST lists full dists separated by ':', oldest first.
 const legacies = await Promise.all([
   process.env.PUBLIC_OFFLINE_V3_WORKER && { worker: process.env.PUBLIC_OFFLINE_V3_WORKER },
@@ -23,7 +23,7 @@ const legacies = await Promise.all([
   const script = await readFile(worker ?? dist + '/games-common.js');
   return { dist, script, version: /cachePrefix \+ '(v\d+):'/.exec(script.toString())[1] };
 }));
-const currentVersion = 'v7';
+const currentVersion = 'v8';
 let servingLegacy = null;
 let allowLegacyIndex = false;
 let invalidAsset;
@@ -440,20 +440,28 @@ try {
     } else {
       await page.locator('#dino-two').click();
       const cards = page.locator('#dino-cards button');
-      const solve = async () => {
+      const solve = async nth => {
         await cards.nth(5).waitFor();
         const values = (await cards.allTextContents()).map(Number);
-        const first = values.findIndex((value, index) => values.slice(index + 1).includes(10 - value));
-        const second = values.findIndex((value, index) => index > first && value + values[first] === 10);
-        assert.ok(first >= 0 && second > first);
+        const pairs = new Map();
+        values.forEach((value, first) => values.forEach((other, second) => {
+          if (second > first && value + other === 10 && !pairs.has(Math.min(value, other))) pairs.set(Math.min(value, other), [first, second]);
+        }));
+        const [first, second] = [...pairs.values()][nth];
         await cards.nth(first).click();
         await cards.nth(first).and(page.locator('[aria-pressed="true"]')).waitFor();
         await cards.nth(second).click();
         await cards.nth(second).and(page.locator('[aria-pressed="true"]')).waitFor();
         await page.locator('#dino-submit').click();
       };
-      await solve();
-      await page.locator('#dino-next:enabled').waitFor();
+      const clear = async question => {
+        await page.locator('#dino-position').getByText(`第 ${question} 题`).waitFor();
+        await solve(0);
+        await page.locator('#dino-position').getByText('本题已找到 1 / 2 组').waitFor();
+        await solve(1);
+      };
+      await solve(0);
+      await page.locator('#dino-position').getByText('本题已找到 1 / 2 组').waitFor();
       const original = (await save()).dino.run;
       assert.ok(original.score > 0);
       id = original.id;
@@ -462,12 +470,11 @@ try {
         assert.deepEqual((await save()).dino.run, original);
       };
       finish = async () => {
+        await solve(1);
         for (let question = 2; question <= 10; question++) {
-          await page.locator('#dino-next').click();
           await page.waitForFunction(({ key, question }) =>
             JSON.parse(localStorage.getItem(key)).dino.run?.questions.length === question, { key, question });
-          await page.locator('#dino-position').getByText(`第 ${question} 题`).waitFor();
-          await solve();
+          await clear(question);
         }
         await page.locator('#dino-result-text').getByText(/完成了 10 题/).waitFor();
         const result = (await save()).dino.last;

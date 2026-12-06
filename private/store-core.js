@@ -3,6 +3,7 @@ import { planEgg } from '../dist/egg-delivery.js';
 import { DAILY_LIMIT, OBSERVATION_LIMIT } from '../dist/games-common.js';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
 import { flow } from './sql-flow.js';
+import { puzzleForRound } from '../dist/progress.js';
 import { playState } from './play-state.js';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { categories, dayMs, eventRow, games, id, int, isUtc, modes, requireThat, shape, shanghaiDate } from './events.js';
@@ -11,6 +12,7 @@ const dinoSignature = value => typeof value === 'string' && /^[1-9](\+[1-9]){6,7
   value.split('+').sort().join('+') === value;
 const canonicalMode = mode => mode === 'practice' ? 'play' : mode;
 const digest = token => createHash('sha256').update(token).digest('hex');
+const sudokuOpeningId = (profile, roundId, index) => digest(['sudoku-first-move', profile, roundId, index].join(':'));
 const passwordHash = (password, salt) => scryptSync(password, salt, 64);
 const dummySalt = randomBytes(16).toString('hex');
 const dummyHash = passwordHash('', dummySalt);
@@ -21,7 +23,7 @@ const assignmentInsert = `INSERT INTO observation_assignments
 const jsonColumns = ['response', 'hint', 'feedback', 'details'];
 
 export function createStore(sqlSession, clock, { production = false, retentionDays = production ? null : 14, initializeParent,
-  accountSync = false, manageRetentionPolicy = true, allowCollection = true } = {}) {
+  accountSync = false, manageRetentionPolicy = true, allowCollection = true, publicParent = false, atomicSudoku = false } = {}) {
   if (retentionDays !== null && (!Number.isInteger(retentionDays) || retentionDays < 8 || retentionDays > 365)) {
     throw new Error("Retention must be an explicitly approved integer from 8 to 365 days");
   }
@@ -143,6 +145,32 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     return { ...grant, account: true, collect: collectionEnabled && Boolean(profile.consent) };
   }));
 
+  // Normal Dino rounds counted by quota() that ended without finishing ten questions. Account rounds
+  // settle only through the account save, so only its immutable end reason releases them; end events
+  // release device rounds, which never settle on the server.
+  const releasedDino = flow(function* releasedDino(profile, day) {
+    const counted = new Set((yield all(`SELECT round_id FROM rounds WHERE profile_id = ? AND game = 'dino-ten'
+        AND start_shanghai_date = ? AND mode NOT IN ('teaching', 'observation')
+      UNION SELECT p.round_id FROM play_rounds p WHERE p.profile_id = ? AND p.game = 'dino-ten' AND p.day = ?
+        AND NOT EXISTS (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`,
+    profile, day, profile, day)).map(row => row.round_id));
+    if (!counted.size) return 0;
+    const reasons = new Map();
+    const note = (roundId, reason) => {
+      if (counted.has(roundId) && reason && reasons.get(roundId) !== 'completed') reasons.set(roundId, reason);
+    };
+    for (const row of yield all(`SELECT e.round_id, e.end_reason FROM events e JOIN rounds r
+        ON r.profile_id = e.profile_id AND r.round_id = e.round_id
+      WHERE r.profile_id = ? AND r.game = 'dino-ten' AND r.start_shanghai_date = ? AND e.event_type = 'end'
+        AND NOT EXISTS (SELECT 1 FROM play_rounds p WHERE p.profile_id = r.profile_id AND p.round_id = r.round_id)`,
+    profile, day)) note(row.round_id, row.end_reason);
+    const saved = yield get('SELECT snapshot FROM play_state WHERE profile_id = ?', profile);
+    for (const row of saved ? JSON.parse(saved.snapshot).protection.rounds : []) {
+      if (row.game === 'dino-ten' && row.mode !== 'observation') note('ui-' + row.round_id.replaceAll(':', '-'), row.end_reason);
+    }
+    return [...reasons.values()].filter(reason => reason !== 'completed' && reason !== 'legacy').length;
+  });
+
   const quota = flow(function* quota(profile, game, day) {
     const settings = (yield get('SELECT daily_limit, observation_limit, paused FROM game_limits WHERE profile_id = ? AND game = ?',
       profile, game)) ?? { daily_limit: DAILY_LIMIT, observation_limit: OBSERVATION_LIMIT, paused: 0 };
@@ -154,7 +182,8 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     const extra = (yield get(`SELECT COUNT(*) AS count FROM play_rounds p
       WHERE p.profile_id = ? AND p.game = ? AND p.day = ? AND NOT EXISTS
         (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`, profile, game, day)).count;
-    const total = Math.max(0, settings.daily_limit - counts.total - reserved - extra);
+    const released = game === 'dino-ten' ? (yield releasedDino(profile, day)) : 0;
+    const total = Math.max(0, settings.daily_limit - counts.total - reserved - extra + released);
     return { ...settings, paused: Boolean(settings.paused), remaining: {
       total, observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
     } };
@@ -176,9 +205,14 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
         WHERE profile_id = ? AND game = ? AND day >= ? AND ticket IS NULL
           AND epoch = (SELECT epoch FROM profiles WHERE id = ?) GROUP BY day`, profile, game, shanghaiDate(now()), profile));
       for (const { day, held } of reservedDays) {
-        const used = (yield get(`SELECT COUNT(*) AS count FROM rounds
+        // Same accounting as quota(): released normal Dino starts are not spent.
+        const counts = (yield get(`SELECT COUNT(*) AS count FROM rounds
           WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`, profile, game, day)).count;
-        requireThat(body.daily_limit >= held + used, 'away_quota_reserved', 409);
+        const extra = (yield get(`SELECT COUNT(*) AS count FROM play_rounds p
+          WHERE p.profile_id = ? AND p.game = ? AND p.day = ? AND NOT EXISTS
+            (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`, profile, game, day)).count;
+        const released = game === 'dino-ten' ? (yield releasedDino(profile, day)) : 0;
+        requireThat(body.daily_limit >= held + counts + extra - released, 'away_quota_reserved', 409);
       }
       (yield run(`INSERT INTO game_limits VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile_id, game) DO UPDATE
         SET daily_limit = excluded.daily_limit, observation_limit = excluded.observation_limit, paused = excluded.paused`,
@@ -392,7 +426,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     }));
   });
 
-  const start = flow(function* start(session, body, acceptedAt) {
+  const start = flow(function* start(session, body, acceptedAt, { preview = false } = {}) {
     shape(body, { round_id: id, game: v => games.includes(v), mode: v => modes.includes(v),
       duration_ms: v => int(v) && v > 0, difficulty: id, signature: dinoSignature });
     requireThat(body.round_id && body.game && body.mode && body.mode !== 'teaching');
@@ -410,7 +444,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
         const duration = existing.deadline_utc ? Date.parse(existing.deadline_utc) - Date.parse(existing.started_at_utc) : null;
         requireThat(existing.game === body.game && canonicalMode(existing.mode) === mode &&
           duration === (body.duration_ms ?? null), 'round_conflict', 409);
-        yield allowRound(session, body.round_id);
+        if (!preview) yield allowRound(session, body.round_id);
         const saved = yield get('SELECT difficulty, plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?', profile, body.round_id);
         requireThat(!saved || body.difficulty === saved.difficulty, 'round_conflict', 409);
         return { ...(yield roundState(existing, true, saved && JSON.parse(saved.plan))),
@@ -426,6 +460,9 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       };
       const { remaining } = currentQuota;
       requireThat(remaining.total > 0 && (mode !== 'observation' || remaining.observation > 0), 'daily_limit', 409);
+      if (preview) return { ...round, ...currentQuota, shanghai_date: round.start_shanghai_date,
+        resumed: false, provisional: true, collect: session.collect,
+        ...(session.collect && { first_event_id: sudokuOpeningId(profile, round.round_id, 2) }) };
       const assigned = mode === 'observation' && ['egg-delivery', 'sudoku'].includes(body.game);
       const plan = assigned ? (yield observationPlan(round, body.difficulty)) : null;
       requireThat(!assigned || plan, 'observation_unavailable', 409);
@@ -589,7 +626,17 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
         GROUP BY a.profile_id, a.round_id, r.round_id, a.${assignmentOrder}
         ORDER BY a.started_shanghai_date, a.game, a.difficulty, a.${assignmentOrder}`,
       ...assignmentBinds));
-    return { events, groups, assignments, next_offset: rows.length > +limit ? +offset + +limit : null };
+    // Ordinary account rounds exist even with detailed collection disabled.
+    // Version/condition apply to the detailed dictionary, never to unknown values.
+    const rounds = publicParent && (!values.mode || canonicalMode(values.mode) === 'play') &&
+      Object.keys(filters).every(key => ['game', 'mode'].includes(key) || values[key] === undefined)
+      ? yield all(`SELECT round_id, game, day AS start_shanghai_date, started_at_utc, imported
+        FROM play_rounds WHERE profile_id = ? AND day BETWEEN ? AND ?
+        ${values.game ? 'AND game = ?' : ''}
+        ORDER BY day, started_at_utc NULLS LAST, round_id LIMIT ? OFFSET ?`,
+      profileId, from, to, ...(values.game ? [values.game] : []), +limit + 1, +offset) : [];
+    return { events, groups, assignments, ...(publicParent && { play_rounds: rounds.slice(0, +limit) }),
+      next_offset: Math.max(rows.length, rounds.length) > +limit ? +offset + +limit : null };
   });
 
   const queueScopes = flow(function* queueScopes(profile) {
@@ -607,7 +654,44 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     return { deleted: true, queue_scopes };
   }));
 
-  const play = playState({ get, run, clock, limits, profileFor, setLimit });
+  // The public reservation is read-only. The first persisted board change,
+  // quota claim, operation receipt and optional dictionary records share a transaction.
+  const commitSudoku = flow(function* (session, round, prior, snapshot) {
+    const { level, round_id: localId } = round;
+    requireThat(Object.hasOwn(LEVELS, level) && !round.imported_play, 'unreserved_play_round', 409);
+    const findBoard = save => [save.rounds[level], ...(save.queuedRounds[level] ?? [])]
+      .find(board => board?.id === localId);
+    const board = findBoard(snapshot);
+    const puzzle = board && puzzleForRound(level, board);
+    requireThat(puzzle, 'unreserved_play_round', 409);
+    const before = findBoard(prior);
+    const changed = index => !puzzle.clues[index] && (board.values[index] !== (before?.values[index] ?? 0) ||
+      board.marks[index] !== (before?.marks[index] ?? 0));
+    const firstEdit = board.undo.findIndex(entry => changed(entry.index));
+    const cell = board.undo[firstEdit]?.index ?? board.values.findIndex((_, index) => changed(index));
+    requireThat(cell >= 0, 'sudoku_move_required', 409);
+    const roundId = 'ui-' + localId.replaceAll(':', '-');
+    const result = yield start(session, { game: 'sudoku', round_id: roundId, mode: 'play' });
+    if (session.collect && !result.resumed) {
+      const laterEdit = firstEdit < 0 ? undefined : board.undo.slice(firstEdit + 1).find(entry => entry.index === cell);
+      const value = laterEdit?.value ?? board.values[cell];
+      const marks = laterEdit?.marks ?? board.marks[cell];
+      const priorMarks = board.undo[firstEdit]?.marks ?? before?.marks[cell] ?? 0;
+      const toggled = marks ^ priorMarks;
+      const candidate = !value && toggled && !(toggled & (toggled - 1)) ? 32 - Math.clz32(toggled) : null;
+      const type = value ? 'edit' : candidate ? (marks & toggled ? 'note_add' : 'note_remove') : 'erase';
+      const common = { round_id: roundId, phase: 'practice', category: 'play', bank_version: 'sudoku-catalog',
+        schema_version: 1, occurred_at_utc: result.started_at_utc, hint: { status: 'not_applicable' } };
+      yield submit(session, [{ event_type: 'start' },
+        { event_type: 'present', item_id: localId.replaceAll(':', '-'), presentation_order: 1 },
+        { event_type: type, item_id: localId.replaceAll(':', '-'), presentation_order: 1, details: { cell, digit: candidate ?? value } },
+      ].map((event, index) => ({ ...common, ...event, seq: index + 1,
+        event_id: sudokuOpeningId(session.profile_id, roundId, index) })));
+    }
+    return yield get('SELECT * FROM play_rounds WHERE profile_id = ? AND round_id = ?', session.profile_id, roundId);
+  });
+
+  const play = playState({ get, run, clock, limits, profileFor, setLimit, commitSudoku: atomicSudoku ? commitSudoku : null });
   const accountOnly = session => requireThat(accountSync && session.account, 'account_session_required', 403);
   const accountRead = flow(function* (session) {
     accountOnly(session);
@@ -615,7 +699,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
   });
   const accountWrite = (session, body) => transaction(() => {
     accountOnly(session);
-    return play.write(session.profile_id, body);
+    return play.write(session.profile_id, body, session);
   });
   const parentPlay = operation => (session, profile, body) => transaction(flow(function* () {
     requireThat(accountSync, 'account_sync_disabled', 403);
@@ -636,16 +720,19 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
           ON CONFLICT(singleton) DO UPDATE SET approved_days = excluded.approved_days`, retentionDays);
       }));
     }
-    if (production) retentionDays = yield approvedDays();
+    if (production && manageRetentionPolicy) retentionDays = yield approvedDays();
     const scope = operation => (...args) => sqlSession.access(() => operation(...args));
     return {
       db: sqlSession.db, sql: sqlSession, access: sqlSession.access, close: sqlSession.close, transaction,
-      policy: { production, retentionDays, collectionEnabled, ...(accountSync ? { accountSync } : {}) },
+      policy: { production, retentionDays, collectionEnabled, ...(accountSync ? { accountSync } : {}), ...(publicParent && { publicParent }) },
       setLimit: scope(setLimit), bindDevice: scope(bindDevice), pairedDevices: scope(pairedDevices),
       revokeDevice: scope(revokeDevice), awaySlots: scope(awaySlots), redeemAway: scope(redeemAway),
       gameLimits: scope(session => limits(session.profile_id)), parentLimits: scope(parentLimits),
       prune, createFamily: scope(createFamily), insertEvent: scope(insertEvent), login: scope(login), auth: scope(auth),
-      consent: scope(consent), gameSession: scope(gameSession), start: scope(start), attach: scope(attach),
+      consent: scope(consent), gameSession: scope(gameSession),
+      start: scope((session, body) => start(session, body, undefined, {
+        preview: atomicSudoku && body?.game === 'sudoku' && canonicalMode(body?.mode) === 'play',
+      })), attach: scope(attach),
       claimDino: scope(claimDino), dinoSeen: scope(dinoSeen), submit: scope(submit), query: scope(query),
       profiles: scope(session => all('SELECT id, consent FROM profiles WHERE family_id = ? ORDER BY id', session.family_id)),
       deleteProfile: scope(deleteProfile),

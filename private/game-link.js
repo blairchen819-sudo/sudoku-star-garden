@@ -24,7 +24,7 @@ export function mapRendererEvent(event, { plan, item }) {
     phase: observation ? 'formal' : 'practice', category: observation ? 'observation' : 'play',
     ...(observation ? { frozen_ref: event.pair_id ?? plan.pair_id ?? item } : {}),
     event_type: eventTypes[event.event_type], occurred_at_utc: event.occurred_at_utc,
-    outcome: outcomes[event.outcome], end_reason: reasons[event.end_reason],
+    outcome: outcomes[event.outcome], end_reason: reasons[event.end_reason], active_ms: event.active_ms,
     ...(event.hint === 'not_applicable' ? { hint: { status: 'not_applicable' } }
       : event.event_type === 'hint' || event.event_type === 'route_review'
         ? { hint: { status: 'shown', type: 'visual', ...(event.event_type === 'route_review' ? { reviewed: true } : {}) } } : {}),
@@ -83,7 +83,7 @@ const interruptedRequest = error => error.status == null &&
 const networkFailed = error => interruptedRequest(error) || (error.status == null && error instanceof TypeError);
 const syncStatus = '正在同步家庭档案…';
 const retryDelays = [350, 1000];
-const retryableSyncRequest = path => ['/game/limits', '/game/play-state', '/game/check', '/game/events'].includes(path) ||
+const retryableSyncRequest = path => ['/game/limits', '/game/play-state', '/game/check', '/game/events', '/game/rounds'].includes(path) ||
   /^\/game\/rounds\/[^/]+\/attach$/.test(path);
 
 async function prepareOfflineShell() {
@@ -112,7 +112,7 @@ async function launch(status) {
   }
   const grant = JSON.parse(sessionStorage.getItem(grantKey) ?? localStorage.getItem(pairedGrantKey) ?? 'null');
   if (!grant) {
-    status.textContent = '请从家长私库发游戏会话。';
+    status.textContent = directFamily() ? '请登录已获授权的家庭玩法账号。' : '请从家长私库发游戏会话。';
     return;
   }
   const shell = document.getElementById('private-shell');
@@ -125,6 +125,7 @@ async function launch(status) {
     (grant.paired && JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null')?.queue_scope !== grant.queue_scope);
 
   async function request(path, method, body) {
+    if (directFamily() && path === '/game/play-state' && method === 'PUT') body = { ...body, epoch: grant.epoch };
     if (!grant.account || !retryableSyncRequest(path)) return send(path, method, body);
     // Save writes and event batches keep their original IDs and payloads when a receipt is lost.
     let retry = 0;
@@ -132,7 +133,7 @@ async function launch(status) {
       for (;;) {
         try { return await send(path, method, body); }
         catch (error) {
-          if (!interruptedRequest(error) || retry === retryDelays.length || !navigator.onLine || closed()) throw error;
+          if ((!interruptedRequest(error) && error.message !== 'store_busy') || retry === retryDelays.length || !navigator.onLine || closed()) throw error;
           if (retry === 0 && retrying++ === 0) {
             statusBeforeRetry = status.textContent;
             if (!assetUnavailable) status.textContent = syncStatus;
@@ -167,11 +168,18 @@ async function launch(status) {
   let paused = JSON.parse(grantStorage.getItem(pauseKey) ?? '{}');
   let limits;
   let offline = false;
+  function setOffline(value, pauseChanged = false) {
+    const changed = offline !== value;
+    offline = value;
+    if (grant.account && (changed || pauseChanged)) window.dispatchEvent(new Event('account-availability'));
+  }
   const recordLimits = value => {
     limits = value;
-    paused = Object.fromEntries(Object.entries(value.games).map(([game, row]) => [game, row.paused]));
+    const next = Object.fromEntries(Object.entries(value.games).map(([game, row]) => [game, row.paused]));
+    const pauseChanged = Object.keys(next).some(game => Boolean(next[game]) !== Boolean(paused[game]));
+    paused = next;
     grantStorage.setItem(pauseKey, JSON.stringify(paused));
-    offline = false;
+    setOffline(false, pauseChanged);
   };
   const stateKey = prefix + "synthetic-rounds:" + grant.queue_scope;
   const readTicket = id => JSON.parse(localStorage.getItem(ticketKey(id)) ?? "null");
@@ -202,7 +210,7 @@ async function launch(status) {
       if (grant.account) {
         for (const id of new Set(events.map(event => event.round_id))) {
           try {
-            const attached = await request('/game/rounds/' + id + '/attach', 'POST');
+            const attached = await request('/game/rounds/' + id + '/attach', 'POST', {});
             if (attached.collect === false) discardRound(id);
           } catch (error) {
             if (error.status !== 404) throw error;
@@ -250,7 +258,7 @@ async function launch(status) {
         ? syncFailure(error) : '无法确认游戏会话。请联网后刷新，或向家长重新申请。';
       return;
     }
-    offline = true;
+    setOffline(true);
   }
   let shellReady = true;
   if (!offline) {
@@ -259,6 +267,7 @@ async function launch(status) {
   }
   document.getElementById('paired-entry').hidden = !grant.paired;
   const rounds = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
+  const sudokuPreviews = new Map();
   function saveState(id) {
     const saved = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
     saved.set(id, rounds.get(id));
@@ -279,7 +288,8 @@ async function launch(status) {
     queue.discard();
     clearGameGrant(grant);
     shell.hidden = shell.inert = true;
-    status.textContent = grant.account ? '会话已失效，旧待送改动已丢弃。请返回家长私库。' : '会话已失效，请返回家长私库。';
+    status.textContent = directFamily() ? '会话已失效。请切换玩法账号后重新登录。'
+      : grant.account ? '会话已失效，旧待送改动已丢弃。请返回家长私库。' : '会话已失效，请返回家长私库。';
   }
   let readingLimits;
   let quotaVersion = 0;
@@ -297,7 +307,7 @@ async function launch(status) {
     })
       .catch(error => {
         if ([401, 403].includes(error.status)) revoke();
-        else if (networkFailed(error)) offline = true;
+        else if (networkFailed(error)) setOffline(true);
         throw error;
       })
       .finally(() => { readingLimits = undefined; });
@@ -339,6 +349,10 @@ async function launch(status) {
     if (closed()) { revoke(); return; }
     try {
       const skipQueue = grant.account && (!grant.collect || (directFamily() && !queue.pending()));
+      // A Sudoku first edit must reach the account transaction before later
+      // local events can attach or the allowance can reflect the new round.
+      const syncBeforeEvents = directFamily() && grant.account;
+      if (syncBeforeEvents) await accountSync?.sync();
       const result = skipQueue ? { revoked: false } : await queue.flush();
       if (result.revoked) {
         revoke();
@@ -346,7 +360,7 @@ async function launch(status) {
       } else {
         await refreshSlots();
         await refreshLimits();
-        await accountSync?.sync();
+        if (!syncBeforeEvents) await accountSync?.sync();
       }
       if (!assetUnavailable) {
         status.textContent = accountSync ? (accountSync.notice() || (accountSync.pending() ? '档案待同步' :
@@ -356,7 +370,7 @@ async function launch(status) {
       }
     } catch (error) {
       if ([401, 403].includes(error.status)) { revoke(); return; }
-      if (!navigator.onLine) offline = true;
+      if (!navigator.onLine) setOffline(true);
       if (!closed() && networkFailed(error) && !interruptedRequest(error) && !offline) {
         try { await refreshLimits(); } catch { /* Keep the last authenticated quota during an outage. */ }
       }
@@ -369,6 +383,13 @@ async function launch(status) {
   function emit(localId, event) {
     const state = getRound(localId);
     if (closed() || !state || state.ended || state.keepUntil < Date.now()) return;
+    if (state.provisional && !state.firstMove) {
+      state.firstMove = true;
+      state.seq = state.collect ? 3 : 0;
+      saveState(localId);
+      void flush();
+      return state.firstEventId; // The account write persists the first action and its opening events.
+    }
     if (grant.account && (!grant.collect || state.collect === false)) {
       if (event.event_type === 'end') {
         state.ended = true;
@@ -380,6 +401,7 @@ async function launch(status) {
     const seq = state.seq + 1;
     const envelope = {
       ...(state.observation ?? { phase: 'practice', category: 'play' }), bank_version: state.bankVersion,
+      ...(round.game === 'sudoku' && event.item_id && { presentation_order: 1 }),
       occurred_at_utc: new Date().toISOString(), ...event,
       round_id: round.round_id,
       event_id: grant.account ? crypto.randomUUID() : round.round_id + '-' + seq,
@@ -392,6 +414,7 @@ async function launch(status) {
       saveState(localId);
       if (grant.paired) status.textContent = (offline ? '私库离线' : '私库') + ' · ' + queue.pending() + ' 条事件待送';
       void flush();
+      return envelope.event_id;
     } catch (error) {
       status.textContent = '私库事件未保存 · ' + error.message;
     }
@@ -412,10 +435,11 @@ async function launch(status) {
       item_id: item, frozen_ref: plan.pair_id ?? item, presentation_order: plan.presentation_order ?? 1,
     } : null;
     rounds.set(localId, { round: { round_id, game, mode }, seq: result.last_seq ?? 0,
-      ended: result.ended, collect: result.collect, deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
+      ended: result.ended, collect: result.collect, ...(result.provisional && { provisional: true }), deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
+      ...(result.first_event_id && { firstEventId: result.first_event_id }),
       bankVersion: plan?.bank_version ?? bankVersion, observation, keepUntil,
       ...(plan ? { plan, item } : {}) });
-    saveState(localId);
+    if (!result.provisional) saveState(localId);
   }
 
   async function attachSaved(saved) {
@@ -426,7 +450,7 @@ async function launch(status) {
     if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id)).map(async row => {
       try {
         const roundId = 'ui-' + row.round_id.replaceAll(':', '-');
-        const result = await request('/game/rounds/' + roundId + '/attach', 'POST');
+        const result = await request('/game/rounds/' + roundId + '/attach', 'POST', {});
         remember(row.round_id, result, { plan: row.plan ?? row.observation_plan, item: row.item_ids?.[0] ?? row.observation_plan?.item,
           bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : 'dino-v10' });
       } catch (error) {
@@ -449,7 +473,7 @@ async function launch(status) {
       } catch (error) {
         if ([401, 403].includes(error.status)) { revoke(); return; }
         if (!networkFailed(error) || !accountSync.storage.getItem(stableSaveKey)) throw error;
-        offline = true;
+        setOffline(true);
       }
     }
     if (offline && !accountSync.storage.getItem(stableSaveKey)) throw new Error('请联网加载此家庭档案。');
@@ -460,11 +484,12 @@ async function launch(status) {
     await attachSaved(saved);
   }
 
+  const { chargesStart } = await import('/play/games-common.js');
   function importedStarts(game) {
     if (!saved?.protection?.rounds.some(row => row.imported_play)) return 0;
     const day = shanghaiDate(new Date().toISOString());
     return saved.protection.rounds.filter(row => row.imported_play && row.game === game &&
-      row.started_shanghai_date === day).length;
+      row.started_shanghai_date === day && chargesStart(row)).length;
   }
 
   globalThis.syntheticGame = {
@@ -503,8 +528,26 @@ async function launch(status) {
       const available = Math.max(0, (offline ? held : held + (online ?? 0)) - importedStarts(game));
       return { ...row, paused: closed() || Boolean(paused[game]), available };
     },
-    hasReservation: id => pendingStarts.has(id),
-    consumeReservation: id => pendingStarts.delete(id),
+    // Deliver ended rounds before reading limits, so a released start is visible to the next start check.
+    async refreshQuota() {
+      if (closed() || offline) return;
+      try {
+        if (queue.pending() && (await queue.flush()).revoked) {
+          revoke();
+          return;
+        }
+        await accountSync?.sync();
+        await readingLimits?.catch(() => {});
+        await refreshLimits();
+      } catch { /* Keep the last confirmed quota; the server still checks the start. */ }
+    },
+    atomicSudoku: directFamily() && grant.account,
+    hasReservation: id => pendingStarts.has(id) || sudokuPreviews.has(id),
+    consumeReservation(id) {
+      const preview = sudokuPreviews.get(id);
+      if (preview) remember(id, preview, { bankVersion: 'sudoku-catalog' });
+      pendingStarts.delete(id);
+    },
     async updateLobby(update, change, options) {
       if (closed()) return '会话已失效，请返回家长私库。';
       if (options?.checkpoint !== false) return update(change, options);
@@ -558,6 +601,11 @@ async function launch(status) {
         if (await reserveHeld()) return null;
         if (offline) return '私库离线 · 今日离家额度不足，或此模式需要联网。';
         const result = await request('/game/rounds', 'POST', ticket);
+        if (result.provisional && directFamily() && game === 'sudoku') {
+          sudokuPreviews.clear();
+          sudokuPreviews.set(localId, result);
+          return null;
+        }
         updateQuota(game, result);
         if (grant.account || !result.resumed) pendingStarts.add(localId);
         if (result.plan && plan) Object.assign(plan, result.plan);

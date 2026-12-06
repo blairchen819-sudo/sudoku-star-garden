@@ -58,22 +58,28 @@ try {
       await cards.nth(width - 1).waitFor();
       assert.equal(await cards.count(), width);
     }
-    async function solveRound(length) {
+    // Timed ten-question rounds need two distinct combinations per question (auto-advance);
+    // observation keeps one combination and the next button.
+    async function solveRound(length, needed = 2) {
       const keys = [];
       for (let number = 1; number <= length; number += 1) {
         await page.waitForFunction(expected =>
           document.querySelector('#dino-position').textContent.includes(`第 ${expected} 题`), number);
         const values = (await cards.allTextContents()).map(Number);
         keys.push(cardKey(values));
-        const answer = solutions(values, count).values().next().value.split('+').map(Number);
-        const selected = new Set();
-        for (const digit of answer) {
-          const position = values.findIndex((value, i) => value === digit && !selected.has(i));
-          await cards.nth(position).click();
-          selected.add(position);
+        const answers = [...solutions(values, count)].slice(0, needed);
+        assert.equal(answers.length, needed);
+        for (const [round, combination] of answers.entries()) {
+          const selected = new Set();
+          for (const digit of combination.split('+').map(Number)) {
+            const position = values.findIndex((value, i) => value === digit && !selected.has(i));
+            await cards.nth(position).click();
+            selected.add(position);
+          }
+          await byId('dino-submit').click();
+          if (round < needed - 1) await page.locator('#dino-position').getByText('本题已找到 1 / 2 组').waitFor();
         }
-        await byId('dino-submit').click();
-        if (number < length) await byId('dino-next').click();
+        if (needed === 1 && number < length) await byId('dino-next').click();
       }
       await byId('dino-result-text').waitFor();
       await flush();
@@ -98,7 +104,7 @@ try {
         await launch();
       }
       await start('observation', width);
-      observed.push(...await solveRound(4));
+      observed.push(...await solveRound(4, 1));
       assert.match(await byId('dino-result-text').innerText(), /4 \/ 4.*0 分.*无抽卡/);
       assert.ok(await byId('dino-draw').isHidden());
     }

@@ -1,0 +1,65 @@
+The files belonging to this database system will be owned by user "ericmr".
+This user must also own the server process.
+
+The database cluster will be initialized with locale "C".
+The default text search configuration will be set to "english".
+
+Data page checksums are disabled.
+
+creating directory /var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-CiINuh/data ... ok
+creating subdirectories ... ok
+selecting dynamic shared memory implementation ... posix
+selecting default max_connections ... 100
+selecting default shared_buffers ... 128MB
+selecting default time zone ... Asia/Shanghai
+creating configuration files ... ok
+running bootstrap script ... ok
+performing post-bootstrap initialization ... ok
+syncing data to disk ... ok
+
+Success. You can now start the database server using:
+
+    '/opt/homebrew/opt/postgresql@16/bin/pg_ctl' -D /var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-CiINuh/data -l logfile start
+
+Generating a 2048 bit RSA private key
+.........................+++++
+.............+++++
+writing new private key to '/var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-CiINuh/key.pem'
+-----
+waiting for server to start.... done
+server started
+Archived v4 over TLS imported, signed and read existing parent play on ledger 00001–00004
+Migration, role isolation and PostgreSQL TLSv1.3 passed
+Clean public v15 and candidate staging passed; candidate root keeps the constellation files
+Anonymous, game JWT, second family, dual role and preflight checks passed
+{"upgrade":"all mapped persisted fields equal","profile":"synthetic-legacy","parentMapping":"same Auth UUID and family","family":"synthetic-one","consent":0,"epoch":0,"revision":1,"score":75,"balance":800,"rounds":[{"day":"2026-12-05","game":"sudoku","imported":1,"round_id":"ui-lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3","profile_id":"synthetic-legacy","deadline_utc":null,"started_at_utc":null}],"unchanged":["snapshot (all fields)","import_hash"]}
+Parent ticket expiry, authorization, old client compatibility, raw ACL, collection and epoch rejection matrix passed
+chromium candidate HTTPS parent login → same profile → play → sync, revision 2 → 3
+webkit candidate HTTPS parent login → same profile → play → sync, revision 3 → 4
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+page.waitForFunction: Timeout 20000ms exceeded.
+    at waitText (/private/tmp/b7-diff/v17-baseline/scripts/supabase-public-parent-check.mjs:570:48)
+    at begin (/private/tmp/b7-diff/v17-baseline/scripts/supabase-public-parent-check.mjs:628:17)
+    at async complete (/private/tmp/b7-diff/v17-baseline/scripts/supabase-public-parent-check.mjs:631:11)
+    at async file:///private/tmp/b7-diff/v17-baseline/scripts/supabase-public-parent-check.mjs:653:9 {
+  name: 'TimeoutError'
+}
+
+Node.js v22.23.1
+waiting for server to shut down.... done
+server stopped
+Removed disposable PostgreSQL cluster and all synthetic schemas
+file:///private/tmp/b7-diff/v17-baseline/scripts/private-postgres-check.mjs:19
+  if (result.status !== 0) throw new Error('Command failed: ' + command);
+                                 ^
+
+Error: Command failed: /Users/ericmr/.hermes/node/bin/node
+    at run (file:///private/tmp/b7-diff/v17-baseline/scripts/private-postgres-check.mjs:19:34)
+    at file:///private/tmp/b7-diff/v17-baseline/scripts/private-postgres-check.mjs:84:5
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+
+Node.js v22.23.1
+exit=1

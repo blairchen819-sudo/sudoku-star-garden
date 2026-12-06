@@ -1,0 +1,9 @@
+v17 修复与本单改动在候选站点中的出现次数（v17 → 候选）
+client.js  '/game/check', 'POST', {}  v17=1 candidate=1
+portal.js  '/game/check', 'POST', {}  v17=1 candidate=1
+portal.js  '/account-session', 'POST', {}  v17=1 candidate=1
+portal.js  正在进入家庭游戏…  v17=1 candidate=1
+game-link.js  '/attach', 'POST', {}  v17=2 candidate=2
+game-link.js  atomicSudoku  v17=1 candidate=1
+game-link.js  refreshQuota  v17=0 candidate=1
+portal.js  DINO_RULE_COPY  v17=0 candidate=3

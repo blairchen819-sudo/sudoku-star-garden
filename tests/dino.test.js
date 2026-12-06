@@ -54,7 +54,8 @@ test('expiry beats queued submit and records the absolute Shanghai day/month onl
   assert.equal(run.score, 15);
   // Timeout is incomplete: session score is kept for feedback only; no ledger credit.
   assert.equal(allowance(game.dino, at + 800).completes, 3);
-  assert.match(answer(pairs[1], run.deadline, [0]), /时间到.*0 分/);
+  assert.equal(run.deadline, at + 20_000);
+  assert.match(answer(pairs[1], run.deadline, [0]), /20 秒到了.*未完成/);
   assert.equal(game.dino.run, null);
   assert.equal(game.dino.last.at, run.deadline);
   assert.equal(game.dino.last.draw, null);
@@ -101,7 +102,7 @@ test('PIN attempts are reserved across callers, delayed after repeated errors an
   assert.equal(parent.failures, 0);
 });
 
-test('the first correct answer on the tenth question settles the round and draws once', () => {
+test('the second distinct combination on the tenth question settles the round and draws once', () => {
   const game = fresh();
   const rolls = Array.from({ length: 400 }, (_, index) => index * 3 + 1);
   assert.equal(startDino(game.dino, 2, at, 'dino:complete', rolls), null);
@@ -109,22 +110,22 @@ test('the first correct answer on the tenth question settles the round and draws
     const run = game.dino.run;
     assert.ok(run);
     const question = currentQuestion(run);
-    const selected = pairIndexes(question.cards)[0];
-    question.selected = selected;
-    assert.equal(dinoAction(game, {
-      id: 'dino:complete', number: run.questions.length, selected: selected.join(','),
-    }, { type: 'submit' }, at + step * 20, rolls), null);
-    if (step < 9) {
-      assert.ok(game.dino.run);
+    const [first, second] = pairIndexes(question.cards)
+      .filter((pair, index, all) => all.findIndex(other =>
+        Math.min(question.cards[other[0]], question.cards[other[1]]) === Math.min(question.cards[pair[0]], question.cards[pair[1]])) === index);
+    for (const selected of [first, second]) {
+      question.selected = selected;
       assert.equal(dinoAction(game, {
-        id: 'dino:complete', number: game.dino.run.questions.length, selected: '',
-      }, { type: 'next' }, at + step * 20 + 1, rolls), null);
+        id: 'dino:complete', number: step + 1, selected: selected.join(','),
+      }, { type: 'submit' }, at + step * 20, rolls), null);
     }
+    if (step < 9) assert.equal(game.dino.run.questions.length, step + 2);
   }
   assert.equal(game.dino.run, null);
   assert.equal(game.dino.last.reason, 'completed');
   assert.equal(game.dino.last.completed, 10);
-  assert.ok(game.dino.last.score >= 10);
+  assert.equal(game.dino.last.base, 200);
+  assert.equal(game.dino.last.score, 300);
   assert.equal(monthlyProgress(game.rewards, at).available, game.dino.last.score);
   assert.ok(game.dino.last.draw?.id);
   assert.equal(allowance(game.dino, at).completes, 2);

@@ -37,3 +37,26 @@
 | 玩法事件转换 | [private/game-link.js](../private/game-link.js) 的 `mapRendererEvent` 和事件入队逻辑。 |
 | 存储列与唯一约束 | [private/schema.sql](../private/schema.sql) 的 `events`、`rounds`、`observation_assignments`、`dino_observation_seen`。 |
 | 接收、排重、查询和导出 | [private/store.js](../private/store.js) 的 `submitEvent` 和 `query`，以及 [private/server.js](../private/server.js) 的路由。 |
+
+## 账号页玩法证据
+
+以下口径适用于生成站点的账号 `/play/` 入口。仍使用字典版本 1 和既有可选字段。旧记录继续可读，旧版笔记的 `digit: 0` 表示候选未知。旧版凑十观察的 `active_ms` 曾按出题到提交的墙钟差值记录，跨候选比较时应按部署版本区分。
+
+| 游戏与事件 | 字段与采集口径 |
+| --- | --- |
+| 数独 `note_add` / `note_remove` | `details.cell` 为从零开始的格索引，`details.digit` 为本次实际增删的候选数。首笔在开局计次与存档的同一事务内写入。 |
+| 数独 `undo` / `edit` / `erase` / `note_remove` | `details.revision_of` 指向撤销的动作、修订时的上一格动作或被移除候选的增加事件。批量清空及撤销按格记录。需要引用而跨会话缺历史时，`outcome: missing` 且省略引用。 |
+| 数独 `feedback` | 「检查」显示结果后记录 `feedback: { status: shown, timing: after, type: correctness }`。 `outcome` 对应当前已填数字有误或全部正确，允许仍有空格。v14 开盘预览中的最后一次空盘检查可随实际开局写入，只有预览时无持久明细。数独没有主动提示，`hint.status` 为 `not_applicable`。 |
+| 数独 `end` / `pause` / `resume` | 完成行含 `end_reason: completed`、`details.board` 和 `response.values`，可按题库复核整盘。普通局全程可知且未检查时 `independent: true`，已知显示过检查则为 `false`，其余省略。观察局同页从开盘到完成且没有提示或检查时为 `true`。可继续的普通局离开或掉线记 `pause` 与 `outcome: interrupted`，回到可操作状态记 `resume`。 |
+| 凑十 `answer` | `response.values` 是实际选取的顺序，`details.combination` 按值排序，`signature` 是全桌卡牌的排序值。 `independent_combinations` 为本题累计找到的去序不同有效组合数，重复与错误提交均不会增加。普通局答题反馈记录实际显示，包括结算页的末题反馈。观察局只显示终局汇总时，末题的 `feedback.status` 为 `none`。 |
+
+主动用时只反映当前页面可操作的前台在线时间。用单调时钟累计，已知的浏览器失焦、页面隐藏、掉线及可确认的暂停不计入。跨文档恢复的原题或原局、提交时无法计量、无有效呈现或中断时，可选 `active_ms` 留空，LAN 查询显示 `null`。空值与有效的零毫秒含义不同。
+
+| 玩法 | `active_ms` 的计量范围 |
+| --- | --- |
+| 数独普通 | 首次实际改盘至完成，在完成行记录整盘累计值。 |
+| 数独观察 | 对话框开盘至同文档完成，在完成行记录整盘累计值。 |
+| 凑十普通与观察 | 每题实际显示卡牌至该次提交。同题重答保留从本题显示起累计的可用时间。 |
+| 送蛋 | 当前路线可走起至每一步提交，累计路线操作时间。隐藏路线模式的预览在可走前结束。 |
+| 昆虫红绿灯 | 实际信号至有效窗口结束的累计可用时间，以窗口长度为上限。单独的 `reaction_ms` 仍只用于正式观察中实际点击的有效 go 机会。 |
+| 数字小侦探 | 当前题显示至提交答案的可用时间。 |

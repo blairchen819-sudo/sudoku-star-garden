@@ -1,0 +1,13 @@
+Testing webkit with origin unavailable (Sites 307)
+PASS real HTTP GET /index.html → 307 Location: /; GET / → 200 lobby
+PASS webkit egg-delivery · reload, offline reload, lobby reentry, cross-tab ownership, timeout
+PASS webkit insect-light · reload, offline reload, lobby reentry, cross-tab ownership, timeout
+PASS webkit number-detective · reload, offline reload, lobby reentry, cross-tab ownership, timeout
+PASS webkit sudoku · offline reload, lobby reentry, exact saved state, one completion credit
+PASS webkit dino · offline reload, lobby reentry, exact saved state, one completion credit
+PASS webkit · 103 cached assets keyed by /, no redirected prefetch, no cross-origin or Supabase endpoints
+PASS webkit · rejects non-200 lobby and discards incomplete cache
+PASS webkit · rejects incorrect lobby MIME and discards incomplete cache
+PASS webkit · rejects missing lobby marker and discards incomplete cache
+PASS webkit · rejects redirected static asset and discards incomplete cache
+PASS webkit · private endpoint 503, no app calls to private routes, credential-free allowlist, cold offline unavailable

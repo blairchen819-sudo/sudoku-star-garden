@@ -1,0 +1,58 @@
+
+> private:test:postgres
+> node scripts/private-postgres-check.mjs
+
+The files belonging to this database system will be owned by user "ericmr".
+This user must also own the server process.
+
+The database cluster will be initialized with locale "C".
+The default text search configuration will be set to "english".
+
+Data page checksums are disabled.
+
+creating directory /var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-GE9Cmq/data ... ok
+creating subdirectories ... ok
+selecting dynamic shared memory implementation ... posix
+selecting default max_connections ... 100
+selecting default shared_buffers ... 128MB
+selecting default time zone ... Asia/Shanghai
+creating configuration files ... ok
+running bootstrap script ... ok
+performing post-bootstrap initialization ... ok
+syncing data to disk ... ok
+
+Success. You can now start the database server using:
+
+    '/opt/homebrew/opt/postgresql@16/bin/pg_ctl' -D /var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-GE9Cmq/data -l logfile start
+
+Generating a 2048 bit RSA private key
+........................................+++++
+....................................+++++
+writing new private key to '/var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-GE9Cmq/key.pem'
+-----
+waiting for server to start.... done
+server started
+(node:14930) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+Migrations and role ACLs passed in real PostgreSQL protocol over TLSv1.3
+Public role isolation, legacy denial and LAN Host/Origin passed
+chromium v12 discarded preview during lobby
+chromium v12 discarded preview during refresh
+chromium v12 discarded preview during account-switch
+chromium v12 Sudoku first-move reservation race passed
+webkit v12 discarded preview during lobby
+webkit v12 discarded preview during refresh
+webkit v12 discarded preview during account-switch
+webkit v12 Sudoku first-move reservation race passed
+chromium board-first-edit discarded preview during lobby
+chromium board-first-edit discarded preview during refresh
+chromium board-first-edit discarded preview during account-switch
+chromium board-first-edit Sudoku first-move reservation race passed
+webkit board-first-edit discarded preview during lobby
+webkit board-first-edit discarded preview during refresh
+webkit board-first-edit discarded preview during account-switch
+webkit board-first-edit Sudoku first-move reservation race passed
+Synthetic dictionary ordering, Shanghai rollover, export and event deduplication passed
+waiting for server to shut down.... done
+server stopped
+Removed disposable PostgreSQL cluster and all synthetic schemas
