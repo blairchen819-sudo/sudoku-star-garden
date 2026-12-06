@@ -143,6 +143,30 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     return { ...grant, account: true, collect: collectionEnabled && Boolean(profile.consent) };
   }));
 
+  // Normal Dino rounds counted by quota() that ended without finishing ten questions, by an end event
+  // or the account save. An ended account round can no longer settle, so releasing it cannot add rewards.
+  const releasedDino = flow(function* releasedDino(profile, day) {
+    const counted = new Set((yield all(`SELECT round_id FROM rounds WHERE profile_id = ? AND game = 'dino-ten'
+        AND start_shanghai_date = ? AND mode NOT IN ('teaching', 'observation')
+      UNION SELECT p.round_id FROM play_rounds p WHERE p.profile_id = ? AND p.game = 'dino-ten' AND p.day = ?
+        AND NOT EXISTS (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`,
+    profile, day, profile, day)).map(row => row.round_id));
+    if (!counted.size) return 0;
+    const reasons = new Map();
+    const note = (roundId, reason) => {
+      if (counted.has(roundId) && reason && reasons.get(roundId) !== 'completed') reasons.set(roundId, reason);
+    };
+    for (const row of yield all(`SELECT e.round_id, e.end_reason FROM events e JOIN rounds r
+        ON r.profile_id = e.profile_id AND r.round_id = e.round_id
+      WHERE r.profile_id = ? AND r.game = 'dino-ten' AND r.start_shanghai_date = ? AND e.event_type = 'end'`,
+    profile, day)) note(row.round_id, row.end_reason);
+    const saved = yield get('SELECT snapshot FROM play_state WHERE profile_id = ?', profile);
+    for (const row of saved ? JSON.parse(saved.snapshot).protection.rounds : []) {
+      if (row.game === 'dino-ten' && row.mode !== 'observation') note('ui-' + row.round_id.replaceAll(':', '-'), row.end_reason);
+    }
+    return [...reasons.values()].filter(reason => reason !== 'completed' && reason !== 'legacy').length;
+  });
+
   const quota = flow(function* quota(profile, game, day) {
     const settings = (yield get('SELECT daily_limit, observation_limit, paused FROM game_limits WHERE profile_id = ? AND game = ?',
       profile, game)) ?? { daily_limit: DAILY_LIMIT, observation_limit: OBSERVATION_LIMIT, paused: 0 };
@@ -154,7 +178,8 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     const extra = (yield get(`SELECT COUNT(*) AS count FROM play_rounds p
       WHERE p.profile_id = ? AND p.game = ? AND p.day = ? AND NOT EXISTS
         (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`, profile, game, day)).count;
-    const total = Math.max(0, settings.daily_limit - counts.total - reserved - extra);
+    const released = game === 'dino-ten' ? (yield releasedDino(profile, day)) : 0;
+    const total = Math.max(0, settings.daily_limit - counts.total - reserved - extra + released);
     return { ...settings, paused: Boolean(settings.paused), remaining: {
       total, observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
     } };

@@ -172,7 +172,8 @@ try {
   assert.deepEqual(timedEvents.map(row => row.event_type), ['start', 'present', 'answer', 'end']);
   assert.equal(timedEvents.at(-1).end_reason, 'timeout');
   const limitsAfter = (await api(one, '/game/limits', 'GET', undefined, grantA.token)).body.games['dino-ten'].remaining.total;
-  console.log(`PASS account · 20 s timeout ends the round as time with a timeout end event; no points or card; parent start limit ${limitsBefore} → ${limitsAfter} (counts starts, unchanged rule)`);
+  assert.equal(limitsAfter, limitsBefore - 1);
+  console.log(`PASS account · 20 s timeout ends the round as time with a timeout end event; no points or card; protective starts ${limitsBefore} → ${limitsAfter} (only the completed round spends one)`);
   await a.screenshot({ path: new URL('account-timeout.png', evidence).pathname });
   assert.deepEqual(problems, []);
   await writeFile(new URL('summary.json', evidence), JSON.stringify({

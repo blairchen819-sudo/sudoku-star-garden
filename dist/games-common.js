@@ -23,8 +23,15 @@ export function shanghaiDate(time = Date.now()) {
   return new Date(time + 8 * 3600000).toISOString().slice(0, 10);
 }
 
+// A normal Dino round spends a protective start only while open or once all ten questions are done,
+// so a timeout or early end leaves the start for a retry. Observation and the other games count every start.
+export function chargesStart(round) {
+  return !(round.game === 'dino-ten' && round.mode !== 'observation' && round.end_reason &&
+    round.end_reason !== 'completed' && round.end_reason !== 'legacy');
+}
+
 export function allowance(rounds, { game, mode, date, dailyLimit = DAILY_LIMIT, paused = false }) {
-  const today = rounds.filter(round => round.game === game && round.started_shanghai_date === date);
+  const today = rounds.filter(round => round.game === game && round.started_shanghai_date === date && chargesStart(round));
   const total = Math.max(0, dailyLimit - today.length);
   const observation = Math.max(0, OBSERVATION_LIMIT - today.filter(round => round.mode === 'observation').length);
   return paused ? 0 : mode === 'observation' ? Math.min(total, observation) : total;

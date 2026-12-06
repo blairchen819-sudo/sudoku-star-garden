@@ -460,11 +460,12 @@ async function launch(status) {
     await attachSaved(saved);
   }
 
+  const { chargesStart } = await import('/play/games-common.js');
   function importedStarts(game) {
     if (!saved?.protection?.rounds.some(row => row.imported_play)) return 0;
     const day = shanghaiDate(new Date().toISOString());
     return saved.protection.rounds.filter(row => row.imported_play && row.game === game &&
-      row.started_shanghai_date === day).length;
+      row.started_shanghai_date === day && chargesStart(row)).length;
   }
 
   globalThis.syntheticGame = {
@@ -502,6 +503,19 @@ async function launch(status) {
         ? (mode === 'observation' ? row?.remaining.observation : row?.remaining.total) : 0;
       const available = Math.max(0, (offline ? held : held + (online ?? 0)) - importedStarts(game));
       return { ...row, paused: closed() || Boolean(paused[game]), available };
+    },
+    // Deliver ended rounds before reading limits, so a released start is visible to the next start check.
+    async refreshQuota() {
+      if (closed() || offline) return;
+      try {
+        if (queue.pending() && (await queue.flush()).revoked) {
+          revoke();
+          return;
+        }
+        await accountSync?.sync();
+        await readingLimits?.catch(() => {});
+        await refreshLimits();
+      } catch { /* Keep the last confirmed quota; the server still checks the start. */ }
     },
     hasReservation: id => pendingStarts.has(id),
     consumeReservation: id => pendingStarts.delete(id),

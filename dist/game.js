@@ -1023,6 +1023,9 @@ async function updateFamily(change, { checkpoint = true } = {}) {
         return '这台浏览器暂时无法保存，请稍后再试。';
       }
       if (privateGame) tracePrivateDino(previous.dino, next.dino);
+      if (privateGame && priorDino && !next.dino.run && next.dino.last?.reason !== 'completed') {
+        void privateGame.refreshQuota?.().then(() => lobbyView?.refresh());
+      }
       if (next.dino.run?.observationEvents) next.dino.run.observationEvents = [];
       if (next.dino.last?.observationEvents) delete next.dino.last.observationEvents;
       if (JSON.stringify(next.rewards) !== JSON.stringify(previous.rewards)) refreshRewards();
@@ -1115,6 +1118,7 @@ async function updatePrivateDino(change, options) {
   const question = run?.questions.at(-1);
   const signature = plan && [...question.cards].sort((a, b) => a - b).join('+');
   if (!original) {
+    await privateGame.refreshQuota?.();
     const blocked = startMessage(game, 'dino-ten', now, plan?.mode);
     if (blocked) return blocked;
     const error = await privateGame.reserve(run.id, 'dino-ten', {
