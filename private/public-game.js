@@ -15,10 +15,14 @@ const parentRoutes = [
   ['POST', /^\/api\/profiles\/([\w.-]+)\/account-session$/, 'parent', null],
 ];
 const grantPattern = /^[a-f0-9]{64}$/;
+// Browsers send these POSTs without a body or Content-Type; hosted Deno still
+// exposes an empty stream. Every other route keeps requiring JSON.
+const bodyless = /^\/(?:profiles\/[\w.-]+\/account-session|game\/check|game\/rounds\/[\w.-]+\/attach)$/;
 
-async function readBody(request, max) {
+async function readBody(request, max, emptyAllowed = false) {
   if (!['POST', 'PUT'].includes(request.method) || !request.body) return null;
-  requireThat(request.headers.get('content-type')?.split(';')[0] === 'application/json', 'expected_json', 415);
+  const json = request.headers.get('content-type')?.split(';')[0] === 'application/json';
+  requireThat(json || emptyAllowed, 'expected_json', 415);
   const reader = request.body.getReader();
   const decoder = new TextDecoder();
   let size = 0;
@@ -33,7 +37,9 @@ async function readBody(request, max) {
     }
     raw += decoder.decode(value, { stream: true });
   }
-  try { return size ? JSON.parse(raw + decoder.decode()) : null; }
+  if (!size) return null;
+  requireThat(json, 'expected_json', 415);
+  try { return JSON.parse(raw + decoder.decode()); }
   catch { throw new RequestError(400, 'invalid_json'); }
 }
 
@@ -82,7 +88,7 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       if (role === 'parent') {
         const user = await identity(bearer(request.headers.get('authorization')));
         requireThat(!request.headers.has('x-sudoku-game-grant'), 'wrong_role', 403);
-        const body = await readBody(request, path.endsWith('/play-import') ? 5_000_000 : 65536);
+        const body = await readBody(request, path.endsWith('/play-import') ? 5_000_000 : 65536, bodyless.test(path));
         return reply(await usingParentStore(clock, async (store, sql) => {
           const session = await sql.get('SELECT family_id FROM public_parent_accounts WHERE user_id = ?', user);
           requireThat(session, 'family_not_assigned', 403);
@@ -94,7 +100,7 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       }
       const grant = request.headers.get('x-sudoku-game-grant') ?? '';
       requireThat(grantPattern.test(grant), 'unauthenticated', 401);
-      let body = await readBody(request, path === '/game/play-state' ? 5_000_000 : 65536);
+      let body = await readBody(request, path === '/game/play-state' ? 5_000_000 : 65536, bodyless.test(path));
       return reply(await usingStore(clock, async (store, sql) => {
         const session = await store.auth(grant, 'game');
         const parentPlay = session.account && await sql.get('SELECT 1 FROM active_parent_play_sessions WHERE token_hash = ?',

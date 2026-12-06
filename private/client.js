@@ -177,7 +177,7 @@ export function createGameQueue({ request, storage, scope, expiresAt, profile, e
     let sent = 0;
     try {
       discardExpiredRounds();
-      await request('/game/check', 'POST');
+      await request('/game/check', 'POST', {});
       while (!closed()) {
         discardExpiredRounds();
         let batch = entries().slice(0, 10);

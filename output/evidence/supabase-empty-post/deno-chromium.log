@@ -1,0 +1,21 @@
+== 修复前 HEAD 5095c34 private/public-game.js（Deno 2.9.2，Chromium 无头）
+415  旧缓存家长页：无正文签票 {"error":"expected_json"}
+200  新家长页：JSON {} 签票 {"token":"7064b61f22cf1558265d2310d014e766f0095626ab43e8b719
+401  匿名无正文签票 {"error":"unauthenticated"}
+415  跨户无正文签票 {"error":"expected_json"}
+415  旧缓存游戏页：无正文 check {"error":"expected_json"}
+415  旧缓存游戏页：无正文 attach {"error":"expected_json"}
+415  需正文路由 parent-play 无正文 {"error":"expected_json"}
+415  需正文路由 play-state 非 JSON {"error":"expected_json"}
+0    Deno 收到的 POST 形状 [{"path":"/family/profiles/known-synthetic-profile/account-session","bodyStream":true,"contentType":null,"contentLength":"0"}]
+
+== 修复后 工作区 private/public-game.js
+200  旧缓存家长页：无正文签票 {"token":"be23f711b36439055eb4409f6bc786e88a430c6f5fb9c97a38
+200  新家长页：JSON {} 签票 {"token":"6ec21075c43267fe84985cc331247d41a433d2d19d14f925de
+401  匿名无正文签票 {"error":"unauthenticated"}
+404  跨户无正文签票 {"error":"profile_not_found"}
+200  旧缓存游戏页：无正文 check {"authorized":true}
+200  旧缓存游戏页：无正文 attach {"collect":false}
+415  需正文路由 parent-play 无正文 {"error":"expected_json"}
+415  需正文路由 play-state 非 JSON {"error":"expected_json"}
+0    Deno 收到的 POST 形状 [{"path":"/family/profiles/known-synthetic-profile/account-session","bodyStream":true,"contentType":null,"contentLength":"0"}]

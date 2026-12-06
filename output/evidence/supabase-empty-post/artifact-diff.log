@@ -1,0 +1,73 @@
+合成配置 {url: https://synthetic-ref.supabase.co, key: sb_publishable_synthetic_key}，静态源为仓库 dist/（与 e03640d 逐字节一致）。
+修复前 = HEAD 5095c34 临时工作树生成；修复后 = 本候选生成。
+
+== 站点
+Files site-before/client.js and site-after/client.js differ
+Files site-before/game-link.js and site-after/game-link.js differ
+Files site-before/play/offline-worker.js and site-after/play/offline-worker.js differ
+Files site-before/portal.js and site-after/portal.js differ
+
+== Edge 生成层 supabase/functions/_generated
+Files /tmp/emptypost/head/supabase/functions/_generated/private/public-game.js and supabase/functions/_generated/private/public-game.js differ
+
+== 站点 JS 差异
+--- site-before/portal.js	2026-12-06 17:25:58
++++ site-after/portal.js	2026-12-06 17:26:06
+@@ -288,7 +288,7 @@
+     if (!policy.publicParent && previous?.account && previous.profile === profile.id && !localGrantClosed(localStorage, previous) &&
+       Date.parse(previous.expires_at) > Date.now()) {
+       try {
+-        await privateApi({ token: previous.token })('/game/check', 'POST');
++        await privateApi({ token: previous.token })('/game/check', 'POST', {});
+         location.assign('/play/');
+         return;
+       } catch (error) {
+@@ -296,7 +296,8 @@
+       }
+     }
+     clearCurrentGrant(!policy.publicParent);
+-    const grant = await parent(path() + '/account-session', 'POST');
++    $('status').textContent = '正在进入家庭游戏…';
++    const grant = await parent(path() + '/account-session', 'POST', {});
+     if (policy.publicParent) clearProfileQueues(localStorage, grant.profile, grant);
+     sessionStorage.setItem(grantKey, JSON.stringify(grant));
+     location.assign('/play/');
+--- site-before/client.js	2026-12-06 17:26:00
++++ site-after/client.js	2026-12-06 17:26:08
+@@ -177,7 +177,7 @@
+     let sent = 0;
+     try {
+       discardExpiredRounds();
+-      await request('/game/check', 'POST');
++      await request('/game/check', 'POST', {});
+       while (!closed()) {
+         discardExpiredRounds();
+         let batch = entries().slice(0, 10);
+--- site-before/game-link.js	2026-12-06 17:26:00
++++ site-after/game-link.js	2026-12-06 17:26:08
+@@ -210,7 +210,7 @@
+       if (grant.account) {
+         for (const id of new Set(events.map(event => event.round_id))) {
+           try {
+-            const attached = await request('/game/rounds/' + id + '/attach', 'POST');
++            const attached = await request('/game/rounds/' + id + '/attach', 'POST', {});
+             if (attached.collect === false) discardRound(id);
+           } catch (error) {
+             if (error.status !== 404) throw error;
+@@ -450,7 +450,7 @@
+     if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id)).map(async row => {
+       try {
+         const roundId = 'ui-' + row.round_id.replaceAll(':', '-');
+-        const result = await request('/game/rounds/' + roundId + '/attach', 'POST');
++        const result = await request('/game/rounds/' + roundId + '/attach', 'POST', {});
+         remember(row.round_id, result, { plan: row.plan ?? row.observation_plan, item: row.item_ids?.[0] ?? row.observation_plan?.item,
+           bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : 'dino-v10' });
+       } catch (error) {
+--- site-before/play/offline-worker.js	2026-12-06 17:26:02
++++ site-after/play/offline-worker.js	2026-12-06 17:26:09
+@@ -1,4 +1,4 @@
+-const OFFLINE_MANIFEST = {"version":"978c6191d421a988b7ddd94276bec5835cf7854bd017d43e33bf073eec12d17a","paths":["/play/","/family-config.js","/family-play.js","/client.js","/events.js","/game-link.js","/account-sync.js","/sudoku-observation.js","/public-game-login.js","/play/account-evidence.js","/play/style.css","/play/game.js","/play/games-common.js","/play/lobby-host.js","/play/family.js","/play/progress.js","/play/puzzles.js","/play/library.js","/play/rewards.js","/play/reward-view.js","/play/dino.js","/play/dino-view.js","/play/dino-album.js","/play/egg-delivery.js","/play/egg-delivery-view.js","/play/insect-light.js","/play/insect-light-view.js","/play/number-detective.js","/play/number-detective-view.js","/play/library/manifest.js","/play/library/membership.js","/play/library/membership6-new.js","/play/library/warmup.js","/play/library/easy.js","/play/library/medium.js","/play/library/hard.js","/play/library/easy6.js","/play/library/medium6.js","/play/library/hard6.js","/play/library/easy6-new.js","/play/library/medium6-new.js","/play/library/hard6-new.js","/play/library/dino-two.js","/play/library/dino-three.js","/play/library/dino-wide.js","/play/library/dino-two-ext.js","/play/library/dino-three-ext.js","/play/library/dino-two-observe.js","/play/library/dino-three-observe.js","/play/library/egg-routes.js","/play/library/insect-sequences.js","/play/library/detective-questions.js"]};
++const OFFLINE_MANIFEST = {"version":"cdf0ee4df77b700963ddb3a872144641aa19b7bc16b6f152ff764035c6e82dc4","paths":["/play/","/family-config.js","/family-play.js","/client.js","/events.js","/game-link.js","/account-sync.js","/sudoku-observation.js","/public-game-login.js","/play/account-evidence.js","/play/style.css","/play/game.js","/play/games-common.js","/play/lobby-host.js","/play/family.js","/play/progress.js","/play/puzzles.js","/play/library.js","/play/rewards.js","/play/reward-view.js","/play/dino.js","/play/dino-view.js","/play/dino-album.js","/play/egg-delivery.js","/play/egg-delivery-view.js","/play/insect-light.js","/play/insect-light-view.js","/play/number-detective.js","/play/number-detective-view.js","/play/library/manifest.js","/play/library/membership.js","/play/library/membership6-new.js","/play/library/warmup.js","/play/library/easy.js","/play/library/medium.js","/play/library/hard.js","/play/library/easy6.js","/play/library/medium6.js","/play/library/hard6.js","/play/library/easy6-new.js","/play/library/medium6-new.js","/play/library/hard6-new.js","/play/library/dino-two.js","/play/library/dino-three.js","/play/library/dino-wide.js","/play/library/dino-two-ext.js","/play/library/dino-three-ext.js","/play/library/dino-two-observe.js","/play/library/dino-three-observe.js","/play/library/egg-routes.js","/play/library/insect-sequences.js","/play/library/detective-questions.js"]};
+ // The server injects the content version and exact static manifest.
+ const { version, paths } = OFFLINE_MANIFEST;
+ const prefix = 'star-garden-private-shell:';

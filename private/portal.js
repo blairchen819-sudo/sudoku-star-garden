@@ -288,7 +288,7 @@ $('launch').onclick = run(async () => {
     if (!policy.publicParent && previous?.account && previous.profile === profile.id && !localGrantClosed(localStorage, previous) &&
       Date.parse(previous.expires_at) > Date.now()) {
       try {
-        await privateApi({ token: previous.token })('/game/check', 'POST');
+        await privateApi({ token: previous.token })('/game/check', 'POST', {});
         location.assign('/play/');
         return;
       } catch (error) {
@@ -296,7 +296,8 @@ $('launch').onclick = run(async () => {
       }
     }
     clearCurrentGrant(!policy.publicParent);
-    const grant = await parent(path() + '/account-session', 'POST');
+    $('status').textContent = '正在进入家庭游戏…';
+    const grant = await parent(path() + '/account-session', 'POST', {});
     if (policy.publicParent) clearProfileQueues(localStorage, grant.profile, grant);
     sessionStorage.setItem(grantKey, JSON.stringify(grant));
     location.assign('/play/');
