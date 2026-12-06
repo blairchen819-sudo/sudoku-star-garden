@@ -28,7 +28,7 @@
 
 账户模式开局向服务器预约的时长改为 `10 × 20 秒 = 200 秒`，在服务器 600 秒上限之内。本地整局上限与服务器截止时间取较小值，当前题截止时间不超过整局上限。
 
-自动进题时，`present` 和 `answer` 事件都照常发出。原来的事件追踪只在点「下一题」时补发上一题的作答事件，自动进题会漏掉第二组答案，现已修正。第 10 题第二组答对后会写入局记录，再结算。
+自动进题时，`present` 和 `answer` 事件都照常发出。基线的 `tracePrivateDino` 在作答时发出 `answer`，不靠「下一题」按钮补发；但它要求提交后题数不变（`run.questions.length === prior.questions.length`）才补发。自动进题会在同一次写入里加一题，因此第二组答案会被漏掉。现改为判断「上一题的题号对应的题仍是同一题且已被清空选择」，自动进题也能补发。第 10 题第二组答对后会写入局记录，再结算。
 
 账户叠加脚本在本机合成私库上验证：两台设备接力完成一局，服务器记录 1 个 `start`、10 个 `present`、20 个正确的 `answer`、1 个 `end(completed)`，预约时长 200 秒，结算一次 300 分、一张卡。另开一局只答一组后超时，服务器记录局结束原因为 `time`，事件为 `start, present, answer, end(timeout)`，积分与相册不变。
 
@@ -59,3 +59,14 @@ node scripts/public-offline-browser.mjs
 | 公共离线缓存 `scripts/public-offline-browser.mjs` | 缓存名升至 `star-garden-offline-v7`；脚本中的恐龙完成流程改为每题两组、自动进题。Chromium 与 `--sites-307` 全部通过；WebKit（`PUBLIC_OFFLINE_BROWSER=webkit`）3 次中 2 次全过，另 1 次卡在新游戏的「已继续上一局。」提示 |
 
 基线既有现象：Chromium 下离线缓存预取 `media/dino/*.webp` 会触发 `connect-src 'none'` 的 CSP 提示。在未改动的基线上 3 次复现 3 次，记为 `baselineNotes`，不是本次改动引入的。WebKit 截图时 Playwright 注入样式会触发 `style-src` 提示，关闭截图后为 0 条，记为 `toolNotes`。WebKit 公共离线脚本在新游戏段等待「已继续上一局。」偶发超时，未改动的基线 2 次中也有 1 次同样失败，与恐龙改动无关。
+
+## 复盘后的修正
+
+独立只读复盘（Claude Code，实际模型 `ccs-claude-qianwenai--deepseek-v4.1-flash-1017`，报告 `output/dino-question-timer/review-claude-code.md`）结论为通过，无阻塞发现。依据复盘建议做了以下修正：
+
+- 上文「事件追踪」一段重写为准确机制：基线在提交作答时发 `answer`，但要求题数不变才补发，自动进题因此漏掉第二组。
+- `scripts/lobby-browser-check.mjs`（WebKit）与 `scripts/dino-wide-browser-check.mjs`（Chromium，8 档观察与扩展库）改为每题两组、自动进题；观察仍为一组后点下一题。两者均已在本地重跑通过。
+- 以下旧脚本仍按「答一组后点下一题」编写，本次未改、未跑，不在 `npm` 脚本中，不作为本单验证依据，后续单独处理：
+  - `scripts/dino-voice-rules-browser-check.mjs`：在基线（`6240dd6`）上即已失败（竖屏 `#choose-dino` 不可见），改动前即为过时脚本。
+  - `scripts/private-fix-browser.mjs`、`scripts/private-offline-resume-browser.mjs`：仍点击 `#dino-next` 作为旧流程。
+  - `scripts/dino-browser-check.mjs`：`README.md` 中列出，本次改动前即已过时。

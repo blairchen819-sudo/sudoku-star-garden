@@ -18,6 +18,20 @@ function chooseCards(cards, count, indices = [], start = 0) {
   return null;
 }
 
+function chooseTwo(cards, count) {
+  const found = new Map();
+  (function walk(start, picked) {
+    if (picked.length === count) {
+      const values = picked.map(i => cards[i]);
+      const key = [...values].sort((a, b) => a - b).join('+');
+      if (values.reduce((sum, value) => sum + value, 0) === 10 && !found.has(key)) found.set(key, picked);
+      return;
+    }
+    for (let index = start; index < cards.length; index++) walk(index + 1, [...picked, index]);
+  })(0, []);
+  return [...found.values()];
+}
+
 try {
   const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
   const page = await context.newPage();
@@ -70,11 +84,15 @@ try {
       await buttons.nth(5).waitFor();
       const cards = (await buttons.allTextContents()).map(Number);
       assert.equal(cards.length, 6);
-      const indices = chooseCards(cards, count);
-      assert.ok(indices);
-      for (const index of indices) await buttons.nth(index).click();
+      // Two distinct combinations per question; the second one auto-advances.
+      const [first, second] = chooseTwo(cards, count);
+      assert.ok(first && second);
+      for (const index of first) await buttons.nth(index).click();
       await byId('dino-submit').click();
-      if (question < 10) await byId('dino-next').click();
+      await page.locator('#dino-position').getByText('本题已找到 1 / 2 组').waitFor();
+      for (const index of second) await buttons.nth(index).click();
+      await byId('dino-submit').click();
+      if (question < 10) await page.locator('#dino-position').getByText(`第 ${question + 1} 题`).waitFor();
     }
     await byId('dino-' + difficulty).waitFor();
     const result = (await load()).dino.last;
