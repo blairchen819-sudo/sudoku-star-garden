@@ -291,7 +291,7 @@ async function run() {
       window.blockProbes = true;
       window.delayedProbes = 0;
       navigator.serviceWorker.addEventListener('message', event => {
-        if (event.data !== 'public-star-v14-client' || !window.blockProbes) return;
+        if (event.data !== 'public-star-v15-client' || !window.blockProbes) return;
         window.delayedProbes++;
         const deadline = performance.now() + 875;
         while (performance.now() < deadline) { /* exceed the client handshake timeout */ }
