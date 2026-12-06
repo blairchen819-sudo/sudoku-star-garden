@@ -1,6 +1,6 @@
 # 家长私库本机开发说明
 
-使用 Node.js 22.13+。SQLite 由 Node 内置模块提供。启动命令会创建持久数据库，在空库中一次性载入合成数据，并监听 [http://127.0.0.1:4785/](http://127.0.0.1:4785/)。
+使用 Node.js 22.13+。本页是 SQLite 本机合成开发流程。家庭联网部署见 [Supabase 家庭账号](account-sync.md)。SQLite 由 Node 内置模块提供。以下启动命令会创建持久数据库，在空库中一次性载入合成数据，并监听回环端口 4785。
 
 ```sh
 npm run private:dev
@@ -37,7 +37,7 @@ npm run private:dev
 
 ## 开发留存与验收
 
-- 活动局和事件在局开始后 14 日清理。清理在启动、API 调用和运行中每小时执行，删除档案时立即级联删除。数据库启用 SQLite `secure_delete`。
+- 合成模式默认保留活动局和事件 14 日。正式模式留存配置见[留存与删除](retention-and-handoff.md)。清理在启动、API 调用和运行中每小时执行，删除档案时立即级联删除。数据库启用 SQLite `secure_delete`。
 - 游戏队列条目最多保留至原游戏授权到期；打开队列并访问它时清理过期条目。关闭或删除后，服务端永久阻断旧授权并使回放在发送事件前发现撤回。完全断网的浏览器没有远程擦除机制。
 - 本机开发服务不创建备份或快照，备份留存为零。意外丢失时以新的空合成库重建样例，旧数据文件不作为恢复输入。手工下载的导出由导出人管理。时间保留与清理方案属于合成开发环境。
 - 运行 `npm test` 或 `npm run private:test`。已安装 Playwright 和 Chromium 时运行 `node scripts/private-browser-check.mjs`。验收证据在 `output/evidence/private-store/`。

@@ -1,27 +1,20 @@
-# 私库联接与同版对照验收
+# SQLite 家庭私库合成复验
 
-工单 W2-261205-90A1E8F3 · EDU-GAMES-1205-02。
+> 本页记录旧方案。当前入口和部署见 [Supabase 家庭账号](account-sync.md)。
 
-[本机家长入口](http://127.0.0.1:4785/) · [合成家庭甲、乙账号](../output/evidence/private-store/roles.md) · [对照数据](../output/evidence/closeout/comparison.json)
-
-| 已完成 | 未完成及原因 | 阻塞 | 需要谁做什么 |
-| --- | --- | --- | --- |
-| 从家长登录、开启同意并发会话，到五款游戏写入私库。能读回数独填数和撤销、凑十答题、送蛋移动、昆虫有效试次和小侦探作答。私有入口沿用同源 Bearer 鉴权，游戏会话与家长读权限分开。 | 凑十沿用 V10 题库。 | 观察池选项仍待 Peter 决定。 | Peter 选定后由 PM 排期。 |
-| 三新玩法从渲染器输出结构化事件。送蛋保留期望与实际方向，昆虫区分有效机会和中断，数字小侦探保留题型、目标、选择和数轴误差。送蛋刷新后保留中断和额度，观察第二次及总第四次开局获 409。 | 三新玩法刷新后没有局内位置恢复。已经预留的局结束为中断，已记载的事件保留，额度仍占用。 | 开发走查可验收中断语义。 | Peter 走查刷新后中断及占额。 |
-| 家长网页查询按上海日起止、游戏和类别筛选，支持分页与 JSON 下载。两合成家庭有两日留样，另以两个上海日实际操作；离线撤销恢复后只写入一次。未认证查询获 401，跨家庭查询和导出获 404，无同意时发会话获 403。删除乙后原档案不可查，甲的流水仍可查。 | 开发证据使用回环服务和合成数据。 | 本机走查无阻塞。 | Peter 使用两组账号走查家长视角。 |
-| 积分流水按 GAME_NAMES 显示，旧 dino 流水保留「恐龙凑十」。浏览器合成旧档余额 650 分，加三项新玩法积分后 680 分，迁移后仍为 680 分。公开入口无私库请求。 | 同版提交和发布由 PM 统一执行。 | 开发验证无阻塞。 | PM 汇总本版并完成发布验收。 |
-
-风险评估：无实质性风险。
-
-## 本机复验
-
-用 Node.js 22.13+ 运行 `npm run private:dev`，打开本机家长入口。服务自动创建合成库。家长登录后先同意采集，再发游戏会话进入五入口大厅。完成操作后，从游戏页顶部返回家长私库并重新登录，按上海日和游戏查询。撤回同意或删除会使发出的游戏令牌失效，同一开发会话重新联网或刷新后会重送待送事件。
+工单 W2-261205-90A1E8F3，候选基线 `e03640d7f1f968ca7aeab5ee81619082afdf2034`。本批证据写入 `output/evidence/lan-delivery/`。命令均使用合成家庭、独立服务和无头浏览器。
 
 ```sh
 npm test
-node scripts/private-closeout-browser.mjs
-node scripts/lobby-browser-check.mjs
-node scripts/new-games-browser-check.mjs
+PRIVATE_CLOSEOUT_OUTPUT=../output/evidence/lan-delivery/closeout/ node scripts/private-closeout-browser.mjs
+for engine in chromium webkit; do
+  PRIVATE_ACCOUNT_PRODUCTION=1 PRIVATE_ACCOUNT_OUTPUT=../output/evidence/lan-delivery/account/ node scripts/account-sync-browser.mjs "$engine" || break
+done
+PRIVATE_AWAY_OUTPUT=../output/evidence/lan-delivery/paired/ node scripts/private-away-browser.mjs chromium webkit
+PRIVATE_OFFLINE_OUTPUT=../output/evidence/lan-delivery/legacy-resume/ node scripts/private-offline-resume-browser.mjs chromium webkit
+PRIVATE_TEST_LAN_HOST="$TEST_ASSIGNED_PRIVATE_IPV4" node scripts/private-lan-delivery-check.mjs e03640d7f1f968ca7aeab5ee81619082afdf2034
 ```
 
-无头脚本需要 Playwright、Chromium 和 WebKit。可用 `PLAYWRIGHT_MODULE` 指定已安装模块，用 `PRIVATE_CHROMIUM` 指定 Chromium 可执行文件。对照脚本使用内存库与固定上海日，自行建两户合成家庭，将 JSON 写到 `output/evidence/closeout/`。该目录也保存测试与浏览器日志。
+安装 Playwright 的 Chromium 和 WebKit 后可运行。使用系统已有依赖时，可通过 `PLAYWRIGHT_MODULE` 提供模块路径；OpenSSL 需要支持 `req -addext`，可通过 `OPENSSL_BIN` 指定。生命周期脚本可以省略 `PRIVATE_TEST_LAN_HOST` 仅测回环，此时不覆盖 off-subnet。临时证书只限测试进程和浏览器上下文。数据库目录在操作系统临时路径下，程序回滚另解包 Git 基线源码，测试完成后移除临时目录。
+
+账号路线在在线登记普通局后断网续玩，返家保持同一事件 ID；查看 `account/`。旧式设备路线在家先领取额度，停掉私库监听后在外新开普通局，返家补送并清除过期条目；查看 `paired/`。旧式原标签续局和成功入库但未收到回执的证明位于 `legacy-resume/`。正式启用、两台家庭设备的信任和独立外网验证见[家庭部署手册](home-private-lan.md)。

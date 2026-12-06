@@ -3,7 +3,6 @@ import { createServer as createHttpsServer } from 'node:https';
 import { readFileSync, readFile } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { BlockList, isIPv4 } from 'node:net';
-import { networkInterfaces } from 'node:os';
 import { RequestError, requireThat } from './events.js';
 import { flow } from './sql-flow.js';
 import { playAssets } from './play-assets.js';
@@ -68,22 +67,8 @@ async function readBody(req, maxBytes) {
 
 export function privateListener(host = '127.0.0.1') {
   const peers = new BlockList();
-  if (host === '127.0.0.1') {
-    peers.addAddress(host);
-    return peers;
-  }
-  const octets = host.split('.').map(Number);
-  const [a, b] = octets;
-  const privateBits = a === 10 ? 8 : a === 172 && b >= 16 && b <= 31 ? 12 : a === 192 && b === 168 ? 16 : 0;
-  const address = Object.values(networkInterfaces()).flat().find(entry => entry.address === host && !entry.internal);
-  if (!isIPv4(host) || !privateBits || !address?.cidr) throw new Error('Bind to 127.0.0.1 or an assigned private IPv4 LAN address');
-  const bits = Number(address.cidr.split('/')[1]);
-  if (!Number.isInteger(bits) || bits < privateBits || bits > 32) throw new Error('Invalid private interface subnet');
-  const network = octets.map((value, index) => {
-    const count = Math.max(0, Math.min(8, bits - index * 8));
-    return value & (256 - 2 ** (8 - count));
-  }).join('.');
-  peers.addSubnet(network, bits);
+  if (host !== '127.0.0.1') throw new Error('The local development server requires 127.0.0.1');
+  peers.addAddress(host);
   return peers;
 }
 
@@ -95,6 +80,10 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
   if (store.policy.accountSync && !tls && !originUrl) throw new Error('Account synchronization requires HTTPS');
   const peers = privateListener(host);
   const shell = offlineShell();
+  const portalTemplate = readFileSync(new URL('./portal.html', import.meta.url), 'utf8');
+  const portal = store.policy.production ? portalTemplate : portalTemplate
+    .replaceAll('>家长私库<', '>家长私库 · 本机合成<')
+    .replace('>删除档案<', '>删除合成档案<');
   const scheme = tls ? 'https://' : 'http://';
   const handle = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -112,15 +101,15 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
         peers.check(req.socket.remoteAddress) && req.headers.host === authority &&
         (req.headers.origin === undefined || req.headers.origin === origin) &&
         (landing || !req.headers['sec-fetch-site'] || ['same-origin', 'none'].includes(req.headers['sec-fetch-site'])),
-      host === '127.0.0.1' ? 'loopback_origin_required' : 'lan_origin_required', 403);
+      'loopback_origin_required', 403);
       const url = new URL(req.url, origin);
       requireThat(url.origin === origin, 'invalid_request_target');
-      if (req.method === 'GET' && url.pathname === '/play/offline-worker.js') {
+      if (req.method === 'GET' && shell && url.pathname === '/play/offline-worker.js') {
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
         res.end(shell.worker);
         return;
       }
-      if (req.method === 'GET' && shell.assets.has(url.pathname)) {
+      if (req.method === 'GET' && shell?.assets.has(url.pathname)) {
         const { type, data } = shell.assets.get(url.pathname);
         res.setHeader('Content-Type', type + '; charset=utf-8');
         res.setHeader('X-Private-Shell-Version', shell.version);
@@ -134,7 +123,7 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
       }
       if (req.method === 'GET' && url.pathname === '/') {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.end(readFileSync(new URL('./portal.html', import.meta.url)));
+        res.end(portal);
         return;
       }
       if (req.method === 'GET' && Object.hasOwn(files, url.pathname)) {

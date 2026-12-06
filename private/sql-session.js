@@ -49,7 +49,7 @@ export function lockNamespace(client, schema) {
   return client.query("SELECT pg_advisory_xact_lock(hashtextextended('sudoku-private-store:' || $1, 0))", [schema]);
 }
 
-export async function postgresSession({ databaseUrl, schema, production, caFile }) {
+export async function postgresSession({ databaseUrl, schema, production, caFile, privileges, expectedRole, columnPrivileges }) {
   const namespace = privateIdentifier(schema);
   const config = postgresConnection(databaseUrl, 'PRIVATE_STORE_DATABASE_URL', { production, caFile });
   const { default: pg } = await import('pg');
@@ -76,6 +76,8 @@ export async function postgresSession({ databaseUrl, schema, production, caFile 
       await client.query('SET LOCAL search_path TO pg_catalog, ' + namespace + ', pg_temp');
       // The SQLite store serializes writers. One lock per schema also lets independent
       // server processes serialize auth, quotas, device revocations and retries.
+      await client.query("SET LOCAL statement_timeout TO '8s'");
+      await client.query("SET LOCAL lock_timeout TO '5s'");
       await lockNamespace(client, schema);
       const result = await active.run(client, work);
       await client.query('COMMIT');
@@ -94,7 +96,7 @@ export async function postgresSession({ databaseUrl, schema, production, caFile 
     return transaction(() => active.getStore().query(statement, params));
   }
   try {
-    await transaction(() => assertApplicationPrivileges(active.getStore(), schema));
+    await transaction(() => assertApplicationPrivileges(active.getStore(), schema, privileges, expectedRole, columnPrivileges));
   } catch (error) {
     await pool.end();
     throw error;

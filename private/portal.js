@@ -10,20 +10,20 @@ const filters = $('filters');
 const result = $('results');
 let parent;
 let profile;
+let parentPlayEnabled = false;
 let offset = null;
 let lastQuery;
 let busy = false;
-const policy = await privateApi()('/policy');
-if (policy.production) {
-  document.title = document.querySelector('h1').textContent = '家长私库';
-  $('delete').textContent = '删除档案';
-}
+let policy = directFamily() ? null : await privateApi()('/policy');
 const policyNote = document.createElement('p');
-policyNote.textContent = policy.collectionEnabled
-  ? `开启后，游戏会话将记录题目、作答、时间与昆虫观察反应时。流水保留 ${policy.retentionDays} 天。撤回会停止采集，删除档案会清除现有流水。`
-  : (policy.accountSync ? '采集已关闭，仍可使用普通玩法档案。' : '采集与发放会话均已关闭。') +
-    (policy.retentionDays == null ? '正式留存方案尚未配置。' : `已有流水仍按批准的 ${policy.retentionDays} 天清理。`);
+function showPolicy() {
+  policyNote.textContent = policy.collectionEnabled
+    ? `开启后，游戏会话将记录题目、作答、时间与昆虫观察反应时。流水保留 ${policy.retentionDays} 天。撤回会停止采集，删除档案会清除现有流水。`
+    : (policy.accountSync ? '采集已关闭，仍可使用普通玩法档案。' : '采集与发放会话均已关闭。') +
+      (policy.retentionDays == null ? '正式留存方案尚未配置。' : `已有流水仍按批准的 ${policy.retentionDays} 天清理。`);
+}
 $('consent').before(policyNote);
+if (policy) showPolicy();
 
 for (const [value, label] of Object.entries(GAME_NAMES)) filters.elements.game.add(new Option(label, value));
 for (const value of categories) filters.elements.category.add(new Option(value, value));
@@ -65,8 +65,10 @@ const path = () => '/profiles/' + profile.id;
 const picker = document.createElement('select');
 picker.setAttribute('aria-label', '切换家庭档案');
 $('profile').before(picker);
-picker.hidden = !policy.accountSync;
+picker.hidden = !policy?.accountSync;
 let profiles = [];
+const accessControls = document.createElement('section');
+$('launch').after(accessControls);
 const playSettings = document.createElement('section');
 $('limits').after(playSettings);
 
@@ -177,14 +179,54 @@ function showProfile() {
     $('pair').disabled = !policy.collectionEnabled || !profile.consent;
     $('launch').disabled = !policy.accountSync && $('pair').disabled;
   }
-  if (directFamily()) $('pair').hidden = true;
+  if (directFamily() || policy.publicParent) $('pair').hidden = true;
+  if (policy.publicParent) {
+    $('launch').textContent = '进入家庭游戏';
+    $('launch').disabled = !profile || !parentPlayEnabled;
+  }
+  accessControls.hidden = !profile || !policy.publicParent;
+  if (policy.publicParent) {
+    $('consent').hidden = !policy.collectionEnabled;
+    $('revoke').hidden = !profile?.consent;
+  }
   filters.hidden = $('limits').hidden = importLabel.hidden = !profile;
   playSettings.hidden = !profile || !policy.accountSync;
 }
-if (policy.accountSync) $('launch').textContent = '进入家庭游戏';
+if (policy?.accountSync) $('launch').textContent = '进入家庭游戏';
+
+async function showGameAccess() {
+  accessControls.replaceChildren();
+  parentPlayEnabled = false;
+  if (!profile) return;
+  const parentPlay = await parent(path() + '/parent-play');
+  parentPlayEnabled = parentPlay.enabled;
+  $('launch').disabled = !parentPlayEnabled;
+  const parentToggle = document.createElement('button');
+  parentToggle.textContent = parentPlayEnabled ? '关闭家长账号续玩' : '开启家长账号续玩';
+  parentToggle.onclick = run(async () => {
+    const updated = await parent(path() + '/parent-play', 'PUT', { enabled: !parentPlayEnabled });
+    clearProfileQueues(localStorage, profile.id, updated);
+    await showGameAccess();
+  });
+  accessControls.append(parentToggle);
+  const state = await parent(path() + '/game-access');
+  const label = document.createElement('p');
+  label.textContent = state.assigned ? (state.enabled ? '家庭玩法账号同步已开启' : '家庭玩法账号同步已关闭') : '此档案尚未绑定玩法账号';
+  accessControls.append(label);
+  if (state.assigned) {
+    const toggle = document.createElement('button');
+    toggle.textContent = state.enabled ? '关闭账号同步' : '授权此玩法账号同步';
+    toggle.onclick = run(async () => {
+      await parent(path() + '/game-access', 'PUT', { enabled: !state.enabled });
+      await showGameAccess();
+    });
+    accessControls.append(toggle);
+  }
+}
 
 async function selectProfile(id) {
   profile = profiles.find(profile => profile.id === id);
+  parentPlayEnabled = false;
   picker.value = profile?.id ?? '';
   if (currentGrant()?.profile !== profile?.id) clearCurrentGrant(false);
   result.textContent = '';
@@ -195,7 +237,8 @@ async function selectProfile(id) {
     showLimits(await parent(path() + '/limits'));
     if (policy.accountSync) showPlaySettings(await parent(path() + '/play-state'));
   }
-  if (!directFamily()) await showDevices();
+  if (policy.publicParent) await showGameAccess();
+  else if (!directFamily()) await showDevices();
 }
 picker.onchange = run(() => selectProfile(picker.value));
 $('login').onsubmit = run(async () => {
@@ -209,6 +252,11 @@ $('login').onsubmit = run(async () => {
   $('next').disabled = true;
   const grant = await privateApi()('/login', 'POST', input);
   parent = privateApi({ token: grant.token });
+  if (directFamily()) {
+    policy = await parent('/policy');
+    picker.hidden = !policy.accountSync;
+    showPolicy();
+  }
   profiles = await parent('/profiles');
   picker.replaceChildren(...profiles.map(({ id }, index) => new Option(`档案 ${index + 1} · ${id.slice(-8)}`, id)));
   await selectProfile(profiles.find(profile => currentGrant()?.profile === profile.id)?.id ?? profiles[0]?.id);
@@ -224,24 +272,27 @@ for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
     }
     profile.consent = enabled;
     showProfile();
-    if (!directFamily()) await showDevices();
+    if (policy.publicParent) await showGameAccess();
+    else if (!directFamily()) await showDevices();
   });
 }
 $('launch').onclick = run(async () => {
   if (policy.accountSync) {
     const previous = currentGrant();
-    if (previous?.account && previous.profile === profile.id && !localGrantClosed(localStorage, previous) &&
+    if (!policy.publicParent && previous?.account && previous.profile === profile.id && !localGrantClosed(localStorage, previous) &&
       Date.parse(previous.expires_at) > Date.now()) {
       try {
-        await privateApi({ token: previous.token })('/game/check', 'POST');
+        await privateApi({ token: previous.token })('/game/check', 'POST', {});
         location.assign('/play/');
         return;
       } catch (error) {
         if (![401, 403].includes(error.status)) throw error;
       }
     }
-    clearCurrentGrant();
-    const grant = await parent(path() + '/account-session', 'POST');
+    clearCurrentGrant(!policy.publicParent);
+    $('status').textContent = '正在进入家庭游戏…';
+    const grant = await parent(path() + '/account-session', 'POST', {});
+    if (policy.publicParent) clearProfileQueues(localStorage, grant.profile, grant);
     sessionStorage.setItem(grantKey, JSON.stringify(grant));
     location.assign('/play/');
     return;
@@ -305,7 +356,7 @@ $('export').onclick = run(async () => {
   download(JSON.stringify(data, null, 2), 'private-events.json');
 });
 $('delete').onclick = run(async () => {
-  if (!confirm('永久删除这个档案及其流水？')) return;
+  if (!confirm(`永久删除这个${policy.production ? '' : '合成'}档案及其流水？`)) return;
   const deleted = await parent(path(), 'DELETE');
   clearProfileQueues(localStorage, profile.id, deleted);
   clearCurrentGrant();

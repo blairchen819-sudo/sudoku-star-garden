@@ -58,8 +58,9 @@ export async function assertPrivateSchema(client, schema) {
   if (allowed) throw new PostgresSetupError('Public or Data API roles have private schema or object privileges');
 }
 
-export async function assertApplicationPrivileges(client, schema) {
-  if (!await isRestrictedPostgresRole(client, null)) {
+export async function assertApplicationPrivileges(client, schema, privileges = tablePrivileges, expectedRole, columnPrivileges = {}) {
+  if (!await isRestrictedPostgresRole(client, null) ||
+      (expectedRole && !(await client.query('SELECT current_user = $1 AS matches', [expectedRole])).rows[0].matches)) {
     throw new PostgresSetupError('Use the dedicated restricted PostgreSQL application role');
   }
   const { rows: [rights] } = await client.query(`SELECT current_user = ANY($2) AS api_role,
@@ -86,14 +87,26 @@ export async function assertApplicationPrivileges(client, schema) {
     ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'],
     ['SELECT', 'INSERT', 'UPDATE', 'REFERENCES'],
   ]);
-  const expected = new Map(Object.entries(tablePrivileges));
+  const expected = new Map(Object.entries(privileges));
   for (const { name, rights, grantable, column_rights } of rows) {
     const required = expected.get(name) ?? [];
     if (grantable || rights.length !== required.length || rights.some(privilege => !required.includes(privilege)) ||
-        column_rights.some(privilege => !required.includes(privilege))) {
+        column_rights.some(privilege => !required.includes(privilege) &&
+          !(privilege === 'UPDATE' && columnPrivileges[name]))) {
       throw new PostgresSetupError('The PostgreSQL application role has incorrect private table privileges');
     }
     expected.delete(name);
+  }
+  for (const [table, columns] of Object.entries(columnPrivileges)) {
+    const { rows: columnRights } = await client.query(`SELECT a.attname AS name,
+      has_column_privilege(c.oid, a.attnum, 'UPDATE') AS can_update
+      FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped`, [schema, table]);
+    if (!columns.every(column => columnRights.some(row => row.name === column && row.can_update)) ||
+        columnRights.some(row => row.can_update && !columns.includes(row.name))) {
+      throw new PostgresSetupError('The PostgreSQL application role has incorrect private column privileges');
+    }
   }
   if (expected.size) throw new PostgresSetupError('Run the PostgreSQL schema migrations before starting');
   const { rowCount } = await client.query(`SELECT 1 FROM pg_class c JOIN pg_namespace n ON c.relnamespace = n.oid

@@ -1,0 +1,17 @@
+{
+  "rollbackSource": "e03640d7f1f968ca7aeab5ee81619082afdf2034",
+  "sqliteProductionFlags": true,
+  "initializedOnBlankDirectory": true,
+  "directoryMode": "0700",
+  "databaseMode": "0600",
+  "noPolicyBlocksCollection": true,
+  "retainedPolicyDays": 8,
+  "stopConnectionRefused": true,
+  "deletedProfile": 404,
+  "deletedGrant": 401,
+  "otherFamilyEventsPreserved": 1,
+  "restoredSourceOnly": true,
+  "bind": "192.168.0.109",
+  "wrongHostReadWrite": 403,
+  "offSubnetReadWrite": 403
+}

@@ -1,0 +1,736 @@
+
+> test
+> node --test
+
+TAP version 13
+# Subtest: ordinary sudoku completion records independence for known check
+ok 1 - ordinary sudoku completion records independence for known check
+  ---
+  duration_ms: 9.989375
+  type: 'test'
+  ...
+# Subtest: ordinary sudoku completion records independence for known start without a check
+ok 2 - ordinary sudoku completion records independence for known start without a check
+  ---
+  duration_ms: 0.39825
+  type: 'test'
+  ...
+# Subtest: ordinary sudoku completion records independence for resumed without known start or check
+ok 3 - ordinary sudoku completion records independence for resumed without known start or check
+  ---
+  duration_ms: 0.50375
+  type: 'test'
+  ...
+# Subtest: note_remove after reopening records a missing reference
+ok 4 - note_remove after reopening records a missing reference
+  ---
+  duration_ms: 0.398833
+  type: 'test'
+  ...
+# Subtest: edit after reopening records a missing reference
+ok 5 - edit after reopening records a missing reference
+  ---
+  duration_ms: 1.88175
+  type: 'test'
+  ...
+# Subtest: sudoku observation completion records no check feedback
+ok 6 - sudoku observation completion records no check feedback
+  ---
+  duration_ms: 0.528375
+  type: 'test'
+  ...
+# (node:38568) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: account game grants are independent of consent, device-secret, family and parent permissions
+ok 7 - account game grants are independent of consent, device-secret, family and parent permissions
+  ---
+  duration_ms: 347.966875
+  type: 'test'
+  ...
+# Subtest: a duplicate migration preserves the authoritative balance, quota and redemption ledger
+ok 8 - a duplicate migration preserves the authoritative balance, quota and redemption ledger
+  ---
+  duration_ms: 225.508417
+  type: 'test'
+  ...
+# Subtest: two game grants share a Dino settlement and its album draw exactly once
+ok 9 - two game grants share a Dino settlement and its album draw exactly once
+  ---
+  duration_ms: 253.866375
+  type: 'test'
+  ...
+# Subtest: account Sudoku preview and rejected first saves leave quota and dictionary unchanged
+ok 10 - account Sudoku preview and rejected first saves leave quota and dictionary unchanged
+  ---
+  duration_ms: 192.101791
+  type: 'test'
+  ...
+# (node:38569) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: family save and one-time transfer keep play state without copying observation streams
+ok 11 - family save and one-time transfer keep play state without copying observation streams
+  ---
+  duration_ms: 4.193209
+  type: 'test'
+  ...
+# Subtest: production consent requires retention and paired revocation leaves other grants intact
+ok 12 - production consent requires retention and paired revocation leaves other grants intact
+  ---
+  duration_ms: 341.669833
+  type: 'test'
+  ...
+# Subtest: production entrypoint persists approved retention and prunes on restart with collection disabled
+ok 13 - production entrypoint persists approved retention and prunes on restart with collection disabled
+  ---
+  duration_ms: 1561.192959
+  type: 'test'
+  ...
+# Subtest: detective 28-day mixed and single-mode consumption uses semantic items without pool crossover
+ok 14 - detective 28-day mixed and single-mode consumption uses semantic items without pool crossover
+  ---
+  duration_ms: 1433.507208
+  type: 'test'
+  ...
+# Subtest: detective records structured answers, axis endpoints, practice hint and interruption
+ok 15 - detective records structured answers, axis endpoints, practice hint and interruption
+  ---
+  duration_ms: 10.159917
+  type: 'test'
+  ...
+# Subtest: shared and exclusive pools are fixed 15+15 with stable IDs
+ok 16 - shared and exclusive pools are fixed 15+15 with stable IDs
+  ---
+  duration_ms: 1.869375
+  type: 'test'
+  ...
+# Subtest: two-card draws stay in the shared pool and three-card honors 70/30 grouping
+ok 17 - two-card draws stay in the shared pool and three-card honors 70/30 grouping
+  ---
+  duration_ms: 29.553375
+  type: 'test'
+  ...
+# Subtest: completed settlement draw is atomic and idempotent for the same run id
+ok 18 - completed settlement draw is atomic and idempotent for the same run id
+  ---
+  duration_ms: 15.750041
+  type: 'test'
+  ...
+# Subtest: applyDraw records duplicates without changing score rules
+ok 19 - applyDraw records duplicates without changing score rules
+  ---
+  duration_ms: 0.136834
+  type: 'test'
+  ...
+# Subtest: old in-flight runs keep their table while later deals use the new bank
+ok 20 - old in-flight runs keep their table while later deals use the new bank
+  ---
+  duration_ms: 1.214417
+  type: 'test'
+  ...
+# Subtest: each mode deals 120 unique puzzle ids before reshuffling
+ok 21 - each mode deals 120 unique puzzle ids before reshuffling
+  ---
+  duration_ms: 27.316625
+  type: 'test'
+  ...
+# Subtest: DINO_TWO_BANK structure and rules
+ok 22 - DINO_TWO_BANK structure and rules
+  ---
+  duration_ms: 65.446583
+  type: 'test'
+  ...
+# Subtest: DINO_THREE_BANK structure and rules
+ok 23 - DINO_THREE_BANK structure and rules
+  ---
+  duration_ms: 7.6295
+  type: 'test'
+  ...
+# Subtest: frozen banks match seeded regeneration
+ok 24 - frozen banks match seeded regeneration
+  ---
+  duration_ms: 119.92475
+  type: 'test'
+  ...
+# Subtest: voice files exist for every card id and match the archived in-repo SHA list
+ok 25 - voice files exist for every card id and match the archived in-repo SHA list
+  ---
+  duration_ms: 11.700708
+  type: 'test'
+  ...
+# Subtest: legacy low quotas cannot truncate the fixed ten-by-three rule
+ok 26 - legacy low quotas cannot truncate the fixed ten-by-three rule
+  ---
+  duration_ms: 1.954958
+  type: 'test'
+  ...
+# Subtest: incomplete end and timeout show session score but never credit, draw, or consume a slot
+ok 27 - incomplete end and timeout show session score but never credit, draw, or consume a slot
+  ---
+  duration_ms: 2.367167
+  type: 'test'
+  ...
+# Subtest: skipping an unfinished question is rejected
+ok 28 - skipping an unfinished question is rejected
+  ---
+  duration_ms: 1.218459
+  type: 'test'
+  ...
+# Subtest: the tenth completed question settles once, draws once, and blocks a fourth round
+ok 29 - the tenth completed question settles once, draws once, and blocks a fourth round
+  ---
+  duration_ms: 3.533625
+  type: 'test'
+  ...
+# Subtest: Shanghai day rollover restores three complete slots
+ok 30 - Shanghai day rollover restores three complete slots
+  ---
+  duration_ms: 2.386583
+  type: 'test'
+  ...
+# Subtest: V10 and both new banks partition the theoretical supply in each mode
+ok 31 - V10 and both new banks partition the theoretical supply in each mode
+  ---
+  duration_ms: 29.660209
+  type: 'test'
+  ...
+# Subtest: real V10 deal path and observation selection reproduce the 28-day evidence
+ok 32 - real V10 deal path and observation selection reproduce the 28-day evidence
+  ---
+  duration_ms: 380.940292
+  type: 'test'
+  ...
+# Subtest: a historical card permutation is excluded, and a 3-answer reference has no unseen match
+ok 33 - a historical card permutation is excluded, and a 3-answer reference has no unseen match
+  ---
+  duration_ms: 8.682125
+  type: 'test'
+  ...
+# Subtest: wide pick-2 banks partition all valid 7-card hands and freeze observation difficulty
+ok 34 - wide pick-2 banks partition all valid 7-card hands and freeze observation difficulty
+  ---
+  duration_ms: 153.599958
+  type: 'test'
+  ...
+# Subtest: pick-2 exposes 840 unique extended boards across 28 days of three ten-question rounds
+ok 35 - pick-2 exposes 840 unique extended boards across 28 days of three ten-question rounds
+  ---
+  duration_ms: 770.090042
+  type: 'test'
+  ...
+# Subtest: pick-2 supplies 28 equivalent observation rounds and then stops
+ok 36 - pick-2 supplies 28 equivalent observation rounds and then stops
+  ---
+  duration_ms: 61.475292
+  type: 'test'
+  ...
+# Subtest: wide pick-3 banks partition all valid 8-card hands and freeze observation difficulty
+ok 37 - wide pick-3 banks partition all valid 8-card hands and freeze observation difficulty
+  ---
+  duration_ms: 110.566708
+  type: 'test'
+  ...
+# Subtest: pick-3 exposes 840 unique extended boards across 28 days of three ten-question rounds
+ok 38 - pick-3 exposes 840 unique extended boards across 28 days of three ten-question rounds
+  ---
+  duration_ms: 437.858
+  type: 'test'
+  ...
+# Subtest: pick-3 supplies 28 equivalent observation rounds and then stops
+ok 39 - pick-3 supplies 28 equivalent observation rounds and then stops
+  ---
+  duration_ms: 10.143084
+  type: 'test'
+  ...
+# Subtest: even an interrupted first exposure survives reload and cannot return through a new ID or card order
+ok 40 - even an interrupted first exposure survives reload and cannot return through a new ID or card order
+  ---
+  duration_ms: 0.680667
+  type: 'test'
+  ...
+# Subtest: both banks have real multi-answer questions and every deal is solvable
+ok 41 - both banks have real multi-answer questions and every deal is solvable
+  ---
+  duration_ms: 7.834833
+  type: 'test'
+  ...
+# Subtest: speed decreases by full two-second steps and is clamped at zero
+ok 42 - speed decreases by full two-second steps and is clamped at zero
+  ---
+  duration_ms: 0.882458
+  type: 'test'
+  ...
+# Subtest: expiry beats queued submit and records the absolute Shanghai day/month only once
+ok 43 - expiry beats queued submit and records the absolute Shanghai day/month only once
+  ---
+  duration_ms: 1.848583
+  type: 'test'
+  ...
+# Subtest: a rollback is recognized within the document and across a reload
+ok 44 - a rollback is recognized within the document and across a reload
+  ---
+  duration_ms: 0.122375
+  type: 'test'
+  ...
+# Subtest: PIN attempts are reserved across callers, delayed after repeated errors and reset only on success
+ok 45 - PIN attempts are reserved across callers, delayed after repeated errors and reset only on success
+  ---
+  duration_ms: 0.197917
+  type: 'test'
+  ...
+# Subtest: the first correct answer on the tenth question settles the round and draws once
+ok 46 - the first correct answer on the tenth question settles the round and draws once
+  ---
+  duration_ms: 0.671709
+  type: 'test'
+  ...
+# Subtest: paired egg routes share endpoints and burden, reverse presentation order and do not repeat in four weeks
+ok 47 - paired egg routes share endpoints and burden, reverse presentation order and do not repeat in four weeks
+  ---
+  duration_ms: 236.982916
+  type: 'test'
+  ...
+# Subtest: hidden egg routes enforce preview, capture error and complete with zero points
+ok 48 - hidden egg routes enforce preview, capture error and complete with zero points
+  ---
+  duration_ms: 0.479042
+  type: 'test'
+  ...
+# Subtest: distinct insect sequences sustain 84 starts and 28 observations per difficulty
+ok 49 - distinct insect sequences sustain 84 starts and 28 observations per difficulty
+  ---
+  duration_ms: 129.708166
+  type: 'test'
+  ...
+# Subtest: insect formal opportunities have fixed windows and separate omission and commission
+ok 50 - insect formal opportunities have fixed windows and separate omission and commission
+  ---
+  duration_ms: 2.6035
+  type: 'test'
+  ...
+# Subtest: insect timing loss and interruption keep invalid trials out of denominators
+ok 51 - insect timing loss and interruption keep invalid trials out of denominators
+  ---
+  duration_ms: 1.079958
+  type: 'test'
+  ...
+# Subtest: v3 rehomes colliding boards, preserves awarded rounds and excludes historical wins across bands
+ok 52 - v3 rehomes colliding boards, preserves awarded rounds and excludes historical wins across bands
+  ---
+  duration_ms: 15.522583
+  type: 'test'
+  ...
+# Subtest: every regrouped catalog tier awards fixed points with zero, one and two hints
+ok 53 - every regrouped catalog tier awards fixed points with zero, one and two hints
+  ---
+  duration_ms: 33.167292
+  type: 'test'
+  ...
+# Subtest: the first audited round of each tier starts independently and persists by ID
+ok 54 - the first audited round of each tier starts independently and persists by ID
+  ---
+  duration_ms: 3.00075
+  type: 'test'
+  ...
+# Subtest: real v2 reward history restores exact IDs across months and keeps only played legacy slots
+ok 55 - real v2 reward history restores exact IDs across months and keeps only played legacy slots
+  ---
+  duration_ms: 2.005
+  type: 'test'
+  ...
+# Subtest: fully recoverable v2 records do not flag missing history
+ok 56 - fully recoverable v2 records do not flag missing history
+  ---
+  duration_ms: 0.372167
+  type: 'test'
+  ...
+# Subtest: skips wrap, solved rounds are excluded, and the completion ledger survives a month change
+ok 57 - skips wrap, solved rounds are excluded, and the completion ledger survives a month change
+  ---
+  duration_ms: 16.976708
+  type: 'test'
+  ...
+# Subtest: a stale attempt at an already recorded puzzle cannot award points or track it again
+ok 58 - a stale attempt at an already recorded puzzle cannot award points or track it again
+  ---
+  duration_ms: 0.298
+  type: 'test'
+  ...
+# Subtest: active catalog recovery keeps the ledger and score when the saved board no longer matches
+ok 59 - active catalog recovery keeps the ledger and score when the saved board no longer matches
+  ---
+  duration_ms: 4.69225
+  type: 'test'
+  ...
+# Subtest: daily protection is shared across mode and difficulty, keeps original day and is idempotent
+ok 60 - daily protection is shared across mode and difficulty, keeps original day and is idempotent
+  ---
+  duration_ms: 2.415625
+  type: 'test'
+  ...
+# Subtest: v6 migration keeps exact rewards, PIN, active progress, queued puzzle, dino queue and cards
+ok 61 - v6 migration keeps exact rewards, PIN, active progress, queued puzzle, dino queue and cards
+  ---
+  duration_ms: 88.836042
+  type: 'test'
+  ...
+# Subtest: egg preview keeps its original expiry and hidden route across restores
+ok 62 - egg preview keeps its original expiry and hidden route across restores
+  ---
+  duration_ms: 32.98575
+  type: 'test'
+  ...
+# Subtest: restoring an interrupted insect window keeps recorded taps and continues to valid opportunities
+ok 63 - restoring an interrupted insect window keeps recorded taps and continues to valid opportunities
+  ---
+  duration_ms: 1.443417
+  type: 'test'
+  ...
+# Subtest: detective restores answers and an unsubmitted draft without inventing an answer
+ok 64 - detective restores answers and an unsubmitted draft without inventing an answer
+  ---
+  duration_ms: 2.255708
+  type: 'test'
+  ...
+# (node:38634) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: away reservations share online quota and settle once on the original Shanghai day
+ok 65 - away reservations share online quota and settle once on the original Shanghai day
+  ---
+  duration_ms: 90.659583
+  type: 'test'
+  ...
+# Subtest: private egg mapping preserves whitelisted directions and observation identity
+ok 66 - private egg mapping preserves whitelisted directions and observation identity
+  ---
+  duration_ms: 1.918542
+  type: 'test'
+  ...
+# Subtest: private insect mapping separates an observed tap from an interrupted trial
+ok 67 - private insect mapping separates an observed tap from an interrupted trial
+  ---
+  duration_ms: 0.285417
+  type: 'test'
+  ...
+# Subtest: private detective mapping keeps the versioned number-line prompt and reload termination
+ok 68 - private detective mapping keeps the versioned number-line prompt and reload termination
+  ---
+  duration_ms: 0.191542
+  type: 'test'
+  ...
+# (node:38637) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: private quotas count the legacy ordinary alias and apply a shared limit across grants
+ok 69 - private quotas count the legacy ordinary alias and apply a shared limit across grants
+  ---
+  duration_ms: 157.2975
+  type: 'test'
+  ...
+# Subtest: egg and Sudoku allocations are stable across grants, and missing evidence stays explicit
+ok 70 - egg and Sudoku allocations are stable across grants, and missing evidence stays explicit
+  ---
+  duration_ms: 224.555125
+  type: 'test'
+  ...
+# Subtest: dino claims reject already-seen face signatures atomically and preserve quota on a rejected start
+ok 71 - dino claims reject already-seen face signatures atomically and preserve quota on a rejected start
+  ---
+  duration_ms: 96.060917
+  type: 'test'
+  ...
+# (node:38638) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: PostgreSQL migration is repeatable and API roles have no private schema access
+ok 72 - PostgreSQL migration is repeatable and API roles have no private schema access # SKIP run npm run private:test:postgres for a disposable local cluster
+  ---
+  duration_ms: 0.658833
+  type: 'test'
+  ...
+# Subtest: paired devices return original IDs for all five games on two Shanghai days
+ok 73 - paired devices return original IDs for all five games on two Shanghai days # SKIP run npm run private:test:postgres for a disposable local cluster
+  ---
+  duration_ms: 0.0905
+  type: 'test'
+  ...
+# Subtest: independent pools serialize quotas and rollback event batches
+ok 74 - independent pools serialize quotas and rollback event batches # SKIP run npm run private:test:postgres for a disposable local cluster
+  ---
+  duration_ms: 0.038292
+  type: 'test'
+  ...
+# Subtest: production flags persist approved retention across restarts and keep observation markers until deletion
+ok 75 - production flags persist approved retention across restarts and keep observation markers until deletion # SKIP run npm run private:test:postgres for a disposable local cluster
+  ---
+  duration_ms: 0.0965
+  type: 'test'
+  ...
+# Subtest: private:dev migrates and seeds synthetic mode only
+ok 76 - private:dev migrates and seeds synthetic mode only # SKIP run npm run private:test:postgres for a disposable local cluster
+  ---
+  duration_ms: 0.044542
+  type: 'test'
+  ...
+# Subtest: production PostgreSQL bootstraps one mode-0600 parent and keeps collection off
+ok 77 - production PostgreSQL bootstraps one mode-0600 parent and keeps collection off # SKIP run npm run private:test:postgres for a disposable local cluster
+  ---
+  duration_ms: 0.027209
+  type: 'test'
+  ...
+# Subtest: production startup rejects TLS, authentication, application privilege and exposure failures
+ok 78 - production startup rejects TLS, authentication, application privilege and exposure failures # SKIP run npm run private:test:postgres for a disposable local cluster
+  ---
+  duration_ms: 0.137625
+  type: 'test'
+  ...
+# (node:38639) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: synthetic 14-day boundary prunes raw events and round links but retains profile markers until deletion
+ok 79 - synthetic 14-day boundary prunes raw events and round links but retains profile markers until deletion
+  ---
+  duration_ms: 370.974042
+  type: 'test'
+  ...
+# Subtest: an isolated pre-deletion SQLite snapshot can revive both data and an unexpired grant
+ok 80 - an isolated pre-deletion SQLite snapshot can revive both data and an unexpired grant
+  ---
+  duration_ms: 106.493209
+  type: 'test'
+  ...
+# Subtest: account replay cannot append to an expired round before or after the sweep
+ok 81 - account replay cannot append to an expired round before or after the sweep
+  ---
+  duration_ms: 185.424042
+  type: 'test'
+  ...
+# (node:38643) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: default off, role separation, family isolation and loopback host/origin
+ok 82 - default off, role separation, family isolation and loopback host/origin
+  ---
+  duration_ms: 477.34675
+  type: 'test'
+  ...
+# Subtest: two-day timeline, filter combinations, page boundaries and opportunity denominators
+ok 83 - two-day timeline, filter combinations, page boundaries and opportunity denominators
+  ---
+  duration_ms: 130.615333
+  type: 'test'
+  ...
+# Subtest: atomic start, refresh, multi-tab quota, Shanghai midnight and idempotent ordered replay
+ok 84 - atomic start, refresh, multi-tab quota, Shanghai midnight and idempotent ordered replay
+  ---
+  duration_ms: 144.458
+  type: 'test'
+  ...
+# Subtest: away expiry uses the original start, includes the exact deadline and preserves later events on retry
+ok 85 - away expiry uses the original start, includes the exact deadline and preserves later events on retry
+  ---
+  duration_ms: 0.8075
+  type: 'test'
+  ...
+# Subtest: offline recovery, lost receipt, consent revocation, profile deletion and restart
+ok 86 - offline recovery, lost receipt, consent revocation, profile deletion and restart
+  ---
+  duration_ms: 153.178833
+  type: 'test'
+  ...
+# Subtest: retention removes expired grants and fixture rounds
+ok 87 - retention removes expired grants and fixture rounds
+  ---
+  duration_ms: 116.872666
+  type: 'test'
+  ...
+# Subtest: every difficulty awards exact points once across save and reload
+ok 88 - every difficulty awards exact points once across save and reload
+  ---
+  duration_ms: 9.932084
+  type: 'test'
+  ...
+# Subtest: Beijing month rollover records completion at solve time and preserves both months
+ok 89 - Beijing month rollover records completion at solve time and preserves both months
+  ---
+  duration_ms: 0.636666
+  type: 'test'
+  ...
+# Subtest: v1 upgrade preserves in-progress rounds, old awarded rounds, totals, and badges only as history
+ok 90 - v1 upgrade preserves in-progress rounds, old awarded rounds, totals, and badges only as history
+  ---
+  duration_ms: 1.121291
+  type: 'test'
+  ...
+# Subtest: 799 is locked and 800 unlocks, regardless of a saved monthly goal
+ok 91 - 799 is locked and 800 unlocks, regardless of a saved monthly goal
+  ---
+  duration_ms: 0.485167
+  type: 'test'
+  ...
+# Subtest: a Beijing week spans a month change and resets at Monday midnight
+ok 92 - a Beijing week spans a month change and resets at Monday midnight
+  ---
+  duration_ms: 0.206292
+  type: 'test'
+  ...
+# Subtest: renaming and reactivating keep the gift identity and invalidate stale confirmations
+ok 93 - renaming and reactivating keep the gift identity and invalidate stale confirmations
+  ---
+  duration_ms: 0.232208
+  type: 'test'
+  ...
+# Subtest: two sets of confirmations against the latest save charge only once and recheck balance
+ok 94 - two sets of confirmations against the latest save charge only once and recheck balance
+  ---
+  duration_ms: 0.383167
+  type: 'test'
+  ...
+# Subtest: previously valid history survives round-trip with duplicate old redemptions and large totals
+ok 95 - previously valid history survives round-trip with duplicate old redemptions and large totals
+  ---
+  duration_ms: 0.939291
+  type: 'test'
+  ...
+# Subtest: undo restores pencil marks after a reload without refunding a hint
+ok 96 - undo restores pencil marks after a reload without refunding a hint
+  ---
+  duration_ms: 0.401375
+  type: 'test'
+  ...
+# Subtest: a save with altered fixed clues or an invalid completion is rejected
+ok 97 - a save with altered fixed clues or an invalid completion is rejected
+  ---
+  duration_ms: 0.494959
+  type: 'test'
+  ...
+# Subtest: public Edge rejects all LAN and legacy parent routes before Auth and DB
+ok 98 - public Edge rejects all LAN and legacy parent routes before Auth and DB
+  ---
+  duration_ms: 64.222375
+  type: 'test'
+  ...
+# Subtest: guest and LAN/paired game grants do not authorize public gameplay
+ok 99 - guest and LAN/paired game grants do not authorize public gameplay
+  ---
+  duration_ms: 1.205125
+  type: 'test'
+  ...
+# Subtest: legacy 6×6 and unchanged 4×4 and 9×9 retain their technique bands and saved tier membership
+ok 100 - legacy 6×6 and unchanged 4×4 and 9×9 retain their technique bands and saved tier membership
+  ---
+  duration_ms: 785.283541
+  type: 'test'
+  ...
+# Subtest: legacy 6×6 and unchanged 9×9 tiers preserve their historical sorting and cutoffs
+ok 101 - legacy 6×6 and unchanged 9×9 tiers preserve their historical sorting and cutoffs
+  ---
+  duration_ms: 7.169375
+  type: 'test'
+  ...
+# Subtest: new 6×6 tiers use exact clue quotas and every board has a logical solution
+ok 102 - new 6×6 tiers use exact clue quotas and every board has a logical solution
+  ---
+  duration_ms: 52.622958
+  type: 'test'
+  ...
+# Subtest: warmup original puzzles and variants have one solution and the advertised technique tier
+ok 103 - warmup original puzzles and variants have one solution and the advertised technique tier
+  ---
+  duration_ms: 3.156791
+  type: 'test'
+  ...
+# Subtest: warmup serials are stable and consecutive rounds differ
+ok 104 - warmup serials are stable and consecutive rounds differ
+  ---
+  duration_ms: 1.897125
+  type: 'test'
+  ...
+# Subtest: easy original puzzles and variants have one solution and the advertised technique tier
+ok 105 - easy original puzzles and variants have one solution and the advertised technique tier
+  ---
+  duration_ms: 23.065959
+  type: 'test'
+  ...
+# Subtest: easy serials are stable and consecutive rounds differ
+ok 106 - easy serials are stable and consecutive rounds differ
+  ---
+  duration_ms: 2.026125
+  type: 'test'
+  ...
+# Subtest: medium original puzzles and variants have one solution and the advertised technique tier
+ok 107 - medium original puzzles and variants have one solution and the advertised technique tier
+  ---
+  duration_ms: 49.38625
+  type: 'test'
+  ...
+# Subtest: medium serials are stable and consecutive rounds differ
+ok 108 - medium serials are stable and consecutive rounds differ
+  ---
+  duration_ms: 2.144125
+  type: 'test'
+  ...
+# Subtest: hard original puzzles and variants have one solution and the advertised technique tier
+ok 109 - hard original puzzles and variants have one solution and the advertised technique tier
+  ---
+  duration_ms: 202.39175
+  type: 'test'
+  ...
+# Subtest: hard serials are stable and consecutive rounds differ
+ok 110 - hard serials are stable and consecutive rounds differ
+  ---
+  duration_ms: 1.900708
+  type: 'test'
+  ...
+# Subtest: easy6 original puzzles and variants have one solution and the advertised technique tier
+ok 111 - easy6 original puzzles and variants have one solution and the advertised technique tier
+  ---
+  duration_ms: 2.928667
+  type: 'test'
+  ...
+# Subtest: easy6 serials are stable and consecutive rounds differ
+ok 112 - easy6 serials are stable and consecutive rounds differ
+  ---
+  duration_ms: 1.109666
+  type: 'test'
+  ...
+# Subtest: medium6 original puzzles and variants have one solution and the advertised technique tier
+ok 113 - medium6 original puzzles and variants have one solution and the advertised technique tier
+  ---
+  duration_ms: 5.635334
+  type: 'test'
+  ...
+# Subtest: medium6 serials are stable and consecutive rounds differ
+ok 114 - medium6 serials are stable and consecutive rounds differ
+  ---
+  duration_ms: 1.118792
+  type: 'test'
+  ...
+# Subtest: hard6 original puzzles and variants have one solution and the advertised technique tier
+ok 115 - hard6 original puzzles and variants have one solution and the advertised technique tier
+  ---
+  duration_ms: 8.201916
+  type: 'test'
+  ...
+# Subtest: hard6 serials are stable and consecutive rounds differ
+ok 116 - hard6 serials are stable and consecutive rounds differ
+  ---
+  duration_ms: 1.110667
+  type: 'test'
+  ...
+# Subtest: existing v1 puzzle serials preserve their clues and solutions
+ok 117 - existing v1 puzzle serials preserve their clues and solutions
+  ---
+  duration_ms: 3.681666
+  type: 'test'
+  ...
+# Subtest: startup defaults to the first warmup and invalid saved-game keys are rejected
+ok 118 - startup defaults to the first warmup and invalid saved-game keys are rejected
+  ---
+  duration_ms: 0.22675
+  type: 'test'
+  ...
+1..118
+# tests 118
+# suites 0
+# pass 111
+# fail 0
+# cancelled 0
+# skipped 7
+# todo 0
+# duration_ms 2429.922167

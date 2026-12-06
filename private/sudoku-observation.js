@@ -1,6 +1,6 @@
 import { LEVELS, puzzleFor } from '/play/puzzles.js';
 
-export function setupSudokuObservation(getLevel) {
+export function setupSudokuObservation(getLevel, evidenceTools) {
   const game = globalThis.syntheticGame;
   const start = document.createElement('button');
   start.id = 'sudoku-observation';
@@ -18,8 +18,11 @@ export function setupSudokuObservation(getLevel) {
   const end = document.createElement('button');
   end.textContent = '结束观察';
   dialog.append(board, keypad, status, end);
-  document.getElementById('sudoku-blocked').after(start, notice, dialog);
+  (document.getElementById('sudoku-blocked') ?? document.getElementById('sudoku-start')).after(start, notice, dialog);
   let round;
+  let observedStart = false;
+  const clock = evidenceTools?.activeClock(() => location.hash === '#sudoku' && dialog.open &&
+    !game.offline() && !game.quota('sudoku', 'observation').paused);
   let starting = false;
   const saveKey = game.observationSaveKey;
   const persist = () => sessionStorage.setItem(saveKey, JSON.stringify(round));
@@ -34,9 +37,18 @@ export function setupSudokuObservation(getLevel) {
 
   function finish(reason) {
     if (round) {
-      game.emit(round.id, { event_type: 'end', end_reason: reason,
+      const completed = reason === 'completed';
+      const active_ms = completed ? clock?.read(round.id) : undefined;
+      const evidence = evidenceTools && {
+        hint: { status: 'not_applicable' },
+        ...(completed && evidenceTools.sudokuObservationCompletion(
+          round.values, game.roundPlan(round.id).item_id, observedStart, active_ms)),
+      };
+      game.emit(round.id, { ...evidence, event_type: 'end', end_reason: reason,
         ...(reason === 'completed' ? {} : { outcome: 'interrupted' }) });
       round = undefined;
+      observedStart = false;
+      clock?.clear();
       sessionStorage.removeItem(saveKey);
     }
     if (dialog.open && reason !== 'completed') dialog.close();
@@ -62,7 +74,10 @@ export function setupSudokuObservation(getLevel) {
       }
       persist();
       mount(plan);
-      game.emit(id, { event_type: 'present', details: { board: plan.item_id } });
+      observedStart = true;
+      clock?.begin(id);
+      game.emit(id, { event_type: 'present', details: { board: plan.item_id },
+        ...(evidenceTools && { hint: { status: 'not_applicable' } }) });
     } finally {
       starting = false;
       refresh();
@@ -107,7 +122,9 @@ export function setupSudokuObservation(getLevel) {
         values[selected] = digit;
         cells[selected].textContent = digit || '';
         persist();
-        game.emit(id, { event_type: digit ? 'edit' : 'erase', details: { board: plan.item_id, cell: selected, digit } });
+        clock?.read(id);
+        game.emit(id, { event_type: digit ? 'edit' : 'erase', details: { board: plan.item_id, cell: selected, digit },
+          ...(evidenceTools && { hint: { status: 'not_applicable' } }) });
         if (values.every((value, index) => value === solution[index])) {
           status.textContent = '观察完成 · 0 分';
           finish('completed');

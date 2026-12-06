@@ -1,0 +1,52 @@
+{
+  "driver": "sqlite",
+  "browser": "headless chromium",
+  "transport": "TLSv1.3",
+  "production": true,
+  "retentionDays": 8,
+  "baseline": "193266a68c1a4d6825e7bceb6886ef7dc4caff82",
+  "publishedSaveFixture": "2af9e285393fc36d6d34b65a676637ef4beb7fc0",
+  "independentContexts": 4,
+  "authorizedProfiles": 2,
+  "concurrencyStatuses": [
+    200,
+    409
+  ],
+  "duplicateImport": true,
+  "competingImport": 409,
+  "anonReadWrite": 401,
+  "gameParentRoutes": 403,
+  "swappedDevices": true,
+  "noCollectionBeforeConsent": true,
+  "accountOfflineNewRoundDisabled": true,
+  "parentExportMatchesTimeGameVersionConditionFilter": 8,
+  "anonymousExportDelete": 401,
+  "crossFamilyExportDelete": 404,
+  "sameOfflineEventIdExactlyOnce": true,
+  "receiptLostAfterCommitAndReplayed": {
+    "committed": true,
+    "duplicate": true
+  },
+  "repeatedSettlement": true,
+  "redeemedGift": true,
+  "shanghaiDates": {
+    "2026-12-05": {
+      "sudoku": 20,
+      "dino-ten": 4,
+      "egg-delivery": 8,
+      "insect-light": 2,
+      "number-detective": 6
+    },
+    "2026-12-06": {
+      "sudoku": 3,
+      "dino-ten": 4,
+      "egg-delivery": 8,
+      "insect-light": 8,
+      "number-detective": 6
+    }
+  },
+  "revokedQueuesRejected": true,
+  "deleteFromParentPage": true,
+  "deleteCascades": true,
+  "pairedDeviceCount": 0
+}

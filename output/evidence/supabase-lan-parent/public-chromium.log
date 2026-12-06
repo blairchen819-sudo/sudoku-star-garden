@@ -1,0 +1,13 @@
+Testing chromium with origin unavailable + browser offline (Sites 307)
+PASS real HTTP GET /index.html → 307 Location: /; GET / → 200 lobby
+PASS chromium egg-delivery · reload, offline reload, lobby reentry, cross-tab ownership, timeout
+PASS chromium insect-light · reload, offline reload, lobby reentry, cross-tab ownership, timeout
+PASS chromium number-detective · reload, offline reload, lobby reentry, cross-tab ownership, timeout
+PASS chromium sudoku · offline reload, lobby reentry, exact saved state, one completion credit
+PASS chromium dino · offline reload, lobby reentry, exact saved state, one completion credit
+PASS chromium · 103 cached assets keyed by /, no redirected prefetch, no cross-origin or Supabase endpoints
+PASS chromium · rejects non-200 lobby and discards incomplete cache
+PASS chromium · rejects incorrect lobby MIME and discards incomplete cache
+PASS chromium · rejects missing lobby marker and discards incomplete cache
+PASS chromium · rejects redirected static asset and discards incomplete cache
+PASS chromium · private endpoint 503, no app calls to private routes, credential-free allowlist, cold offline unavailable

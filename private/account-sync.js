@@ -22,6 +22,8 @@ function projectSave(raw) {
   return snapshot;
 }
 
+const hasUpdates = record => Boolean(record.draft || record.pending || record.openings?.length);
+
 // The cached save and its outbox are written together. One frozen operation can
 // be retried after a lost response while newer local play coalesces into a draft.
 export function createAccountSync({ request, key, grant, beforeAdopt, changed }) {
@@ -36,13 +38,17 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   const put = record => localStorage.setItem(key, JSON.stringify(record));
   const storage = {
     getItem: () => read().local,
-    setItem(_, raw) {
+    setItem(_, raw, { sudokuOpening = false } = {}) {
       const current = read();
       const snapshot = projectSave(raw);
       const serialized = JSON.stringify(snapshot);
       if (serialized !== current.projection) notice = undefined;
-      put({ ...current, local: raw, draft: serialized === current.projection ? current.draft : snapshot,
-        projection: serialized });
+      // Preserve the real opening even if the next move immediately clears or
+      // undoes it, while an earlier network operation is still in flight.
+      const changes = sudokuOpening
+        ? { openings: [...(current.openings ?? []), snapshot], draft: null }
+        : { draft: serialized === current.projection ? current.draft : snapshot };
+      put({ ...current, ...changes, local: raw, projection: serialized });
       void sync().catch(() => {});
     },
   };
@@ -55,12 +61,12 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     await beforeAdopt(remote.snapshot);
     if (stopped) return;
     const current = read();
-    if (equivalent && current.draft) {
+    if (equivalent && (current.draft || current.openings?.length)) {
       // Edits made during the request still need to be sent.
       put({ ...current, revision: remote.revision, pending: null });
       return;
     }
-    if (!failure && !equivalent && (current.pending || current.draft || remote.revision < current.revision)) return;
+    if (!failure && !equivalent && (hasUpdates(current) || remote.revision < current.revision)) return;
     const local = JSON.stringify(remote.snapshot);
     // Use the same projection for the baseline and for subsequent writes.
     put({ ...empty, revision: remote.revision, local, projection: JSON.stringify(projectSave(local)) });
@@ -75,11 +81,22 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   }
 
   async function exchange() {
-    if (stopped) return;
-    let record = read();
-    while (record.draft || record.pending) {
+    while (!stopped) {
+      let record = read();
+      if (!hasUpdates(record)) {
+        const remote = await request('/game/play-state');
+        if (stopped) return;
+        record = read();
+        if (!hasUpdates(record) && (record.local === null || remote.revision > record.revision)) await adopt(remote);
+        // A local opening may arrive during the remote read. Its events
+        // cannot attach until the save operation has committed.
+        if (!hasUpdates(read())) return true;
+        continue;
+      }
       if (!record.pending) {
-        record = { ...record, draft: null, pending: { operation_id: localId(), revision: record.revision, snapshot: record.draft } };
+        const [opening, ...openings] = record.openings ?? [];
+        record = { ...record, openings, draft: opening ? record.draft : null,
+          pending: { operation_id: localId(), revision: record.revision, snapshot: opening ?? record.draft } };
         put(record);
       }
       try {
@@ -98,13 +115,7 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
           return false;
         }
       }
-      if (stopped) return;
-      record = read();
     }
-    const remote = await request('/game/play-state');
-    if (stopped) return;
-    if (record.local === null || remote.revision > record.revision) await adopt(remote);
-    return true;
   }
 
   function sync() {
@@ -115,5 +126,5 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     stopped = true;
     if (read() !== empty) localStorage.removeItem(key);
   }
-  return { storage, sync, clear, notice: () => notice, pending: () => Boolean(read().draft || read().pending) };
+  return { storage, sync, clear, notice: () => notice, pending: () => hasUpdates(read()) };
 }
