@@ -28,7 +28,7 @@
 - 读取并沿用 `.openai/hosting.json` 中的项目 ID。正式网址为 https://sudoku-star-garden.mirroredpumpkin8.chatgpt.site。该文件只留在本机，不进公开仓库（见下节）。
 - 游戏静态文件位于 `dist/`，无需构建。先跑 `npm test`，并用无头浏览器验证受改动影响的玩法。
 - 发布前确认 `ARCHITECTURE.md` 和 `PITFALLS.md` 已随本次改动更新。
-- 使用当前 Sites 技能，将通过验证的源码提交推到站点绑定的源仓库，再用同一提交的归档更新已绑定站点。发布后读取部署状态与正式网址。这里的「源仓库」只指 Sites 绑定的仓库，**不是下面的 GitHub 备份仓库**，发布流程不使用 GitHub 备份仓库。
+- 使用当前 Codex Sites 发布。发布后读取部署状态与正式网址。
 - 保留当前访问权限。访问权限变更以 Eric 的指示为准。
 
 ## GitHub 备份仓库
