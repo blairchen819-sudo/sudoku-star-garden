@@ -24,6 +24,11 @@ function projectSave(raw) {
 
 const hasUpdates = record => Boolean(record.draft || record.pending || record.openings?.length);
 
+function cachedSnapshot(raw) {
+  try { return JSON.parse(raw); }
+  catch { return null; }
+}
+
 // The cached save and its outbox are written together. One frozen operation can
 // be retried after a lost response while newer local play coalesces into a draft.
 export function createAccountSync({ request, key, grant, beforeAdopt, changed }) {
@@ -53,8 +58,7 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
       void sync().catch(() => {});
     },
   };
-  function starState(record) {
-    const local = JSON.parse(record.local);
+  function starState(record, local = cachedSnapshot(record.local)) {
     return { legacy: local?.constellations ?? record.starHistory, confirmed: record.starConfirmed ?? {},
       pending: record.starPending ?? {} };
   }
@@ -66,9 +70,10 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     const completed = new Set(snapshot.completed);
     const awards = new Map(Object.values(snapshot.rewards.months).flatMap(month => month.completions
       .filter(row => row.source === 'sudoku' && row.points > 0).map(row => [row.roundId, row.at])));
-    for (const id of new Set([...Object.keys(pending), ...(legacy?.pending ?? [])])) {
+    const legacyIds = new Set(Array.isArray(legacy?.pending) ? legacy.pending : []);
+    for (const id of new Set([...Object.keys(pending), ...legacyIds])) {
       if (!completed.has(id) || !awards.has(id)) continue;
-      next[id] = { at: awards.get(id), legacy: Boolean(legacy?.pending?.includes(id)) };
+      next[id] = { at: awards.get(id), legacy: legacyIds.has(id) };
       delete waiting[id];
     }
     return { starConfirmed: next, starPending: waiting, starHistory: legacy };
@@ -76,9 +81,10 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
 
   function readStars() {
     const record = read();
-    if (!record.local || hasUpdates(record)) return starState(record);
-    const metadata = confirmStars(record, JSON.parse(record.local));
-    return starState({ ...record, ...metadata });
+    const local = cachedSnapshot(record.local);
+    if (!Array.isArray(local?.completed) || !local.rewards?.months || hasUpdates(record)) return starState(record, local);
+    const metadata = confirmStars(record, local);
+    return starState({ ...record, ...metadata }, local);
   }
 
   function clearStars(ids) {
@@ -125,7 +131,7 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
         const remote = await request('/game/play-state');
         if (stopped) return;
         record = read();
-        if (!hasUpdates(record) && (record.local === null || remote.revision > record.revision)) await adopt(remote);
+        if (!hasUpdates(record) && (!cachedSnapshot(record.local) || remote.revision > record.revision)) await adopt(remote);
         // A local opening may arrive during the remote read. Its events
         // cannot attach until the save operation has committed.
         if (!hasUpdates(read())) return true;
@@ -165,6 +171,9 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   function clear() {
     stopped = true;
     if (read() !== empty) localStorage.removeItem(key);
+    const albumKey = key + ':constellations';
+    const albumEpoch = cachedSnapshot(localStorage.getItem(albumKey))?.epoch;
+    if (!Number.isSafeInteger(albumEpoch) || albumEpoch <= grant.epoch) localStorage.removeItem(albumKey);
   }
   return { storage, sync, clear, readStars, clearStars, notice: () => notice, pending: () => hasUpdates(read()) };
 }

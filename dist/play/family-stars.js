@@ -20,7 +20,10 @@ export function setupFamilyStars(saveKey, privateGame, onOpen) {
 
   function refresh(family) {
     const raw = localStorage.getItem(albumKey);
-    const { base, seed, ledger } = JSON.parse(raw) ?? {};
+    let saved;
+    try { saved = JSON.parse(raw); } catch { /* Start with the account's recoverable history. */ }
+    const epoch = privateGame.account ? privateGame.accountEpoch : undefined;
+    const { base, seed, ledger } = saved?.epoch === epoch ? saved ?? {} : {};
     const accountStars = privateGame.readStars?.();
     const legacy = base ?? normalizeStarAlbum(accountStars?.legacy ?? family.constellations);
     const authoritativeSeed = seed ?? validStarSeed(legacy.seed) ?? randomStarSeed();
@@ -45,7 +48,7 @@ export function setupFamilyStars(saveKey, privateGame, onOpen) {
       }
       return { ...weightedDrawForLedger(authoritativeSeed, id, current, legacy), at };
     });
-    const snapshot = JSON.stringify({ base: legacy, seed: authoritativeSeed, ledger: result.ledger });
+    const snapshot = JSON.stringify({ epoch, base: legacy, seed: authoritativeSeed, ledger: result.ledger });
     if (raw !== snapshot) localStorage.setItem(albumKey, snapshot);
     privateGame.clearStars?.(Object.keys(confirmed));
     album = combinedStarAlbum({ ...family, constellations: legacy, constellationsV2: starLedgerProjection(result.ledger) });

@@ -288,6 +288,10 @@ async function launch(status) {
     queue.discard();
     clearGameGrant(grant);
     shell.hidden = shell.inert = true;
+    for (const id of ['star-card-dialog', 'star-album']) {
+      const dialog = document.getElementById(id);
+      if (dialog?.open) dialog.close();
+    }
     status.textContent = directFamily() ? '会话已失效。请切换玩法账号后重新登录。'
       : grant.account ? '会话已失效，旧待送改动已丢弃。请返回家长私库。' : '会话已失效，请返回家长私库。';
   }
@@ -498,6 +502,7 @@ async function launch(status) {
     readStars: accountSync?.readStars,
     clearStars: accountSync?.clearStars,
     account: grant.account,
+    accountEpoch: grant.epoch,
     collecting: grant.collect,
     sync: accountSync?.sync,
     async redeem(update, change) {

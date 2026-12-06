@@ -69,7 +69,9 @@ export function clearProfileQueues(storage, profile, { epoch, deleted, queue_sco
     if (!deleted && key.startsWith(profilePrefix(profile) + 'account:')) {
       try {
         const cached = JSON.parse(storage.getItem(key));
-        if (cached?.epoch < epoch) storage.removeItem(key);
+        if (cached?.epoch < epoch || (key.endsWith(':constellations') && !Number.isSafeInteger(cached?.epoch))) {
+          storage.removeItem(key);
+        }
       } catch { storage.removeItem(key); }
     }
     if (!key.startsWith(queuePrefix)) continue;

@@ -19,9 +19,10 @@ import { openStore } from '../private/store.js';
 import { stageLocalSite } from './local-staged-site.mjs';
 
 const engine = process.argv[2] ?? 'webkit';
+const upgradeRace = process.argv.includes('--race');
 const base = '28c1b5b575f2dac72b63bb46fb7cde520e1b2934';
 const directory = await mkdtemp(join(tmpdir(), 'family-stars-ipad-'));
-const evidence = 'output/evidence/ipad-old-art/' + engine;
+const evidence = 'output/evidence/ipad-old-art/revision-1/' + (upgradeRace ? 'race-' : '') + engine;
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
   json: 'application/json', txt: 'text/plain', mp3: 'audio/mpeg' };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -97,6 +98,12 @@ const server = createServer(async (request, response) => {
   const { pathname: path } = new URL(request.url, origin);
   try {
     if (offline) return response.destroy();
+    if (upgradeRace && side === 'new') {
+      if (path === '/play/offline-worker.js' || path.endsWith('/game/play-state')) {
+        console.log('network', Date.now(), request.method, path);
+      }
+      if (path === familyCredits + '.html') await new Promise(resolve => setTimeout(resolve, 1800));
+    }
     if (path === '/fixture') return response.writeHead(200, { 'Content-Type': 'text/html' }).end('<title>Synthetic iPad fixture</title>');
     if (path.startsWith('/auth/v1/') || path.startsWith('/functions/v1/family')) {
       const chunks = [];
@@ -190,8 +197,24 @@ try {
   assert.ok(portrait.viewport.width < portrait.viewport.height);
   console.log(engine, 'iPad Mini portrait', portrait.viewport);
   await context.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin, route => route.abort());
+  if (upgradeRace) {
+    await context.addInitScript(key => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (name, value) {
+        if (name === key) {
+          const record = JSON.parse(value);
+          console.log('account write', Date.now(), record.revision,
+            Boolean(JSON.parse(record.local ?? 'null')?.constellations), Boolean(record.starHistory));
+        }
+        return setItem.call(this, name, value);
+      };
+    }, stableSaveKey);
+  }
   const root = await context.newPage();
   const family = await context.newPage();
+  if (upgradeRace) family.on('console', message => {
+    if (message.text().startsWith('account write ')) console.log(message.text());
+  });
   for (const page of [root, family]) page.setDefaultTimeout(18000);
   const errors = [];
   context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
@@ -297,6 +320,11 @@ try {
   assert.ok(before.rounds.warmup.marks.some(Boolean));
   assert.equal(loginRequests, 1);
 
+  if (upgradeRace) {
+    const remote = await store.playSettings(parent, profile, { seconds: 48 });
+    assert.ok(remote.revision > (await read(family, stableSaveKey)).revision);
+    console.log('remote ahead before ordinary refresh:', remote.revision);
+  }
   side = 'new';
   const newVersion = await version('new');
   const changes = [];
@@ -306,6 +334,27 @@ try {
   await family.waitForFunction(async version => !(await caches.keys()).some(name => name.includes(version)), oldVersion);
   await waitFamily(family);
   await family.locator('#star-album-open[data-ready]:visible').waitFor();
+  if (upgradeRace) {
+    await family.waitForFunction(key => Boolean(localStorage.getItem(key)), albumKey);
+    const migrated = await ledger(family);
+    await startAlbum(family);
+    await waitForAlbumArt(family);
+    assert.equal(await tiles(family).count(), 36);
+    assert.equal(await browserAssetHash(family, pin), rootArt);
+    const retained = {
+      cards: Object.keys(migrated.base.counts).length,
+      repeats: migrated.base.counts[collectedBefore] ?? 0,
+      seed: migrated.seed === familySeed,
+      pending: migrated.ledger.draws[oldPending]?.id === starCardFor(familySeed, oldPending),
+      inFlight: JSON.stringify((await getFamily(family)).rounds.warmup) === JSON.stringify(before.rounds.warmup),
+      loginRequests,
+    };
+    console.log('first refresh with newer server', JSON.stringify({
+      visibleCards: 36, artworkMatchesPublic: true, retained, ...await cached(family),
+    }));
+    await closeAlbum(family);
+    assert.deepEqual(retained, { cards: 12, repeats: 3, seed: true, pending: true, inFlight: true, loginRequests: 1 });
+  }
   await healthy(family, oldPending, starCardFor(familySeed, oldPending));
   await peer.locator('#star-album-open[data-ready]:visible').waitFor();
   assert.equal(changes.filter(url => new URL(url).searchParams.has('shell')).length, 1,
@@ -478,6 +527,17 @@ try {
   assert.equal(loginRequests, 1);
   assert.deepEqual(errors, []);
   console.log('shared origin: the same roundId produced different scoped results; root seed/save and family seed/ledger stayed independent');
+  await startAlbum(family);
+  await tiles(family).first().tap();
+  await family.locator('#star-card-dialog[open]').waitFor();
+  await root.evaluate(async ({ profile, epoch }) => {
+    const { clearProfileQueues } = await import('/client.js');
+    clearProfileQueues(localStorage, profile, { epoch: epoch + 1 });
+  }, JSON.parse(grant));
+  await family.locator('#private-shell').waitFor({ state: 'hidden' });
+  assert.equal(await family.locator('#star-card-dialog[open], #star-album[open]').count(), 0);
+  assert.equal(await ledger(family), null);
+  console.log('family: live revocation dismisses an already open card and clears the local album');
   await context.close();
 
   for (const mode of ['invalid-credits', 'invalid-library']) {

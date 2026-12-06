@@ -1,0 +1,52 @@
+PASS album module held · board ready within 750 ms · 星座 control hidden until the album loads
+PASS settlement before the album loads · award and pending marker stored together · no card shown yet
+PASS album loads after a reload · the owed card is drawn once for the same round · later reloads replay it
+{"statuses":["过关啦！获得 10 分。 获得贴纸「第一颗星」！ 发现了星座卡「大熊座」！已收入图鉴，共 1 张。","过关啦！获得 10 分。 获得贴纸「第一颗星」！ 发现了星座卡「大熊座」！已收入图鉴，共 1 张。"],"dialogs":[true,false],"draws":{"lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3":{"id":"constellation-uma","first":true,"count":1,"at":1796573991368}}}
+PASS two tabs race to settle one marker · one card stored · both victory texts name the same card · one dialog
+{"errors":[]}
+PASS storage read fails during settlement · no unhandled error · marker kept · v11 save warning shown
+PASS reads recover · the next save settles the kept marker once
+PASS new board, clear hand entries and undo while a card is owed · no draw · marker kept
+PASS album loads on another board · owed card filed once, no dialog · clear and undo add nothing
+{"draws":0,"dialogOpen":false,"warning":true}
+PASS failed award save · no card shown · album rolled back · v11 save warning shown
+PASS the next successful save stores the award with its marker · the card is drawn once, not lost
+PASS failed award save then reload · no award and no card
+PASS unrelated peer save · album tile keeps focus and its node
+PASS peer album change · grid updates in place · focus stays on the same card
+PASS peer album change while a card is open · detail stays open · closing returns to the same tile
+{"seedless":false,"byte":null,"card":"constellation-uma","name":"大熊座","opened":[true,false],"firstSeen":["大熊座\nUrsa Major\n\n新发现！ · 共",null],"peerFirstText":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","seed":["08080808080808080808080808080808","08080808080808080808080808080808"],"score":[0,10,10],"draws":{"lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3":{"id":"constellation-uma","first":true,"count":1,"at":1796574001703}},"counts":{"constellation-uma":1}}
+PASS two tabs finish one board from a seeded stale save · the first card shown in both is the stored card · one draw, award once
+PASS reloads of both tabs store nothing new · the stored card is replayed without a dialog
+{"seedless":true,"byte":0,"card":"constellation-uma","name":"大熊座","opened":[true,false],"firstSeen":["大熊座\nUrsa Major\n\n新发现！ · 共",null],"peerFirstText":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","seed":["08080808080808080808080808080808","08080808080808080808080808080808"],"score":[0,10,10],"draws":{"lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3":{"id":"constellation-uma","first":true,"count":1,"at":1796574003453}},"counts":{"constellation-uma":1}}
+PASS two tabs finish one board from a seedless stale save · the first card shown in both is the stored card · one draw, award once
+PASS reloads of both tabs store nothing new · the stored card is replayed without a dialog
+{"deferred":false,"aborts":0,"pageAborts":0,"recovered":23,"bytes":[8,13],"cards":["constellation-uma","constellation-lib"],"card":"constellation-uma","name":"大熊座","seed":"08080808080808080808080808080808","browserSeeds":["08080808080808080808080808080808","08080808080808080808080808080808"],"traces":[{"status":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","dialogs":["大熊座\nUrsa Major\n\n新发现！ · 共"],"written":["08080808080808080808080808080808"],"candidates":["08080808080808080808080808080808"]},{"status":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","dialogs":[],"written":["08080808080808080808080808080808"],"candidates":[]}],"score":[0,10,10],"draws":{"lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3":{"id":"constellation-uma","first":true,"count":1,"at":1796574005425}}}
+PASS two first-open tabs on a seedless save · one seed · the first card shown in both is the stored card · one draw, award once
+PASS two reloads of each tab store nothing new · no dialog
+{"deferred":true,"aborts":0,"pageAborts":0,"recovered":33,"bytes":[8,13],"cards":["constellation-uma","constellation-lib"],"card":"constellation-uma","name":"大熊座","seed":"08080808080808080808080808080808","browserSeeds":["08080808080808080808080808080808","08080808080808080808080808080808"],"traces":[{"status":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","dialogs":[],"written":["08080808080808080808080808080808"],"candidates":["08080808080808080808080808080808"]},{"status":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","dialogs":["大熊座\nUrsa Major\n\n新发现！ · 共"],"written":["08080808080808080808080808080808"],"candidates":[]}],"score":[0,10,10],"draws":{"lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3":{"id":"constellation-uma","first":true,"count":1,"at":1796574008993}}}
+PASS two first-open tabs on a seedless save, card owed until the album loads · one seed · the first card shown in both is the stored card · one draw, award once
+PASS two reloads of each tab store nothing new · no dialog
+{"owed":{"seen":{"status":"过关啦！获得 10 分。 获得贴纸「第一颗星」！ 发现了星座卡「大熊座」！已收入图鉴，共 1 张。","dialogs":[]},"aborted":4,"album":{"counts":{"constellation-uma":1},"draws":{"lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3":{"id":"constellation-uma","first":true,"count":1,"at":1796574012858}},"last":{"id":"constellation-uma","first":true,"count":1,"roundId":"lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3","at":1796574012858}}},"authoritative":{"id":"constellation-uma","first":true,"count":1,"at":1796574012858}}
+{"deferred":false,"aborts":-1,"pageAborts":0,"recovered":560,"bytes":[8,13],"cards":["constellation-uma","constellation-lib"],"card":"constellation-uma","name":"大熊座","seed":"08080808080808080808080808080808","browserSeeds":["08080808080808080808080808080808","08080808080808080808080808080808"],"traces":[{"status":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","dialogs":["大熊座\nUrsa Major\n\n新发现！ · 共"],"written":["08080808080808080808080808080808"],"candidates":["08080808080808080808080808080808"]},{"status":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","dialogs":[],"written":["08080808080808080808080808080808"],"candidates":[]}],"score":[0,10,10],"draws":{"lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3":{"id":"constellation-uma","first":true,"count":1,"at":1796574012858}}}
+PASS two first-open tabs on a seedless save, B's seed transactions abort until lifted · one seed · the first card shown in both is the stored card · one draw, award once
+PASS two reloads of each tab store nothing new · no dialog
+{"deferred":false,"aborts":1,"pageAborts":0,"recovered":77,"bytes":[8,13],"cards":["constellation-uma","constellation-lib"],"card":"constellation-uma","name":"大熊座","seed":"08080808080808080808080808080808","browserSeeds":["08080808080808080808080808080808","08080808080808080808080808080808"],"traces":[{"status":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","dialogs":["大熊座\nUrsa Major\n\n新发现！ · 共"],"written":["08080808080808080808080808080808"],"candidates":["08080808080808080808080808080808"]},{"status":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","dialogs":[],"written":["08080808080808080808080808080808"],"candidates":[]}],"score":[0,10,10],"draws":{"lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3":{"id":"constellation-uma","first":true,"count":1,"at":1796574017162}}}
+PASS two first-open tabs on a seedless save, B's first seed transaction aborts · one seed · the first card shown in both is the stored card · one draw, award once
+PASS two reloads of each tab store nothing new · no dialog
+{"wakeEvents":[[],[]]}
+{"deferred":true,"aborts":1,"pageAborts":1,"recovered":76,"bytes":[8,13],"cards":["constellation-uma","constellation-lib"],"card":"constellation-uma","name":"大熊座","seed":"08080808080808080808080808080808","browserSeeds":["08080808080808080808080808080808","08080808080808080808080808080808"],"traces":[{"status":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","dialogs":["大熊座\nUrsa Major\n\n新发现！ · 共"],"written":["08080808080808080808080808080808"],"candidates":["08080808080808080808080808080808"]},{"status":"发现了星座卡「大熊座」！已收入图鉴，共 1 张。","dialogs":[],"written":["08080808080808080808080808080808"],"candidates":[]}],"score":[0,10,10],"draws":{"lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3":{"id":"constellation-uma","first":true,"count":1,"at":1796574020791}}}
+PASS two first-open tabs on a seedless save, both tabs' first seed transactions abort, then idle · one seed · the first card shown in both is the stored card · one draw, award once
+PASS two reloads of each tab store nothing new · no dialog
+startup PASS
+pendingPeer PASS
+pendingRead PASS
+boardTools PASS
+quota PASS
+focus PASS
+staleRace PASS
+seedlessRace PASS
+firstOpenSeedless PASS
+deferredSeedless PASS
+seedAbort PASS
+pendingIdle PASS
