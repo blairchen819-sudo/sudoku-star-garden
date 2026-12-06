@@ -255,6 +255,7 @@ function refreshFamilyView({ key }) {
       replayPeerStar(albumBefore);
       if (pendingStars().length) void settlePendingStars();
     }
+    if (stars && !starSeed && pendingStars().length) void ensureStarSeed();
   }
 }
 window.addEventListener('storage', refreshFamilyView);
@@ -476,11 +477,13 @@ function replayPeerStar(albumBefore) {
 // and visible across tabs once committed. Boards are settled only after this seed is known.
 const STAR_SEED_KEY = 'star-seed';
 let starSeed = null;
+let seedEnsuring = null;
 
 async function resolveStarSeed(hint) {
   const connection = await writeDatabase;
-  if (!connection) return null;
+  if (!connection) return { unavailable: true, seed: null };
   return new Promise(resolve => {
+    const failed = () => resolve({ unavailable: false, seed: null });
     try {
       const transaction = connection.transaction('writes', 'readwrite');
       const store = transaction.objectStore('writes');
@@ -492,19 +495,31 @@ async function resolveStarSeed(hint) {
         seed = stars.validStarSeed(hint) ?? stars.randomStarSeed();
         store.put(seed, STAR_SEED_KEY);
       };
-      transaction.oncomplete = () => resolve(seed);
-      transaction.onerror = () => resolve(null);
-      transaction.onabort = () => resolve(null);
+      transaction.oncomplete = () => resolve({ unavailable: false, seed });
+      transaction.onerror = failed;
+      transaction.onabort = failed;
     } catch {
-      resolve(null);
+      failed();
     }
   });
 }
 
-// Without IndexedDB, the save's own seed is read and written inside the serialized write instead.
-async function ensureStarSeed() {
+// Callers retry after a won board or a synced save while cards are owed; concurrent calls share one attempt.
+function ensureStarSeed() {
+  seedEnsuring ??= resolveSeed().finally(() => { seedEnsuring = null; });
+  return seedEnsuring;
+}
+
+// Only when IndexedDB cannot be opened at all is the save's own seed read and written inside the serialized
+// write. A failed seed transaction on an open database leaves the seed unknown, so owed cards stay owed.
+async function resolveSeed() {
+  if (starSeed) return;
   try {
-    const authoritative = await resolveStarSeed(game.constellations?.seed);
+    const { unavailable, seed: authoritative } = await resolveStarSeed(game.constellations?.seed);
+    if (!unavailable && !authoritative) {
+      get('save-warning').hidden = false;
+      return;
+    }
     await write(serialized => {
       if (!serialized) return;
       refreshFromStorage();
@@ -597,6 +612,7 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
     markPendingStar(round.id);
     draw = null;
   }
+  if (won && stars && !starSeed) void ensureStarSeed();
   if (saved && privateGame) {
     for (const cell of changedCells) privateGame.emit(round.id, {
       event_type: eventType, item_id: round.id.replaceAll(':', '-'),

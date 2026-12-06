@@ -116,8 +116,10 @@ test('private shell, Edge bundle and family modules do not load the album', () =
   const game = read('../dist/game.js');
   assert.doesNotMatch(game, /from ['"]\.\/star-/);
   assert.match(game, /privateGame \? Promise\.resolve\(null\) : loadStars\(\)/);
-  assert.equal(game.match(/ensureStarSeed\(\)/g).length, 2);
+  assert.equal(game.match(/(?<!function )ensureStarSeed\(\)/g).length, 3);
+  assert.match(game, /seedEnsuring \?\?= resolveSeed\(\)/);
   assert.match(game, /if \(!loaded\) return;[\s\S]*void ensureStarSeed\(\);\n\}\);/);
+  assert.equal(game.match(/stars && !starSeed[^;\n]*\) void ensureStarSeed\(\);/g).length, 2);
   assert.equal(game.match(/resolveStarSeed\(/g).length, 2);
   const privateCode = [...walk(new URL('../private/', import.meta.url)), ...walk(new URL('../supabase/', import.meta.url))]
     .filter(url => /\.(js|ts|sql|html)$/.test(url.pathname));
