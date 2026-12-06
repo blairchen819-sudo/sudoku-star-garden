@@ -37,7 +37,7 @@ const CANDIDATE_SHA256 = {
   'star-cards.css': 'ed21e436e4a627fe6bfd7c4527b3a8a6df622eabfdd5f9c4bb694c38cf859efa',
 };
 // star-album.js differs from the candidate only by the family card seed and its hash (see star-cards-v11-integration.md).
-const V14_STAR_ALBUM_SHA256 = 'edd5e1ec881524d58e7b752e021a6d6bb6697e103b89412aa1f03e158a9bf96b';
+const V14_STAR_ALBUM_SHA256 = 'c574a40a8022809cd6065fcd2e3d431010c0ee106fe8e500a7fd6d06349bdbaa';
 // v11 renders album tiles once and updates them in place (candidate sha d5903617…); see docs/star-cards-v11-integration.md.
 const V11_STAR_VIEW_SHA256 = '98d17cc3a7962ff2cc4611d09f028f1fce97bc043a95bf65c297f9bc9db3dd57';
 
@@ -116,10 +116,10 @@ test('private shell, Edge bundle and family modules do not load the album', () =
   const game = read('../dist/game.js');
   assert.doesNotMatch(game, /from ['"]\.\/star-/);
   assert.match(game, /privateGame \? Promise\.resolve\(null\) : loadStars\(\)/);
-  assert.equal(game.match(/(?<!function )ensureStarSeed\(\)/g).length, 3);
+  assert.equal(game.match(/(?<!function )ensureStarSeed\(\)/g).length, 2);
   assert.match(game, /seedEnsuring \?\?= resolveSeed\(\)/);
   assert.match(game, /if \(!loaded\) return;[\s\S]*void ensureStarSeed\(\);\n\}\);/);
-  assert.equal(game.match(/stars && !starSeed[^;\n]*\) void ensureStarSeed\(\);/g).length, 2);
+  assert.match(game, /function retryOwedStars\(\) \{\n  if \(stars && !starSeed && pendingStars\(\)\.length\) void ensureStarSeed\(\);/);
   assert.equal(game.match(/resolveStarSeed\(/g).length, 2);
   const privateCode = [...walk(new URL('../private/', import.meta.url)), ...walk(new URL('../supabase/', import.meta.url))]
     .filter(url => /\.(js|ts|sql|html)$/.test(url.pathname));

@@ -255,7 +255,7 @@ function refreshFamilyView({ key }) {
       replayPeerStar(albumBefore);
       if (pendingStars().length) void settlePendingStars();
     }
-    if (stars && !starSeed && pendingStars().length) void ensureStarSeed();
+    retryOwedStars();
   }
 }
 window.addEventListener('storage', refreshFamilyView);
@@ -478,6 +478,8 @@ function replayPeerStar(albumBefore) {
 const STAR_SEED_KEY = 'star-seed';
 let starSeed = null;
 let seedEnsuring = null;
+let seedRetry = null;
+let seedRetryDelay = 500;
 
 async function resolveStarSeed(hint) {
   const connection = await writeDatabase;
@@ -504,11 +506,31 @@ async function resolveStarSeed(hint) {
   });
 }
 
-// Callers retry after a won board or a synced save while cards are owed; concurrent calls share one attempt.
+// Concurrent calls share one attempt.
 function ensureStarSeed() {
   seedEnsuring ??= resolveSeed().finally(() => { seedEnsuring = null; });
   return seedEnsuring;
 }
+
+// Owed cards retry the seed after a won board, a synced save, the page showing again, and on a backoff timer
+// after a failed attempt, so a board left on its victory screen still gets its card.
+function retryOwedStars() {
+  if (stars && !starSeed && pendingStars().length) void ensureStarSeed();
+}
+
+function retrySeedLater() {
+  if (seedRetry || starSeed || !pendingStars().length) return;
+  seedRetry = setTimeout(() => {
+    seedRetry = null;
+    retryOwedStars();
+  }, seedRetryDelay);
+  seedRetryDelay = Math.min(seedRetryDelay * 2, 30000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') retryOwedStars();
+});
+window.addEventListener('focus', retryOwedStars);
 
 // Only when IndexedDB cannot be opened at all is the save's own seed read and written inside the serialized
 // write. A failed seed transaction on an open database leaves the seed unknown, so owed cards stay owed.
@@ -518,6 +540,7 @@ async function resolveSeed() {
     const { unavailable, seed: authoritative } = await resolveStarSeed(game.constellations?.seed);
     if (!unavailable && !authoritative) {
       get('save-warning').hidden = false;
+      retrySeedLater();
       return;
     }
     await write(serialized => {
@@ -537,7 +560,10 @@ async function resolveSeed() {
   } catch {
     get('save-warning').hidden = false;
   }
-  if (starSeed && pendingStars().length) void settlePendingStars();
+  if (!starSeed) return retrySeedLater();
+  clearTimeout(seedRetry);
+  seedRetry = null;
+  if (pendingStars().length) void settlePendingStars();
 }
 
 // Background settlement: callers do not await it, so it never rejects; a failed read keeps the marker for a later try.
@@ -612,7 +638,7 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
     markPendingStar(round.id);
     draw = null;
   }
-  if (won && stars && !starSeed) void ensureStarSeed();
+  if (won) retryOwedStars();
   if (saved && privateGame) {
     for (const cell of changedCells) privateGame.emit(round.id, {
       event_type: eventType, item_id: round.id.replaceAll(':', '-'),

@@ -4,7 +4,8 @@
 // and a failed storage read during that settlement stays handled.
 // From the review of 39858ac and 801eb23: two tabs finishing one board from stale copies, with or without a
 // card seed in the save, show the same stored card first. From the C1 read-back of bfdd02f: two tabs opened for the
-// first time on a seedless save, with the card drawn at once or owed until the album loads.
+// first time on a seedless save, with the card drawn at once or owed until the album loads. From the reviews of
+// bfdd02f and 1af726a: seed transactions that abort on an open database, and owed cards on an idle victory screen.
 // Synthetic saves only. STAR_DIST serves another dist (for example an older commit) to confirm the failures.
 // STAR_ENGINE=chromium runs the same cases in Chromium (WebKit by default).
 import assert from 'node:assert/strict';
@@ -236,6 +237,9 @@ function traceTab({ key, byte, stale, aborts = 0 }) {
   window.writtenSeeds = [];
   window.candidateSeeds = [];
   window.seen = { status: null, dialogs: [] };
+  window.wakeEvents = [];
+  addEventListener('focus', () => window.wakeEvents.push('focus'));
+  document.addEventListener('visibilitychange', () => window.wakeEvents.push(document.visibilityState));
   Storage.prototype.getItem = function (name) {
     return window.staleSave && name === key && this === localStorage ? view : nativeGet.call(this, name);
   };
@@ -285,7 +289,9 @@ const storedSeed = page => page.evaluate(() => new Promise(resolve => {
 // is held while both tabs finish the board, so the card is owed and drawn after the module loads. With `aborts`, B's
 // seed transactions abort on an open database: B must keep the card owed and show no card of its own, then read
 // back A's card once a later transaction succeeds (-1: after the aborts are lifted and a peer save is synced).
-async function firstOpenSeedless({ deferred = false, aborts = 0 } = {}) {
+// With `pageAborts` as well, both tabs' first seed transactions abort after the module loads, and nothing else
+// happens: no reload, no move, no sync. Both must still draw the owed card within 10 s.
+async function firstOpenSeedless({ deferred = false, aborts = 0, pageAborts = 0 } = {}) {
   const probe = await open();
   const probePage = await tab(probe);
   await probePage.waitForFunction(key => JSON.parse(localStorage.getItem(key) ?? 'null')?.constellations?.seed, FAMILY_SAVE_KEY);
@@ -306,7 +312,7 @@ async function firstOpenSeedless({ deferred = false, aborts = 0 } = {}) {
   const [page, peer] = await Promise.all(bytes.map(async (byte, index) => {
     const target = await context.newPage();
     target.on('pageerror', error => errors.push(error.message));
-    await target.addInitScript(traceTab, { key: FAMILY_SAVE_KEY, byte, stale: index ? stale : null, aborts: index ? aborts : 0 });
+    await target.addInitScript(traceTab, { key: FAMILY_SAVE_KEY, byte, stale: index ? stale : null, aborts: index ? aborts : pageAborts });
     return target;
   }));
   await Promise.all([page, peer].map(target => target.goto(base + '#sudoku', { waitUntil: 'commit' })));
@@ -347,6 +353,8 @@ async function firstOpenSeedless({ deferred = false, aborts = 0 } = {}) {
     assert.deepEqual(await Promise.all([page, peer].map(dialogOpen)), [false, false]);
     releaseAlbum();
   }
+  const released = Date.now();
+  if (pageAborts) await Promise.all([page, peer].map(target => target.evaluate(() => { window.wakeEvents = []; })));
   if (aborts === -1) {
     await page.locator('#status').getByText(/发现了星座卡/).waitFor();
     await peer.locator('#status').getByText(/过关啦！获得/).waitFor();
@@ -369,6 +377,14 @@ async function firstOpenSeedless({ deferred = false, aborts = 0 } = {}) {
     });
   }
   await Promise.all([page, peer].map(target => target.locator('#status').getByText(/发现了星座卡/).waitFor()));
+  const recovered = Date.now() - released;
+  if (pageAborts) {
+    const wakeEvents = await Promise.all([page, peer].map(target => target.evaluate(() => window.wakeEvents)));
+    note(JSON.stringify({ wakeEvents }));
+    assert.deepEqual(wakeEvents, [[], []], 'the retry timer draws the cards, not a focus or visibility change');
+    assert.deepEqual(await Promise.all([page, peer].map(target => target.evaluate(() => window.seedAborts))), [pageAborts, aborts]);
+    assert.ok(recovered <= 10000, `owed cards drawn ${recovered} ms after the album loads`);
+  }
   await page.waitForTimeout(500);
   await peer.evaluate(() => window.thawSave());
   await page.waitForTimeout(300);
@@ -381,7 +397,7 @@ async function firstOpenSeedless({ deferred = false, aborts = 0 } = {}) {
   const traces = await Promise.all([page, peer].map(target => target.evaluate(() =>
     ({ seen: window.seen, written: window.writtenSeeds, candidates: window.candidateSeeds }))));
   const browserSeeds = await Promise.all([page, peer].map(storedSeed));
-  note(JSON.stringify({ deferred, aborts, bytes, cards: bytes.map(candidate), card, name, seed, browserSeeds,
+  note(JSON.stringify({ deferred, aborts, pageAborts, recovered, bytes, cards: bytes.map(candidate), card, name, seed, browserSeeds,
     traces: traces.map(({ seen, written, candidates }) => ({ status: seen.status?.slice(-24),
       dialogs: seen.dialogs.map(body => body.slice(0, 24)), written, candidates })),
     score: [before.score, after.score, award], draws: after.constellations.draws, pending: after.constellations.pending }));
@@ -392,14 +408,15 @@ async function firstOpenSeedless({ deferred = false, aborts = 0 } = {}) {
     assert.ok(written.every(value => value === seed), 'no tab ever writes another seed');
   }
   assert.deepEqual(browserSeeds, [seed, seed], 'the stored seed is the browser seed');
-  if (aborts) assert.equal(seed, bytes[0].toString(16).padStart(2, '0').repeat(16), 'the seed is A\'s, the only committed one');
+  if (aborts && !pageAborts) assert.equal(seed, bytes[0].toString(16).padStart(2, '0').repeat(16), 'the seed is A\'s, the only committed one');
   assert.ok(traces.some(({ written }) => written.length), 'the seed is stored');
   assert.ok(traces.some(({ seen }) => seen.dialogs.length), 'the new card is shown');
   assert.deepEqual(after.constellations.draws, { [board.id]: { id: card, first: true, count: 1 } });
   assert.equal(after.constellations.pending, undefined);
   assert.equal(Object.values(after.constellations.counts).reduce((sum, count) => sum + count, 0), 1);
   assert.equal(after.score, before.score + award, 'the award is added once');
-  const variant = deferred ? ', card owed until the album loads' : aborts === -1 ? ', B\'s seed transactions abort until lifted'
+  const variant = pageAborts ? ', both tabs\' first seed transactions abort, then idle'
+    : deferred ? ', card owed until the album loads' : aborts === -1 ? ', B\'s seed transactions abort until lifted'
     : aborts ? ', B\'s first seed transaction aborts' : '';
   note(`PASS two first-open tabs on a seedless save${variant} · one seed · the first card shown in both is the stored card · one draw, award once`);
 
@@ -686,6 +703,7 @@ const cases = {
     await firstOpenSeedless({ aborts: -1 });
     await firstOpenSeedless({ aborts: 1 });
   },
+  pendingIdle: () => firstOpenSeedless({ deferred: true, aborts: 1, pageAborts: 1 }),
 };
 
 const results = [];

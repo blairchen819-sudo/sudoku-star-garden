@@ -446,7 +446,8 @@ function pickUniform(list, roll) {
   return list[roll % list.length];
 }
 
-// cyrb53: a 53-bit hash of seed and round id. Its output modulo 12 is uniform to within 2^-49.
+// cyrb53: a 53-bit hash of seed and round id. If its output is uniform over 2^53 values, modulo 12 adds a bias
+// below 2^-49; the hash is not proven uniform, so the unit test checks the spread over many rounds.
 function cyrb53(text) {
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
