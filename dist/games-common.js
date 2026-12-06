@@ -4,7 +4,9 @@ import { DINO_CARD_POOL } from './dino-album.js';
 // star-album.js because the private shell and Edge bundle ship games-common.js without it.
 export const PUBLIC_STAR_ASSETS = Object.freeze([
   'star-album.js', 'star-view.js', 'star-cards.css',
-  ...['ori', 'cas', 'cru', 'uma', 'umi', 'cyg', 'lyr', 'aql', 'sco', 'tau', 'gem', 'leo']
+  'media/constellations/catalog.js', 'media/constellations/credits.html',
+  'media/constellations/D3-CELESTIAL-LICENSE.txt',
+  ...['ori', 'cas', 'cru', 'uma', 'umi', 'cyg', 'lyr', 'aql', 'sco', 'tau', 'gem', 'leo', 'and', 'peg', 'per', 'aur', 'cma', 'cmi', 'boo', 'vir', 'lib', 'sgr', 'cap', 'aqr', 'psc', 'ari', 'cnc', 'oph', 'dra', 'cep', 'her', 'del', 'col', 'gru', 'pav', 'tra']
     .map(code => `media/constellations/constellation-${code}.webp`),
 ]);
 
@@ -136,7 +138,7 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheName = cachePrefix + 'v8-family-parent:' + scope;
+  const cacheName = cachePrefix + 'v9-star-cards:' + scope;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
@@ -158,7 +160,7 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
   const index = new URL('index.html', scope).href;
   const mime = {
     html: /^text\/html$/, css: /^text\/css$/, js: /^(text|application)\/javascript$/,
-    webp: /^image\/webp$/, mp3: /^audio\/mpeg$/,
+    txt: /^text\/plain$/, webp: /^image\/webp$/, mp3: /^audio\/mpeg$/,
   };
 
   async function fetchAsset(url) {

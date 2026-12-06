@@ -6,20 +6,28 @@
 // card seed in the save, show the same stored card first. From the C1 read-back of bfdd02f: two tabs opened for the
 // first time on a seedless save, with the card drawn at once or owed until the album loads. From the reviews of
 // bfdd02f and 1af726a: seed transactions that abort on an open database, and owed cards on an idle victory screen.
-// Synthetic saves only. STAR_DIST serves another dist (for example an older commit) to confirm the failures.
+// Synthetic saves only. Card-positive fixtures select a deterministic seed under the weighted rule.
 // STAR_ENGINE=chromium runs the same cases in Chromium (WebKit by default).
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { loadLibrary } from '../dist/library.js';
 import { FAMILY_SAVE_KEY, readFamily, serializeFamily } from '../dist/family.js';
-import { newStarAlbum, STAR_CARD_BY_ID, STAR_CARD_IDS, starCardFor } from '../dist/star-album.js';
+import { newStarAlbum, STAR_CARD_BY_ID, STAR_CARD_IDS, starResultFor } from '../dist/star-album.js';
 
 const require = createRequire(import.meta.url);
 const engine = process.env.STAR_ENGINE || 'webkit';
 const browserType = require(process.env.PLAYWRIGHT_MODULE || 'playwright')[engine];
+const [[firstRoundId]] = await loadLibrary('warmup');
+const candidateBytes = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0').repeat(16));
+const defaultSeed = candidateBytes.find(seed => starResultFor(seed, firstRoundId));
+const fixture = readFamily(null, true);
+fixture.constellations = { seed: defaultSeed };
+const defaultSave = serializeFamily(fixture);
+
 const dist = new URL(process.env.STAR_DIST || '../dist/', import.meta.url);
-const evidence = new URL('../output/evidence/star-cards-v11/', import.meta.url);
+const evidence = new URL('../output/evidence/star-cards-36/', import.meta.url);
 await mkdir(evidence, { recursive: true });
 const only = process.env.STAR_REGRESSION?.split(',');
 
@@ -49,7 +57,7 @@ const note = line => { log.push(line); console.log(line); };
 const errors = [];
 const browser = await browserType.launch({ headless: true });
 
-async function open(save = null) {
+async function open(save = defaultSave) {
   const context = await browser.newContext({
     viewport: { width: 834, height: 1194 }, isMobile: true, hasTouch: true, locale: 'zh-CN',
     reducedMotion: 'reduce', serviceWorkers: 'block',
@@ -113,7 +121,7 @@ async function pendingRound() {
   const board = await startBoard(page);
   for (const index of board.blanks) await enter(page, index, board.solution[index]);
   await page.locator('#status').getByText(/过关啦！获得/).waitFor();
-  assert.deepEqual((await save(page)).constellations, { pending: [board.id] });
+  assert.deepEqual((await save(page)).constellationsV2, { pending: [board.id] });
   return { context, page, board };
 }
 
@@ -150,9 +158,9 @@ async function staleRace(seedless) {
     await page.evaluate(({ key, stale }) => localStorage.setItem(key, stale), { key: FAMILY_SAVE_KEY, stale });
     await page.reload();
     await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).constellations?.seed, FAMILY_SAVE_KEY);
-    const expected = starCardFor((await save(page)).constellations.seed, board.id);
+    const expected = starResultFor((await save(page)).constellations.seed, board.id);
     byte = Array.from({ length: 256 }, (_, value) => value)
-      .find(value => starCardFor(value.toString(16).padStart(2, '0').repeat(16), board.id) !== expected);
+      .find(value => starResultFor(value.toString(16).padStart(2, '0').repeat(16), board.id) !== expected);
   }
   await peer.evaluate(({ key, stale, byte }) => {
     const native = Storage.prototype.getItem;
@@ -168,7 +176,7 @@ async function staleRace(seedless) {
   await page.waitForFunction(() => document.getElementById('star-card-dialog')?.open);
   const firstSeen = [await page.locator('#star-card-body').innerText()];
   const winner = await save(page);
-  const card = starCardFor(winner.constellations.seed, board.id);
+  const card = starResultFor(winner.constellations.seed, board.id);
   const name = STAR_CARD_BY_ID[card].name['zh-CN'];
   await peer.locator(`#board [data-index="${last}"]`).tap();
   await peer.locator('#keypad button').getByText(String(board.solution[last]), { exact: true }).tap();
@@ -184,10 +192,10 @@ async function staleRace(seedless) {
   const texts = await Promise.all([page, peer].map(target => target.locator('#status').innerText()));
   note(JSON.stringify({ seedless, byte, card, name, opened, firstSeen: firstSeen.map(body => body && body.slice(0, 24)),
     peerFirstText: peerFirstText.slice(-24), seed: [winner.constellations.seed, after.constellations.seed],
-    score: [before.score, after.score, award], draws: after.constellations.draws, counts: after.constellations.counts }));
+    score: [before.score, after.score, award], draws: after.constellationsV2.draws, counts: after.constellationsV2.counts }));
   assert.equal(after.constellations.seed, winner.constellations.seed, 'the seed is never replaced');
-  assert.deepEqual(after.constellations.draws, { [board.id]: { id: card, first: true, count: 1 } });
-  assert.equal(Object.values(after.constellations.counts).reduce((sum, count) => sum + count, 0), 1);
+  assert.deepEqual(after.constellationsV2.draws, { [board.id]: { id: card, first: true, count: 1 } });
+  assert.equal(Object.values(after.constellationsV2.counts).reduce((sum, count) => sum + count, 0), 1);
   assert.equal(after.score, before.score + award, 'the award is added once');
   assert.ok(opened.some(Boolean));
   assert.match(peerFirstText, new RegExp(`发现了星座卡「${name}」`), 'the first text in the stale tab names the stored card');
@@ -199,7 +207,7 @@ async function staleRace(seedless) {
     await target.reload();
     await target.locator('#status').getByText(new RegExp(`发现了星座卡「${name}」`)).waitFor();
     assert.equal(await dialogOpen(target), false);
-    assert.deepEqual((await save(target)).constellations, after.constellations);
+    assert.deepEqual((await save(target)).constellationsV2, after.constellationsV2);
   }
   assert.equal((await save(page)).score, after.score);
   note('PASS reloads of both tabs store nothing new · the stored card is replayed without a dialog');
@@ -299,8 +307,10 @@ async function firstOpenSeedless({ deferred = false, aborts = 0, pageAborts = 0 
   await probe.close();
   delete fixture.constellations;
   const roundId = fixture.rounds[fixture.level].id;
-  const candidate = byte => starCardFor(byte.toString(16).padStart(2, '0').repeat(16), roundId);
-  const bytes = [0x11, Array.from({ length: 256 }, (_, value) => value).find(value => candidate(value) !== candidate(0x11))];
+  const candidate = byte => starResultFor(byte.toString(16).padStart(2, '0').repeat(16), roundId);
+  const values = Array.from({ length: 256 }, (_, value) => value);
+  const first = values.find(value => candidate(value));
+  const bytes = [first, values.find(value => candidate(value) && candidate(value) !== candidate(first))];
   const stale = JSON.stringify(fixture);
 
   const context = await open();
@@ -349,7 +359,7 @@ async function firstOpenSeedless({ deferred = false, aborts = 0, pageAborts = 0 
   }));
   if (deferred) {
     await Promise.all([page, peer].map(target => target.locator('#status').getByText(/过关啦！获得/).waitFor()));
-    assert.deepEqual((await save(page)).constellations, { pending: [board.id] });
+    assert.deepEqual((await save(page)).constellationsV2, { pending: [board.id] });
     assert.deepEqual(await Promise.all([page, peer].map(dialogOpen)), [false, false]);
     releaseAlbum();
   }
@@ -359,12 +369,12 @@ async function firstOpenSeedless({ deferred = false, aborts = 0, pageAborts = 0 
     await page.locator('#status').getByText(/发现了星座卡/).waitFor();
     await peer.locator('#status').getByText(/过关啦！获得/).waitFor();
     await page.waitForFunction(({ key, id }) => {
-      const { constellations } = JSON.parse(localStorage.getItem(key));
-      return constellations?.draws?.[id] && !constellations.pending;
+      const { constellationsV2 } = JSON.parse(localStorage.getItem(key));
+      return constellationsV2?.draws?.[id] && !constellationsV2.pending;
     }, { key: FAMILY_SAVE_KEY, id: roundId });
     await peer.waitForTimeout(500);
     const owed = await peer.evaluate(() => ({ seen: window.seen, aborted: window.seedAborts,
-      album: JSON.parse(window.staleView()).constellations, warning: !document.getElementById('save-warning').hidden }));
+      album: JSON.parse(window.staleView()).constellationsV2, warning: !document.getElementById('save-warning').hidden }));
     note(JSON.stringify({ owed }));
     assert.deepEqual(owed.seen, { status: null, dialogs: [] }, 'without the browser seed B shows no card');
     assert.ok(owed.aborted >= 2, 'the won board retries the seed transaction');
@@ -391,7 +401,7 @@ async function firstOpenSeedless({ deferred = false, aborts = 0, pageAborts = 0 
 
   const after = await save(page);
   const seed = after.constellations.seed;
-  const card = starCardFor(seed, board.id);
+  const card = starResultFor(seed, board.id);
   const name = STAR_CARD_BY_ID[card].name['zh-CN'];
   const award = after.rounds[after.level].award;
   const traces = await Promise.all([page, peer].map(target => target.evaluate(() =>
@@ -400,7 +410,7 @@ async function firstOpenSeedless({ deferred = false, aborts = 0, pageAborts = 0 
   note(JSON.stringify({ deferred, aborts, pageAborts, recovered, bytes, cards: bytes.map(candidate), card, name, seed, browserSeeds,
     traces: traces.map(({ seen, written, candidates }) => ({ status: seen.status?.slice(-24),
       dialogs: seen.dialogs.map(body => body.slice(0, 24)), written, candidates })),
-    score: [before.score, after.score, award], draws: after.constellations.draws, pending: after.constellations.pending }));
+    score: [before.score, after.score, award], draws: after.constellationsV2.draws, pending: after.constellationsV2.pending }));
   assert.ok(bytes.some(byte => byte.toString(16).padStart(2, '0').repeat(16) === seed), 'the seed is one tab\'s candidate');
   for (const { seen, written } of traces) {
     assert.match(seen.status ?? '', new RegExp(`发现了星座卡「${name}」`), 'the first card text names the stored card');
@@ -411,9 +421,9 @@ async function firstOpenSeedless({ deferred = false, aborts = 0, pageAborts = 0 
   if (aborts && !pageAborts) assert.equal(seed, bytes[0].toString(16).padStart(2, '0').repeat(16), 'the seed is A\'s, the only committed one');
   assert.ok(traces.some(({ written }) => written.length), 'the seed is stored');
   assert.ok(traces.some(({ seen }) => seen.dialogs.length), 'the new card is shown');
-  assert.deepEqual(after.constellations.draws, { [board.id]: { id: card, first: true, count: 1 } });
-  assert.equal(after.constellations.pending, undefined);
-  assert.equal(Object.values(after.constellations.counts).reduce((sum, count) => sum + count, 0), 1);
+  assert.deepEqual(after.constellationsV2.draws, { [board.id]: { id: card, first: true, count: 1 } });
+  assert.equal(after.constellationsV2.pending, undefined);
+  assert.equal(Object.values(after.constellationsV2.counts).reduce((sum, count) => sum + count, 0), 1);
   assert.equal(after.score, before.score + award, 'the award is added once');
   const variant = pageAborts ? ', both tabs\' first seed transactions abort, then idle'
     : deferred ? ', card owed until the album loads' : aborts === -1 ? ', B\'s seed transactions abort until lifted'
@@ -425,7 +435,7 @@ async function firstOpenSeedless({ deferred = false, aborts = 0, pageAborts = 0 
     await target.locator('#status').getByText(new RegExp(`发现了星座卡「${name}」`)).waitFor();
     await target.waitForTimeout(300);
     assert.deepEqual(await target.evaluate(() => window.seen.dialogs), []);
-    assert.deepEqual((await save(target)).constellations, after.constellations);
+    assert.deepEqual((await save(target)).constellationsV2, after.constellationsV2);
   }
   assert.equal((await save(page)).score, after.score);
   note('PASS two reloads of each tab store nothing new · no dialog');
@@ -449,27 +459,27 @@ const cases = {
     for (const index of board.blanks) await enter(page, index, board.solution[index]);
     await page.locator('#status').getByText(/过关啦！获得/).waitFor();
     let state = await save(page);
-    assert.deepEqual(state.constellations, { pending: [board.id] });
+    assert.deepEqual(state.constellationsV2, { pending: [board.id] });
     assert.equal(await dialogOpen(page), false);
     note('PASS settlement before the album loads · award and pending marker stored together · no card shown yet');
 
     await page.reload({ waitUntil: 'commit' });
     await page.waitForFunction(() => document.getElementById('board').dataset.puzzleId);
     await page.locator('#status').getByText(/过关啦！获得/).waitFor();
-    assert.deepEqual((await save(page)).constellations, { pending: [board.id] });
+    assert.deepEqual((await save(page)).constellationsV2, { pending: [board.id] });
     releaseAlbum();
     await page.waitForFunction(() => document.getElementById('star-card-dialog')?.open);
     assert.match(await page.locator('#star-card-body').innerText(), /新发现/);
     await page.locator('#status').getByText(/发现了星座卡/).waitFor();
     state = await save(page);
-    assert.deepEqual(Object.keys(state.constellations.draws), [board.id]);
-    assert.equal(state.constellations.pending, undefined);
-    assert.equal(Object.values(state.constellations.counts).reduce((sum, count) => sum + count, 0), 1);
+    assert.deepEqual(Object.keys(state.constellationsV2.draws), [board.id]);
+    assert.equal(state.constellationsV2.pending, undefined);
+    assert.equal(Object.values(state.constellationsV2.counts).reduce((sum, count) => sum + count, 0), 1);
     await page.locator('#star-card-close').tap();
     await page.reload();
     await page.locator('#status').getByText(/发现了星座卡/).waitFor();
     assert.equal(await dialogOpen(page), false);
-    assert.deepEqual((await save(page)).constellations, state.constellations);
+    assert.deepEqual((await save(page)).constellationsV2, state.constellationsV2);
     note('PASS album loads after a reload · the owed card is drawn once for the same round · later reloads replay it');
     await context.close();
   },
@@ -492,16 +502,16 @@ const cases = {
     }
     releaseAlbum();
     await Promise.all([page, peer].map(tab => tab.locator('#star-album-open:visible').waitFor()));
-    await page.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellations?.draws?.[id],
+    await page.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellationsV2?.draws?.[id],
       { key: FAMILY_SAVE_KEY, id: board.id });
     const synced = await Promise.all([page, peer].map(tab => tab.locator('#status').getByText(/发现了星座卡/)
       .waitFor({ timeout: 3000 }).then(() => true, () => false)));
     const state = await save(page);
     const statuses = await Promise.all([page, peer].map(tab => tab.locator('#status').innerText()));
     const dialogs = await Promise.all([page, peer].map(dialogOpen));
-    note(JSON.stringify({ statuses, dialogs, draws: state.constellations.draws }));
-    assert.equal(Object.values(state.constellations.counts).reduce((sum, count) => sum + count, 0), 1);
-    assert.equal(state.constellations.pending, undefined);
+    note(JSON.stringify({ statuses, dialogs, draws: state.constellationsV2.draws }));
+    assert.equal(Object.values(state.constellationsV2.counts).reduce((sum, count) => sum + count, 0), 1);
+    assert.equal(state.constellationsV2.pending, undefined);
     assert.deepEqual(synced, [true, true], 'both tabs must read back the same card without reloading');
     assert.equal(statuses[0], statuses[1]);
     assert.equal(dialogs.filter(Boolean).length, 1, 'only the tab that stored the draw shows the dialog');
@@ -528,7 +538,7 @@ const cases = {
     errors.length = before;
     note(JSON.stringify({ errors: pageErrors }));
     assert.deepEqual(pageErrors, [], 'a failed read during settlement must not escape as an unhandled error');
-    assert.deepEqual((await page.evaluate(() => window.storedSave())).constellations, { pending: [board.id] });
+    assert.deepEqual((await page.evaluate(() => window.storedSave())).constellationsV2, { pending: [board.id] });
     assert.equal(await dialogOpen(page), false);
     assert.equal(await page.locator('#save-warning').isVisible(), true);
     note('PASS storage read fails during settlement · no unhandled error · marker kept · v11 save warning shown');
@@ -536,11 +546,11 @@ const cases = {
     await page.evaluate(() => window.restoreGetItem());
     await page.locator('#new').tap();
     await page.waitForFunction(id => document.getElementById('board').dataset.puzzleId !== id, board.id);
-    await page.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellations?.draws?.[id],
+    await page.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellationsV2?.draws?.[id],
       { key: FAMILY_SAVE_KEY, id: board.id });
     const later = await save(page);
-    assert.equal(later.constellations.pending, undefined);
-    assert.equal(Object.keys(later.constellations.draws).length, 1);
+    assert.equal(later.constellationsV2.pending, undefined);
+    assert.equal(Object.keys(later.constellationsV2.draws).length, 1);
     note('PASS reads recover · the next save settles the kept marker once');
     await context.close();
   },
@@ -549,7 +559,7 @@ const cases = {
     const { context, page, board } = await pendingRound();
     const stored = () => page.evaluate(key => {
       const state = JSON.parse(localStorage.getItem(key));
-      return { values: state.rounds[state.level].values, constellations: state.constellations };
+      return { values: state.rounds[state.level].values, constellationsV2: state.constellationsV2 };
     }, FAMILY_SAVE_KEY);
     const waitValues = (cells, filled) => page.waitForFunction(({ key, cells, filled }) => {
       const { values } = JSON.parse(localStorage.getItem(key)).rounds[JSON.parse(localStorage.getItem(key)).level];
@@ -568,18 +578,18 @@ const cases = {
     };
     await useTools();
     let state = await stored();
-    assert.deepEqual(state.constellations, { pending: [board.id] });
+    assert.deepEqual(state.constellationsV2, { pending: [board.id] });
     assert.equal(await dialogOpen(page), false);
     note('PASS new board, clear hand entries and undo while a card is owed · no draw · marker kept');
 
     releaseAlbum();
-    await page.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellations?.draws?.[id],
+    await page.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellationsV2?.draws?.[id],
       { key: FAMILY_SAVE_KEY, id: board.id });
     await useTools();
     state = await stored();
-    assert.deepEqual(Object.keys(state.constellations.draws), [board.id]);
-    assert.equal(state.constellations.pending, undefined);
-    assert.equal(Object.values(state.constellations.counts).reduce((sum, count) => sum + count, 0), 1);
+    assert.deepEqual(Object.keys(state.constellationsV2.draws), [board.id]);
+    assert.equal(state.constellationsV2.pending, undefined);
+    assert.equal(Object.values(state.constellationsV2.counts).reduce((sum, count) => sum + count, 0), 1);
     assert.equal(await dialogOpen(page), false, 'the owed card for an earlier board is filed without a dialog');
     note('PASS album loads on another board · owed card filed once, no dialog · clear and undo add nothing');
     await context.close();
@@ -603,7 +613,7 @@ const cases = {
     await enter(page, last, board.solution[last], false);
     await page.locator('#save-warning:visible').waitFor();
     await page.waitForTimeout(500);
-    const result = { draws: Object.keys((await save(page)).constellations?.draws ?? {}).length,
+    const result = { draws: Object.keys((await save(page)).constellationsV2?.draws ?? {}).length,
       dialogOpen: await dialogOpen(page), warning: await page.locator('#save-warning').isVisible() };
     note(JSON.stringify(result));
     assert.deepEqual(result, { draws: 0, dialogOpen: false, warning: true }, 'a failed write must not show a card');
@@ -613,11 +623,11 @@ const cases = {
     await page.evaluate(() => window.restoreSetItem());
     await page.locator('#new').tap();
     await page.waitForFunction(id => document.getElementById('board').dataset.puzzleId !== id, board.id);
-    await page.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellations?.draws?.[id], { key: FAMILY_SAVE_KEY, id: board.id });
+    await page.waitForFunction(({ key, id }) => JSON.parse(localStorage.getItem(key)).constellationsV2?.draws?.[id], { key: FAMILY_SAVE_KEY, id: board.id });
     const later = await save(page);
     assert.ok(later.completed.includes(board.id));
-    assert.equal(later.constellations.pending, undefined);
-    assert.equal(Object.keys(later.constellations.draws).length, 1);
+    assert.equal(later.constellationsV2.pending, undefined);
+    assert.equal(Object.keys(later.constellationsV2.draws).length, 1);
     note('PASS the next successful save stores the award with its marker · the card is drawn once, not lost');
 
     const fresh = await open();
@@ -637,8 +647,8 @@ const cases = {
     await other.waitForFunction(() => document.getElementById('board').dataset.puzzleId);
     const reloaded = await save(other);
     // The family seed may be stored on load, but the failed award leaves no card and no marker behind.
-    assert.deepEqual(reloaded.constellations?.draws ?? {}, {});
-    assert.equal(reloaded.constellations?.pending, undefined);
+    assert.deepEqual(reloaded.constellationsV2?.draws ?? {}, {});
+    assert.equal(reloaded.constellationsV2?.pending, undefined);
     assert.equal(reloaded.completed.includes(second.id), false);
     assert.equal(await dialogOpen(other), false);
     note('PASS failed award save then reload · no award and no card');
@@ -677,7 +687,7 @@ const cases = {
     note('PASS unrelated peer save · album tile keeps focus and its node');
 
     await peerWrite(STAR_CARD_IDS[1]);
-    await page.locator('#star-album-progress').getByText('已收集 2 / 12').waitFor();
+    await page.locator('#star-album-progress').getByText('已收集 2 / 36').waitFor();
     assert.equal(await page.locator('#star-album-grid .star-tile').nth(1).getAttribute('data-state'), 'owned');
     assert.equal(await focusedCard(), STAR_CARD_IDS[0], 'album change keeps album focus');
     note('PASS peer album change · grid updates in place · focus stays on the same card');
@@ -685,7 +695,7 @@ const cases = {
     await tile.tap();
     await page.waitForFunction(() => document.getElementById('star-card-dialog')?.open);
     await peerWrite(STAR_CARD_IDS[5]);
-    await page.locator('#star-album-progress').getByText('已收集 3 / 12').waitFor();
+    await page.locator('#star-album-progress').getByText('已收集 3 / 36').waitFor();
     assert.equal(await dialogOpen(page), true);
     assert.equal(await focusedCard(), 'star-card-close');
     await page.locator('#star-card-close').tap();

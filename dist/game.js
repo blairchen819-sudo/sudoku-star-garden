@@ -193,7 +193,7 @@ function save() {
     familySaved = true;
     rawSave = snapshot;
     get('save-warning').hidden = true;
-    if (stars && pendingStars().length) queueMicrotask(() => void settlePendingStars());
+    if (stars && hasPendingStars()) queueMicrotask(() => void settlePendingStars());
     return true;
   } catch {
     get('save-warning').hidden = false;
@@ -247,15 +247,15 @@ function refreshFromStorage() {
 function refreshFamilyView({ key }) {
   if (key === null || key === saveKey || (saveKeys.includes(key) && !saveStorage.getItem(saveKey))) {
     const previousRewards = JSON.stringify(game.rewards);
-    const albumBefore = game.constellations;
+    const albumBefore = starSnapshot();
     refreshFromStorage();
     if (JSON.stringify(game.rewards) !== previousRewards) refreshRewards();
     dinoView.refresh();
     lobbyView?.refresh();
-    if (JSON.stringify(game.constellations ?? null) !== JSON.stringify(albumBefore ?? null)) {
+    if (JSON.stringify(starSnapshot()) !== JSON.stringify(albumBefore)) {
       starView?.refresh();
       replayPeerStar(albumBefore);
-      if (pendingStars().length) void settlePendingStars();
+      if (hasPendingStars()) void settlePendingStars();
     }
     retryOwedStars();
   }
@@ -457,21 +457,43 @@ function select(index, focus = false) {
   else say(pencil ? '笔记打开了，可以记下几个可能的数字。' : '选一个数字填进去。');
 }
 
-// Awarded rounds still owed a card: the album module was not loaded yet, or the award save failed.
-function pendingStars() {
-  const pending = game.constellations?.pending;
+// Legacy and weighted awards share the save transaction, but v18 only settles its own pending list.
+function pendingStars(album = game.constellationsV2) {
+  const pending = album?.pending;
   return Array.isArray(pending) ? pending.filter(id => typeof id === 'string' && game.completed.includes(id)) : [];
 }
 
-function markPendingStar(id) {
-  game.constellations = { ...game.constellations, pending: [...new Set([...pendingStars(), id])] };
+function hasPendingStars() {
+  return pendingStars().length || (game.constellations && pendingStars(game.constellations).length);
 }
 
-// Another tab settled the active round's owed card: read the same card back into the victory text, without a dialog.
-function replayPeerStar(albumBefore) {
+function markPendingStar(id) {
+  const album = game.constellationsV2;
+  game.constellationsV2 = { ...album, pending: [...new Set([...pendingStars(), id])] };
+}
+
+function starSnapshot() {
+  return [game.constellations, game.constellationsV2];
+}
+
+function restoreStars([legacy, weighted]) {
+  game.constellations = legacy;
+  game.constellationsV2 = weighted;
+}
+
+// Another tab settled the active round's owed card: show the same victory text without a dialog.
+function replayPeerStar([legacy, weighted]) {
   const round = ready ? activeRound() : null;
-  if (!stars || !round?.award || albumBefore?.draws?.[round.id] || !game.constellations?.draws?.[round.id]) return;
+  if (!stars || !round?.award || stars.starDrawForRound({ constellations: legacy, constellationsV2: weighted }, round.id)
+    || !stars.starDrawForRound(game, round.id)) return;
   say(victoryMessage(round));
+}
+
+function settleOwedStars() {
+  const draws = new Map();
+  for (const id of pendingStars(game.constellations ?? {})) draws.set(id, stars.settleStarDraw(game, id));
+  for (const id of pendingStars()) draws.set(id, stars.settleWeightedStarDraw(game, id, starSeed));
+  return draws;
 }
 
 // The family's card seed. Web Locks only serialize writes; another tab's localStorage can still return a save
@@ -517,11 +539,11 @@ function ensureStarSeed() {
 // Owed cards retry the seed after a won board, a synced save, the page showing again, and on a backoff timer
 // after a failed attempt, so a board left on its victory screen still gets its card.
 function retryOwedStars() {
-  if (stars && !starSeed && pendingStars().length) void ensureStarSeed();
+  if (stars && !starSeed && hasPendingStars()) void ensureStarSeed();
 }
 
 function retrySeedLater() {
-  if (seedRetry || starSeed || !pendingStars().length) return;
+  if (seedRetry || starSeed || !hasPendingStars()) return;
   seedRetry = setTimeout(() => {
     seedRetry = null;
     retryOwedStars();
@@ -565,7 +587,7 @@ async function resolveSeed() {
   if (!starSeed) return retrySeedLater();
   clearTimeout(seedRetry);
   seedRetry = null;
-  if (pendingStars().length) void settlePendingStars();
+  if (hasPendingStars()) void settlePendingStars();
 }
 
 // Background settlement: callers do not await it, so it never rejects; a failed read keeps the marker for a later try.
@@ -573,11 +595,10 @@ function settlePendingStars() {
   if (!stars || !starSeed) return Promise.resolve();
   return write(serialized => {
     if (!serialized) return;
-    const albumBefore = game.constellations;
+    const albumBefore = starSnapshot();
     refreshFromStorage();
     replayPeerStar(albumBefore);
-    const pending = pendingStars();
-    if (!pending.length) return;
+    if (!hasPendingStars()) return;
     let stored;
     try {
       stored = loadSnapshot().snapshot;
@@ -586,11 +607,11 @@ function settlePendingStars() {
       return;
     }
     if (stored !== rawSave) return;
-    const before = game.constellations;
+    const before = starSnapshot();
     game.constellations = stars.withStarSeed(game.constellations, starSeed);
-    const draws = new Map(pending.map(id => [id, stars.settleStarDraw(game, id)]));
+    const draws = settleOwedStars();
     if (!save()) {
-      game.constellations = before;
+      restoreStars(before);
       return;
     }
     starView.refresh();
@@ -608,7 +629,7 @@ function settlePendingStars() {
 
 function victoryMessage(round) {
   const stickers = round.unlocked.length ? ` 获得贴纸「${round.unlocked.join('」「')}」！` : '';
-  const star = stars?.describeStarDraw(game.constellations?.draws?.[round.id]);
+  const star = stars?.describeStarDraw(stars.starDrawForRound(game, round.id));
   return `过关啦！获得 ${round.award} 分。${stickers}${star ? ` ${star}` : ''}`;
 }
 
@@ -618,7 +639,7 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
   showCheck = false;
   const places = round.values.map((_, i) => place(i, LEVELS[game.level]));
   const won = awardCompletion(game, game.level, activePuzzle().solution);
-  const albumBefore = game.constellations;
+  const albumBefore = starSnapshot();
   let draw = null;
   if (won) {
     const reservation = sudokuReservation(round.id);
@@ -629,14 +650,14 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
     // Before the seed is known the card stays owed, so the first card shown always comes from that seed.
     if (stars && starSeed) {
       game.constellations = stars.withStarSeed(game.constellations, starSeed);
-      for (const id of pendingStars()) stars.settleStarDraw(game, id);
-      draw = stars.settleStarDraw(game, round.id);
+      settleOwedStars();
+      draw = stars.settleWeightedStarDraw(game, round.id, starSeed);
     } else if (!privateGame) markPendingStar(round.id);
   }
   const saved = save();
   if (won && !privateGame && !saved) {
     // Only a stored award may carry its card; the marker rides along if a later save stores the award.
-    game.constellations = albumBefore;
+    restoreStars(albumBefore);
     markPendingStar(round.id);
     draw = null;
   }
@@ -1211,7 +1232,7 @@ lobbyView = setupLobby({
 void starsLoading.then(loaded => {
   if (!loaded) return;
   starView = loaded.setupStars({
-    getAlbum: () => loaded.normalizeStarAlbum(game.constellations),
+    getAlbum: () => loaded.combinedStarAlbum(game),
     onOpenChange: open => {
       if (open) rewardView.dismiss();
     },

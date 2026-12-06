@@ -9,18 +9,18 @@ import { readFamily } from '../dist/family.js';
 import { puzzleFor } from '../dist/puzzles.js';
 import { monthlyProgress } from '../dist/rewards.js';
 
-test('Edna first-batch catalog is schema 1 with twelve stable ids', () => {
-  assert.equal(STAR_SCHEMA_VERSION, 1);
+test('Edna schema 2 retains the first twelve ids and their order', () => {
+  assert.equal(STAR_SCHEMA_VERSION, 2);
   assert.equal(STAR_COLLECTION_ID, 'star-sudoku-constellations');
-  assert.equal(STAR_CARD_TOTAL, 12);
-  assert.deepEqual(STAR_CARD_IDS, [
+  assert.equal(STAR_CARD_TOTAL, 36);
+  assert.deepEqual(STAR_CARD_IDS.slice(0, 12), [
     'constellation-ori', 'constellation-cas', 'constellation-cru', 'constellation-uma',
     'constellation-umi', 'constellation-cyg', 'constellation-lyr', 'constellation-aql',
     'constellation-sco', 'constellation-tau', 'constellation-gem', 'constellation-leo',
   ]);
 });
 
-test('star draws are equal-probability across the full catalog', () => {
+test('star draws are equal-probability across the v18 catalog', () => {
   const hits = new Map();
   for (let index = 0; index < 12; index += 1) {
     const { id } = chooseStarCard([index]);
@@ -30,9 +30,9 @@ test('star draws are equal-probability across the full catalog', () => {
   assert.equal(hits.size, 12);
 });
 
-test('a seeded card is equal-probability across the catalog for many rounds', () => {
-  const seed = withStarSeed(newStarAlbum()).seed;
-  const hits = new Map(STAR_CARD_IDS.map(id => [id, 0]));
+test('a seeded card is equal-probability across the v18 catalog for many rounds', () => {
+  const seed = 'abcdef01'.repeat(4);
+  const hits = new Map(STAR_CARD_IDS.slice(0, 12).map(id => [id, 0]));
   for (let index = 0; index < 12000; index += 1) {
     const id = starCardFor(seed, `round-${index}`);
     hits.set(id, hits.get(id) + 1);
