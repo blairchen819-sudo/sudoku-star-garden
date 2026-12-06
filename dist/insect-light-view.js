@@ -465,7 +465,7 @@ export function mountInsectLight(root, hostArg, optionsArg = {}) {
       };
       localPhase = 'done';
     } else {
-      donePassed = summary.passed ?? summary.points ?? 0;
+      donePassed = summary.points ?? summary.passed ?? 0;
       host.todayDone = { passed: donePassed, note: localNote };
       localPhase = 'done';
     }

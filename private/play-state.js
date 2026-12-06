@@ -111,9 +111,9 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       round.started_shanghai_date = trusted.day;
       if (trusted.started_at_utc) round.started_at = Date.parse(trusted.started_at_utc);
       if (trusted.deadline_utc) round.deadline = Date.parse(trusted.deadline_utc);
-      // While paused, the last level record saved before the pause bounds the settlement.
+      // While paused, the level record saved before the pause bounds the settlement.
       if (round.game === 'insect-light' && round.mode !== 'observation' &&
-        (round.plan?.levels?.length ?? 0) > (prev?.plan?.levels?.length ?? 0)) {
+        !equal(round.plan?.levels ?? [], prev?.plan?.levels ?? [])) {
         requireThat(!(yield limits(profile)).games['insect-light'].paused, 'game_paused', 409);
       }
     }
@@ -201,10 +201,10 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
             row.mode !== 'observation' && row.started_shanghai_date === round.started_shanghai_date &&
             (row.summary?.points ?? 0) > 0);
         // The previous server set the deadline from the client duration; this
-        // one always uses the Shanghai day end. Only rounds it reserved keep
-        // the previous completion award.
-        const legacy = round.plan?.bank_version === LEGACY_INSECT_BANK && Number.isFinite(startedAt) &&
-          Number.isFinite(round.deadline) && round.deadline !== shanghaiDayEnd(startedAt);
+        // one always uses the Shanghai day end. Only rounds it reserved, or
+        // rounds a parent imported, keep the previous completion award.
+        const legacy = round.plan?.bank_version === LEGACY_INSECT_BANK && (Boolean(round.imported_play) ||
+          (Number.isFinite(startedAt) && Number.isFinite(round.deadline) && round.deadline !== shanghaiDayEnd(startedAt)));
         if (legacy) {
           requireThat(firstToday && round.end_reason === 'completed' && entry.points === LEGACY_INSECT_POINTS &&
             round.summary?.points === LEGACY_INSECT_POINTS, 'invalid_settlement', 409);

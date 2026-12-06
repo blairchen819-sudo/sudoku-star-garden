@@ -564,19 +564,22 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     }
     const previous = yield get('SELECT * FROM events WHERE profile_id = ? AND event_id = ?', row.profile_id, row.event_id);
     if (assignment && round.game === 'insect-light' && ['present', 'answer'].includes(row.event_type) && !previous) {
-      const goals = JSON.parse(assignment.plan).sequence?.goals ?? [];
+      const frozen = JSON.parse(assignment.plan);
+      const goals = frozen.sequence?.goals ?? [];
       const earlier = (yield all(`SELECT event_type, details FROM events WHERE profile_id = ? AND round_id = ?
         AND event_type IN ('present', 'answer')`, round.profile_id, round.round_id))
         .map(prior => ({ type: prior.event_type, details: JSON.parse(prior.details ?? '{}') }));
       const effective = earlier.filter(prior => prior.type === 'answer' && prior.details?.opportunity === true).length;
       const expected = goals[effective] === 'stop' ? 'no_go' : goals[effective] === 'go' ? 'go' : null;
       const trial = event.details?.trial;
+      const answeredTrials = new Set(earlier.filter(prior => prior.type === 'answer').map(prior => prior.details?.trial));
+      const presentedTrials = earlier.filter(prior => prior.type === 'present').map(prior => prior.details?.trial);
       requireThat(expected && event.details?.target === expected && Number.isInteger(trial) &&
+        event.details?.window_ms === frozen.window_ms && event.details?.presentation_ms === frozen.window_ms &&
         (row.event_type === 'present'
-          ? !earlier.some(prior => prior.type === 'present' && prior.details?.trial === trial)
+          ? !presentedTrials.includes(trial) && presentedTrials.every(prior => answeredTrials.has(prior))
           : earlier.some(prior => prior.type === 'present' && prior.details?.trial === trial &&
-            prior.details?.target === expected) &&
-            !earlier.some(prior => prior.type === 'answer' && prior.details?.trial === trial)),
+            prior.details?.target === expected) && !answeredTrials.has(trial)),
       'observation_context_conflict', 409);
     }
     if (previous) {

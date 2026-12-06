@@ -60,7 +60,7 @@ test('insect-light server limits, away slots, cross-device observation deduplica
       item_id: obs1.plan.item_id, bank_version: obs1.plan.bank_version, difficulty: 'normal',
       condition: obs1.plan.condition, presentation_order: 1, frozen_ref: obs1.plan.item_id,
       occurred_at_utc: new Date(clock()).toISOString(), time_source: 'client',
-      event_type: 'present', details: { trial: 1, target: obs1.plan.sequence.goals[0] === 'stop' ? 'no_go' : 'go' }, schema_version: 1,
+      event_type: 'present', details: { trial: 1, target: obs1.plan.sequence.goals[0] === 'stop' ? 'no_go' : 'go', presentation_ms: 1800, window_ms: 1800 }, schema_version: 1,
     },
     {
       round_id: 'ui-insect-obs1', event_id: 'obs1-a1', seq: 2, phase: 'formal', category: 'observation',
@@ -80,7 +80,7 @@ test('insect-light server limits, away slots, cross-device observation deduplica
       item_id: obs1.plan.item_id, bank_version: obs1.plan.bank_version, difficulty: 'normal',
       condition: obs1.plan.condition, presentation_order: 2, frozen_ref: obs1.plan.item_id,
       occurred_at_utc: new Date(clock() + 2250).toISOString(), time_source: 'client',
-      event_type: 'present', details: { trial: 2, target: obs1.plan.sequence.goals[1] === 'stop' ? 'no_go' : 'go' }, schema_version: 1,
+      event_type: 'present', details: { trial: 2, target: obs1.plan.sequence.goals[1] === 'stop' ? 'no_go' : 'go', presentation_ms: 1800, window_ms: 1800 }, schema_version: 1,
     },
   ]);
   assert.equal(receipts.length, 3);
@@ -272,6 +272,13 @@ test('insect-light play-state recomputes points from level records, cross-midnig
     () => store.accountWrite(dev2, { operation_id: 'op-day4-more', revision: savedD4.revision, snapshot: d4More }),
     { status: 409, message: 'game_paused' },
   );
+  // Nor can it rewrite an existing level record.
+  const d4Edit = structuredClone(d4Progress);
+  d4Edit.protection.rounds.at(-1).plan.levels[1] = levelRecord(2, { misses: 9 });
+  assert.throws(
+    () => store.accountWrite(dev2, { operation_id: 'op-day4-edit', revision: savedD4.revision, snapshot: d4Edit }),
+    { status: 409, message: 'game_paused' },
+  );
 
   const d4Forge = structuredClone(d4Progress);
   const forgedLevels = [...day4Levels, levelRecord(3)];
@@ -318,7 +325,11 @@ test('insect-light observation pool falls back to reproducible unseen sequences 
       const wrong = first === 'go' ? 'no_go' : 'go';
       assert.throws(() => store.submit(dev1, [present(1, wrong)]), { status: 409, message: 'observation_context_conflict' });
       assert.throws(() => store.submit(dev1, [answer(1, first)]), { status: 409, message: 'observation_context_conflict' });
+      const shortWindow = { ...present(1, first), details: { trial: 1, target: first, presentation_ms: 600, window_ms: 600 } };
+      assert.throws(() => store.submit(dev1, [shortWindow]), { status: 409, message: 'observation_context_conflict' });
       assert.equal(store.submit(dev1, [present(1, first)])[0].duplicate, false);
+      // A second window cannot open while the first is unanswered.
+      assert.throws(() => store.submit(dev1, [present(2, first)]), { status: 409, message: 'observation_context_conflict' });
       assert.throws(() => store.submit(dev1, [answer(1, wrong)]), { status: 409, message: 'observation_context_conflict' });
       assert.equal(store.submit(dev1, [answer(1, first)])[0].duplicate, false);
       assert.equal(store.submit(dev1, [answer(1, first)])[0].duplicate, true);
