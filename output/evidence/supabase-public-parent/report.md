@@ -10,7 +10,7 @@
 
 - 家长访问 `https://sudoku-star-garden.mirroredpumpkin8.chatgpt.site/parent/`，使用已有 Auth 家长邮箱和密码。选档后可改限额、恐龙计时、礼物与玩法账号同步，逐档同意或撤回，查询、导出和删除。链接在公开大厅与家庭玩法的家长设置中。
 - 家庭玩法访问同站 `/play/`，使用已有独立玩法账号。公开游戏继续使用 `/`。导出旧浏览器存档并从家长页导入空档，保留进度、积分、兑换、图鉴与设置，去除旧 PIN。
-- Eric 的只读路径为 Supabase Dashboard → ericmr1981 → SQL Editor → New Query → 粘贴 [account-event-read.sql](../../../docs/account-event-read.sql) → 填授权档案和上海日期 → Run。分别用 `observation` 和 `play` 查观察和普通明细，按需填写游戏、版本和条件。Dashboard 使用现有管理凭据。[Supabase 数据库文档](https://supabase.com/docs/guides/database/overview)
+- Eric 按 [Dashboard 最短只读路径](../../../docs/account-sync.md#eric-的最短只读路径)运行 [account-state-read.sql](../../../docs/account-state-read.sql) 查看普通开局与同步档案，详见[关闭采集时的隔离回读](state-read.md)。启用采集后的明细另用 [account-event-read.sql](../../../docs/account-event-read.sql) 查询。
 
 以上站点路径为待发布候选路径。
 

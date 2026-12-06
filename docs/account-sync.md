@@ -16,7 +16,9 @@
 
 ## Eric 的最短只读路径
 
-用现有项目管理凭据打开 Supabase Dashboard → ericmr1981 → SQL Editor → New Query。复制 [account-event-read.sql](account-event-read.sql)，替换授权档案 ID 和上海日期，按需填写游戏、模式、题库版本、条件和字典版本，然后 Run。分别用 `observation` 和 `play` 查看观察与普通明细。SQL 只读，结果最多 1,000 行。Dashboard 权限独立于游戏和家长账号权限。[Supabase SQL Editor](https://supabase.com/docs/guides/database/overview)
+打开 Supabase Dashboard → ericmr1981 → SQL Editor → New Query → 粘贴 [account-state-read.sql](account-state-read.sql) → 填入授权档案 ID 和上海起止日期 → Run。采集关闭时，用 `play_rounds` 看普通开局，用 `play_state` 看当前同步档案摘要。日期及可选游戏筛选只用于开局。若界面只显示一组结果，可将要看的查询单独放在 `BEGIN READ ONLY` 和 `ROLLBACK` 之间运行。
+
+采集开启后，另用 [account-event-read.sql](account-event-read.sql) 查 `events`，以 `observation` 和 `play` 分别查看观察与普通明细。Dashboard 使用项目管理身份，读取由 `BEGIN READ ONLY` 和查询语句约束。项目的 `family_direct` 未暴露于 Data API，Table Editor 的 schema 选择器是否列出它尚未核实。使用 SQL Editor 即可查询。[Supabase 数据库文档](https://supabase.com/docs/guides/database/overview)
 
 ## 隔离验证与发布
 
