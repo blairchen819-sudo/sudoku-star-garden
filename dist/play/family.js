@@ -1,4 +1,4 @@
-import { newDino, normalizeDino } from './dino.js';
+import { newDino, normalizeDino, questionCompleted, requiredAnswers } from './dino.js';
 import { DAILY_LIMIT, allowance, shanghaiDate } from "./games-common.js";
 import { readSave } from './progress.js';
 import { DINO_EXTENDED_BANKS } from './library/dino-wide.js';
@@ -39,7 +39,8 @@ export function readFamily(raw, legacy) {
     // The engine still uses array length and answer presence to count progress.
     // Rebuild that representation from totals, without old responses.
     const questions = Array.from({ length: dealt - 1 }, (_, index) => ({
-      ...(index === 0 ? firstObservation : null), answers: index < completed ? [null] : [],
+      ...(index === 0 ? firstObservation : null),
+      answers: index < completed ? Array(requiredAnswers(run)).fill(null) : [],
     }));
     dino.run = { ...run, questions: [...questions, current] };
   }
@@ -69,7 +70,7 @@ export function serializeFamily(family) {
     const { questions, variant } = run;
     const first = questions[0];
     dino.run.progress = {
-      completed: questions.slice(0, -1).filter(question => question.answers?.length).length,
+      completed: questions.slice(0, -1).filter(question => questionCompleted(question, run)).length,
       ...(variant === 'observation' && questions.length > 1 ?
         { firstObservation: { puzzleId: first.puzzleId, cards: first.cards } } : {}),
     };

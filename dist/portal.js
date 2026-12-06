@@ -3,6 +3,7 @@ import { clearGameGrant, grantKey, pairedGrantKey } from './game-link.js';
 import { categories, shanghaiDate } from './events.js';
 import { V2_SAVE_KEY } from '/play/progress.js';
 import { exportPlaySave, FAMILY_SAVE_KEY, GAME_NAMES, importPlaySave, readFamily } from '/play/family.js';
+import { DINO_RULE_COPY } from '/play/dino.js';
 
 const $ = id => document.getElementById(id);
 const filters = $('filters');
@@ -83,19 +84,12 @@ function download(raw, filename) {
 function showPlaySettings({ snapshot }) {
   const heading = document.createElement('h2');
   heading.textContent = '普通玩法设置';
-  const seconds = document.createElement('input');
-  Object.assign(seconds, { type: 'number', min: 10, max: 600, required: true, value: snapshot.dino.settings.seconds });
-  const timer = document.createElement('form');
-  const timeLabel = document.createElement('label');
-  timeLabel.append('恐龙凑十每局秒数 ', seconds);
-  const save = document.createElement('button');
-  save.textContent = '保存';
-  timer.append(timeLabel, save);
+  const timer = document.createElement('p');
+  timer.textContent = `恐龙凑十：${DINO_RULE_COPY.timer}；${DINO_RULE_COPY.questions}。固定规则，没有可调时长。`;
   async function change(body) {
     showPlaySettings(await parent(path() + '/play-settings', 'PUT', body));
     $('status').textContent = '设置已同步。';
   }
-  timer.onsubmit = run(() => change({ seconds: seconds.valueAsNumber }));
   const giftForm = gift => {
     const form = document.createElement('form');
     const name = document.createElement('input');

@@ -9,9 +9,15 @@ export const DINO_QUESTIONS_PER_ROUND = 10;
 /** Shanghai natural-day cap on fully settled rounds (both modes combined). */
 export const DINO_DAILY_COMPLETE_ROUNDS = 3;
 export const DINO_OBSERVATION_QUESTIONS = 4;
+/** Normal play: each question has its own hard deadline and needs two distinct combinations. */
+export const DINO_QUESTION_SECONDS = 20;
+export const DINO_REQUIRED_ANSWERS = 2;
+const QUESTION_MS = DINO_QUESTION_SECONDS * 1000;
 
-// Parent may only tune seconds. Legacy question/quota fields are rewritten on load
-// so residual low ceilings cannot truncate or bypass the fixed 10×3 rule.
+// The stored seconds field is kept so old saves and synced snapshots read back
+// unchanged. New rounds never read it: normal play is per question, observation
+// keeps its fixed 60-second round. Legacy question/quota fields are rewritten on
+// load so residual low ceilings cannot truncate or bypass the fixed 10×3 rule.
 export const DINO_DEFAULTS = Object.freeze({
   seconds: 60,
   questions: DINO_QUESTIONS_PER_ROUND,
@@ -19,8 +25,8 @@ export const DINO_DEFAULTS = Object.freeze({
   dailyStarts: DINO_DAILY_COMPLETE_ROUNDS,
 });
 export const DINO_LIMITS = Object.freeze({ seconds: [10, 600] });
-export const DINO_FIELDS = Object.freeze({ seconds: '每局秒数' });
 export const DINO_RULE_COPY = Object.freeze({
+  timer: `每题 ${DINO_QUESTION_SECONDS} 秒，找出 ${DINO_REQUIRED_ANSWERS} 组不同的凑十组合就自动进下一题`,
   questions: `每局固定完成 ${DINO_QUESTIONS_PER_ROUND} 题才算一局`,
   rounds: `每天最多完整结算 ${DINO_DAILY_COMPLETE_ROUNDS} 局（两档合计）`,
 });
@@ -34,6 +40,26 @@ export function dinoCapacity(count, variant) {
 
 export function dinoRoundLength(run) {
   return run?.variant === 'observation' ? DINO_OBSERVATION_QUESTIONS : DINO_QUESTIONS_PER_ROUND;
+}
+
+// Rounds started before the per-question rule have no questionMs. They finish
+// under the whole-round deadline and one-answer rule they were dealt with.
+export function dinoQuestionTimed(run) {
+  return Number.isInteger(run?.questionMs) && run.questionMs > 0;
+}
+
+export function requiredAnswers(run) {
+  return dinoQuestionTimed(run) ? DINO_REQUIRED_ANSWERS : 1;
+}
+
+/** Length of the countdown currently shown: one question, or the whole legacy/observation round. */
+export function dinoTimerSpan(run) {
+  return dinoQuestionTimed(run) ? run.questionMs : run.settings.seconds * 1000;
+}
+
+/** Upper bound of the whole round, used for the account round reservation. */
+export function dinoRoundDuration(run) {
+  return dinoQuestionTimed(run) ? run.questionMs * dinoRoundLength(run) : run.settings.seconds * 1000;
 }
 
 export function newDino() {
@@ -183,12 +209,12 @@ export function solutions(cards, count) {
   return found;
 }
 
-export function questionCompleted(question) {
-  return Boolean(question?.answers?.length);
+export function questionCompleted(question, run) {
+  return (question?.answers?.length ?? 0) >= requiredAnswers(run);
 }
 
 export function completedQuestionCount(run) {
-  return run?.questions?.filter(questionCompleted).length ?? 0;
+  return run?.questions?.filter(question => questionCompleted(question, run)).length ?? 0;
 }
 
 export function allowance(dino, now) {
@@ -273,6 +299,8 @@ function deal(dino, now, rolls) {
     selected: [],
     answers: [],
   });
+  // Every new question restarts the full countdown, capped by the round reservation.
+  if (dinoQuestionTimed(run)) run.deadline = Math.min(now + run.questionMs, run.limit);
   observationEvent(run, currentQuestion(run), now, { event_type: 'present' });
   const usage = normalizeUsage(dino.usage, dayKey(now));
   usage.questions += 1;
@@ -292,11 +320,13 @@ export function startDino(dino, count, now, id, rolls, variant = 'classic') {
     if (remaining < dinoRoundLength({ variant })) return '这一档的未见题不够开启新局。';
   }
   dino.album = normalizeAlbum(dino.album);
-  const settings = normalizeSettings(variant === 'observation' ? DINO_DEFAULTS : dino.settings);
+  const settings = normalizeSettings(DINO_DEFAULTS);
+  const observation = variant === 'observation';
   dino.run = {
-    id, count, variant, settings, deadline: now + settings.seconds * 1000,
+    id, count, variant, settings, deadline: now + (observation ? settings.seconds * 1000 : QUESTION_MS),
+    ...(observation ? {} : { questionMs: QUESTION_MS, limit: now + QUESTION_MS * DINO_QUESTIONS_PER_ROUND }),
     questions: [], score: 0, base: 0, bonus: 0, feedback: null,
-    ...(variant === 'observation' ? { observationEvents: [] } : {}),
+    ...(observation ? { observationEvents: [] } : {}),
   };
   if (variant === 'observation') dino.observationDay = usage.day;
   usage.starts += 1;
@@ -347,6 +377,7 @@ export function finishDino(game, at, reason, rolls) {
   dino.last = {
     id, score, base, bonus, issued: questions.length, completed: completedQuestionCount(run),
     at, reason, feedback, count, draw, credited, variant: run.variant ?? 'classic',
+    ...(dinoQuestionTimed(run) ? { questionMs: run.questionMs } : {}),
     ...(observation ? { observationEvents: run.observationEvents } : {}),
   };
   dino.run = null;
@@ -364,9 +395,11 @@ export function dinoAction(game, expected, action, now, rolls) {
   const { dino } = game;
   const run = dino.run;
   if (!run || run.id !== expected.id || run.questions.length !== expected.number) {
-    return dino.last?.id === expected.id && dino.last.reason === 'time'
-      ? '时间到啦，这次得 0 分。' : '题目已更新，请看现在这题。';
+    if (dino.last?.id !== expected.id || dino.last.reason !== 'time') return '题目已更新，请看现在这题。';
+    return dinoQuestionTimed(dino.last)
+      ? `${dino.last.questionMs / 1000} 秒到了，这题还没找齐两组，这局未完成。` : '时间到啦，这次得 0 分。';
   }
+  const timed = dinoQuestionTimed(run);
   const question = currentQuestion(run);
   if (action.type === 'pick') {
     const { index } = action;
@@ -383,8 +416,8 @@ export function dinoAction(game, expected, action, now, rolls) {
     return null;
   }
   if (action.type === 'next') {
-    if (!questionCompleted(question)) {
-      return '这题还没凑出 10。先答对一次，再下一题。';
+    if (!questionCompleted(question, run)) {
+      return timed ? '找出两组不同的凑十组合，就会自动进下一题。' : '这题还没凑出 10。先答对一次，再下一题。';
     }
     if (completedQuestionCount(run) >= dinoRoundLength(run)) {
       finishDino(game, now, 'completed', rolls);
@@ -396,6 +429,7 @@ export function dinoAction(game, expected, action, now, rolls) {
   }
   if (question.selected.join(',') !== expected.selected) return '另一个页面换了牌，请检查选好的牌。';
   if (question.selected.length !== run.count) return '还没选够牌，再选一张吧。';
+  if (timed && questionCompleted(question, run)) return '这题已经过关，请看下一题。';
   const values = question.selected.map(index => question.cards[index]);
   const answer = keyOf(values);
   const total = sum(values);
@@ -413,13 +447,18 @@ export function dinoAction(game, expected, action, now, rolls) {
     run.score += base + bonus;
     run.base += base;
     run.bonus += bonus;
-    const allFound = question.answers.length === solutions(question.cards, run.count).size;
     const details = observation ? `答对啦！${values.join(' + ')} = 10。`
       : `答对啦！${values.join(' + ')} = 10。基础 10 分 + 速度 ${bonus} 分 = ${10 + bonus} 分。`;
-    run.feedback = {
-      kind: 'correct',
-      text: details + (allFound ? ' 这题的答案找齐啦！' : ' 还能找另一组！'),
-    };
+    let next;
+    if (timed) {
+      next = questionCompleted(question, run)
+        ? ` 第 ${run.questions.length} 题找齐两组，过关！`
+        : ` 再找一组不同的，就能进下一题！`;
+    } else {
+      next = question.answers.length === solutions(question.cards, run.count).size
+        ? ' 这题的答案找齐啦！' : ' 还能找另一组！';
+    }
+    run.feedback = { kind: 'correct', text: details + next };
   }
   observationEvent(run, question, now, {
     event_type: 'answer', outcome: total === 10 && !duplicate ? 'correct' : 'incorrect',
@@ -427,8 +466,11 @@ export function dinoAction(game, expected, action, now, rolls) {
     feedback: { status: 'shown', timing: 'after', type: 'correctness' },
   });
   action.onAnswer?.(run, question, values, duplicate, total === 10 && !duplicate);
-  if (total === 10 && !duplicate && completedQuestionCount(run) >= dinoRoundLength(run)) {
+  if (total !== 10 || duplicate || !questionCompleted(question, run)) return null;
+  if (completedQuestionCount(run) >= dinoRoundLength(run)) {
     finishDino(game, now, 'completed', rolls);
+  } else if (timed && !deal(dino, now, rolls)) {
+    return '这档的未见题已用完。';
   }
   return null;
 }

@@ -23,8 +23,15 @@ export function shanghaiDate(time = Date.now()) {
   return new Date(time + 8 * 3600000).toISOString().slice(0, 10);
 }
 
+// A normal Dino round spends a protective start only while open or once all ten questions are done,
+// so a timeout or early end leaves the start for a retry. Observation and the other games count every start.
+export function chargesStart(round) {
+  return !(round.game === 'dino-ten' && round.mode !== 'observation' && round.end_reason &&
+    round.end_reason !== 'completed' && round.end_reason !== 'legacy');
+}
+
 export function allowance(rounds, { game, mode, date, dailyLimit = DAILY_LIMIT, paused = false }) {
-  const today = rounds.filter(round => round.game === game && round.started_shanghai_date === date);
+  const today = rounds.filter(round => round.game === game && round.started_shanghai_date === date && chargesStart(round));
   const total = Math.max(0, dailyLimit - today.length);
   const observation = Math.max(0, OBSERVATION_LIMIT - today.filter(round => round.mode === 'observation').length);
   return paused ? 0 : mode === 'observation' ? Math.min(total, observation) : total;
@@ -129,7 +136,7 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheName = cachePrefix + 'v7-family-parent:' + scope;
+  const cacheName = cachePrefix + 'v8-family-parent:' + scope;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
