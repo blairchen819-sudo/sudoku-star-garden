@@ -191,7 +191,7 @@ try {
   assert.equal(cardTotal(settled) - cardTotal(before), 3);
   const retry = dinoLedger(settled).at(-1);
   assert.equal(retry.points, settled.dino.last.score);
-  assert.equal(settled.dino.last.base, 200);
+  assert.deepEqual([settled.dino.last.score, settled.dino.last.base, settled.dino.last.bonus], [5, 5, 0]);
   pass(`device B finishes the retry: one more settlement (${retry.points} points) and one more card, server balance zero`);
 
   assert.ok(await sync(a));

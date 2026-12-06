@@ -250,7 +250,7 @@ const settled = await save(a);
 const entries = Object.values(settled.rewards.months).flatMap(month => month.completions).filter(row => row.source === 'dino');
 assert.equal(entries.length, 1);
 assert.equal(entries[0].points, settled.dino.last.score);
-assert.equal(settled.dino.last.base, 200);
+assert.deepEqual([settled.dino.last.score, settled.dino.last.base, settled.dino.last.bonus], [5, 5, 0]);
 assert.equal(settled.dino.last.completed, 10);
 assert.equal(Object.values(settled.dino.album.counts).reduce((sum, value) => sum + value, 0), 1);
 await shot(a, '05-complete');
@@ -259,7 +259,7 @@ await waitText(a, 'dino-result-text', /这局完成啦/);
 const reread = await save(a);
 assert.equal(Object.values(reread.rewards.months).flatMap(month => month.completions).length, 1);
 assert.deepEqual(reread.dino.album, settled.dino.album);
-pass(`ten cleared pick-3 questions settle once: ${settled.dino.last.score} points (base 200 + speed ${settled.dino.last.bonus}), one card, quota 2/3; reload adds nothing`);
+pass(`ten cleared pick-3 questions settle once: ${settled.dino.last.score} points, one card, quota 2/3; reload adds nothing`);
 
 const pin = String(randomInt(100_000_000, 999_999_999));
 await a.locator('#gifts').click();

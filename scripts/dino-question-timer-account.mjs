@@ -138,7 +138,7 @@ try {
   const earned = Object.values(settled.rewards.months).flatMap(month => month.completions).filter(row => row.roundId === firstRun.id);
   assert.equal(earned.length, 1);
   assert.equal(earned[0].points, settled.dino.last.score);
-  assert.equal(settled.dino.last.base, 200);
+  assert.deepEqual([settled.dino.last.score, settled.dino.last.base, settled.dino.last.bonus], [5, 5, 0]);
   assert.equal(Object.values(settled.dino.album.counts).reduce((sum, value) => sum + value, 0), 1);
   const events = (await api(one, '/profiles/' + profile + '/events?from=2026-12-05&to=2026-12-06&limit=200', 'GET', undefined, parent))
     .body.events.filter(row => row.game === 'dino-ten' && row.round_id === 'ui-' + firstRun.id.replaceAll(':', '-'));

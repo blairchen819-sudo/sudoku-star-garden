@@ -14,6 +14,7 @@ import { assertPrivateSchema } from '../private/postgres-policy.js';
 import { supabaseAuth } from '../private/supabase-auth.js';
 import { publicGame } from '../private/public-game.js';
 import { edgePostgres } from '../private/edge-postgres.js';
+import { stageLocalSite } from './local-staged-site.mjs';
 import { readFamily, exportPlaySave, reserveStart } from '../dist/family.js';
 import { applyDraw } from '../dist/dino-album.js';
 import { editCell, ensureRound, puzzleForRound } from '../dist/progress.js';
@@ -335,7 +336,8 @@ check: try {
     ['scripts/stage-supabase-direct.mjs', '--site', config, ...(source ? [source] : [])],
     { stdio: 'inherit', env: { ...process.env, SUDOKU_STAGE_SITE_DIRECTORY: target } });
   stage(join(staging, 'v15-site'), join(staging, 'dist'));
-  stage(siteDirectory);
+  // dist/ is the staged Sites tree; serve it as published, wired to the synthetic API.
+  await stageLocalSite(siteDirectory, { url: apiOrigin, key });
   for (const target of [siteDirectory, join(staging, 'v15-site')]) {
     const html = await readFile(join(target, 'parent/index.html'), 'utf8');
     assert.match(html, /type="module" src="\/parent-entry.js"/);
@@ -627,17 +629,22 @@ check: try {
           await waitText('dino-position', /第 1 题 · 已完成 0 \/ 10/);
           await waitText('dino-time', /^20$/);
         };
-        const complete = async () => {
+        const balance = snapshot => monthlyProgress(snapshot.rewards, readClock()).available;
+        const complete = async ({ ninth } = {}) => {
           await begin();
+          await waitText('dino-score', /^做满 10 题得 5 分$/);
           for (let number = 1; number <= 10; number++) {
             const [first, second] = await combos();
             await submit(first);
             await waitText('dino-position', /本题已找到 1 \/ 2 组/);
             await submit(second);
             if (number < 10) await waitText('dino-position', new RegExp(`第 ${number + 1} 题`));
+            if (number === 9 && ninth) await ninth();
           }
           await page.locator('#dino-lobby:not([hidden])').waitFor();
           await waitText('dino-result-text', /这局完成啦/);
+          await waitText('dino-result-text', /本局 5 分，已记入 12 月积分/);
+          assert.doesNotMatch(await page.locator('#dino-result-text').innerText(), /速度/);
           assert.equal(await sync(), true);
         };
         const timeOut = async () => {
@@ -650,7 +657,18 @@ check: try {
         const before = await legacySnapshot();
         await waitRemaining(3);
         await waitQuota(3);
-        await complete();
+        await complete({ ninth: async () => {
+          assert.equal(await sync(), true);
+          const ninth = await legacySnapshot();
+          assert.equal(balance(ninth.progress), balance(before.progress));
+          assert.equal(dinoLedger(ninth.progress).length, dinoLedger(before.progress).length);
+          assert.equal(cardTotal(ninth.progress), cardTotal(before.progress));
+        } });
+        const first = await legacySnapshot();
+        assert.equal(balance(first.progress) - balance(before.progress), 5);
+        assert.equal(dinoLedger(first.progress).at(-1).points, 5);
+        assert.equal(cardTotal(first.progress) - cardTotal(before.progress), 1);
+        console.log('Dino: on the old profile the Edge balance is unchanged after question 9 and rises by exactly 5 with one card after question 10');
         await complete();
         await waitRemaining(1);
         await waitQuota(1);
@@ -685,7 +703,13 @@ check: try {
         assert.equal(cardTotal(settled.progress) - cardTotal(before.progress), 3);
         const retry = dinoLedger(settled.progress).at(-1);
         assert.equal(retry.points, settled.progress.dino.last.score);
-        assert.equal(settled.progress.dino.last.base, 200);
+        assert.deepEqual([retry.points, settled.progress.dino.last.base, settled.progress.dino.last.bonus], [5, 5, 0]);
+        assert.equal(balance(settled.progress) - balance(before.progress), 15);
+        const ledger = snapshot => Object.values(snapshot.rewards.months).flatMap(month => [...month.completions, ...month.redemptions]);
+        const earlier = new Map(ledger(before.progress).map(row => [row.id, row]));
+        assert.ok(earlier.size > 0);
+        for (const [id, row] of earlier) assert.deepEqual(ledger(settled.progress).find(entry => entry.id === id), row);
+        for (const [id, count] of Object.entries(before.progress.dino.album.counts)) assert.ok(settled.progress.dino.album.counts[id] >= count);
         assert.equal(new Set(dinoLedger(settled.progress).map(row => row.roundId)).size, dinoLedger(settled.progress).length);
         await page.locator('#dino-two[disabled]').waitFor({ state: 'attached' });
         assert.equal(await page.locator('#dino-three').isDisabled(), true);
