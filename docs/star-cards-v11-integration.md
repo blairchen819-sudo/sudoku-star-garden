@@ -291,6 +291,7 @@ git diff --quiet 6240dd6 HEAD -- private supabase dist/family.js dist/progress.j
 **验收与回归。**
 
 - `star-cards-v11-regressions` 新增 `staleRace` 与 `seedlessRace`，WebKit 与 Chromium 都跑。两者都让 A/B 的 `getRandomValues` 返回不同的数，并让 B 在 A 写入前冻结存档快照，然后结算同一盘最后一格。`seedlessRace` 的冻结存档没有种子（模拟首次升级），A 重载后读回浏览器种子；B 的 `Uint8Array(16)` 随机字节经挑选，若生成新种子就会得到另一张卡。断言：两边第一次显示的弹窗与文案都是最终存档里的卡（`starCardFor(seed, roundId)`），种子未被替换；存档该轮只有一条 draw、总张数为 1、积分只加一次；两边各刷新两次不重发、不再弹窗。`seedlessRace` 在 `801eb23` 的 dist 上两种引擎都失败（A 先显示大熊座或金牛座，B 显示双子座，种子被换成全 0；`runs/v14-converge/c2-seedlessRace-801eb23-*.log`）。修复前（`39858ac`）的竞态证据是独立复审的并发日志（`/tmp/star-review.9DPjYN/stars.log`）。
+- 另有 `firstOpenSeedless` 与 `deferredSeedless`（WebKit 与 Chromium 都跑）：全新 context，IndexedDB 里还没有 `star-seed`，存档是不含星座的 v14 式旧档。两个标签同时首次打开，脚本先于页面注入不同的候选种子字节，两个候选对这一盘会给出不同的卡；B 读存档时只看到这份旧档与自己的写入，像一个看不到另一标签的进程缓存。两边填到只差最后一格，B 再冻结为去掉种子的旧档，然后同时落最后一格。`deferredSeedless` 扣住 `star-album.js`，两边先在模块未加载时完成该盘（只记待发标记），放行后经 `ensureStarSeed` 与 `settlePendingStars` 补卡。断言：两边首个可见的星座文案与弹窗都是存档中 `draws[roundId]` 的卡；存档种子与两个标签读到的 IndexedDB `star-seed` 相同，且是其中一个候选，两边写入的存档里从未出现第二个种子；该轮只有一条记录，卡总数 1，积分只加一次，待发标记清除；两边各刷新 2 次不重发、不弹窗。同两项在 `801eb23` 上作为对照会失败（存档里出现第二个种子，或首个文案不是最终的卡），日志只作参考。
 - `star-cards-v11-browser-check` 的两标签同盘结算断言：允许 1 或 2 个弹窗，但每个打开的弹窗与两边文案都必须是存档中的同一张卡，计数取存档值。注释写明跨进程 localStorage 异步这一约束。
 - 单测：同一种子与轮次必得同一张卡；12000 个轮次在 12 张上各 900–1100 次。
 
@@ -310,7 +311,7 @@ git diff --quiet 6240dd6 HEAD -- private supabase dist/family.js dist/progress.j
 | `tests/star-album.test.js` | 候选单测；两项旧档用例改为 v11 语义（首张卡时写入收藏） |
 | `tests/star-cards-v11.test.js` | 素材 sha256（`star-view.js` 单列 v11 值）、预取清单、私库/Edge 隔离、导出/导入/账号同步/事件契约不外传、v11 旧档升级只多星座字段、待发标记随存档保留且被抽卡消费 |
 | `scripts/star-cards-v11-browser-check.mjs` | 本单 WebKit 竖屏触控走查（见下文）；两标签同盘结算允许 1 或 2 个弹窗，但必须都是存档里的卡 |
-| `scripts/star-cards-v11-regressions.mjs` | 评审、复审、v13 共存与双标签的回归（startup / pendingPeer / pendingRead / boardTools / quota / focus / staleRace / seedlessRace）；默认 WebKit，`STAR_ENGINE=chromium` 跑 Chromium |
+| `scripts/star-cards-v11-regressions.mjs` | 评审、复审、v13 共存与双标签的回归（startup / pendingPeer / pendingRead / boardTools / quota / focus / staleRace / seedlessRace / firstOpenSeedless / deferredSeedless）；默认 WebKit，`STAR_ENGINE=chromium` 跑 Chromium |
 | `scripts/star-cards-upgrade-snapshot.mjs` | 升级时只允许多出存档里的种子副本这一字段，其余存档字段须逐项不变 |
 | `scripts/star-cards-upgrade-snapshot.mjs` | 同一浏览器先装线上完整 dist 并离线就绪，再换候选：接管、旧缓存退役、存档分阶段快照对比（见「合并线上 v14」） |
 | `scripts/star-cards-browser-check.mjs` | 候选脚本；改为直接进入 `#sudoku` |
@@ -390,6 +391,8 @@ git diff --quiet 6240dd6 HEAD -- private supabase dist/family.js dist/progress.j
 | `private-closeout-browser` | 失败：第 340 行 | v14 同一行失败 | 既有，未恶化 |
 
 **权威种子修订后的复跑**（`runs/v14-converge/summary.txt`，证据前缀 `c2-`）：`npm test` 133 项（126 通过，7 跳过，0 失败）。`star-cards-v11-regressions` 在 WebKit 与 Chromium 下八项都通过（含 `staleRace` 与 `seedlessRace`）；同一 `seedlessRace` 在只用 localStorage 种子的 `801eb23` 上两个引擎都失败（A 首先显示一张卡，旧读的 B 显示另一张并改写种子）。`star-cards-v11-browser-check` 在 WebKit 下 4 次全部通过（串行 2 次，并行 1 批×2 次；其中一次两个标签各开一个弹窗，均为存档中的同一张卡）。候选自带的 `star-cards-browser-check` 与 `board-ux-browser-check` 通过。`star-cards-upgrade-snapshot` 在 WebKit 与 Chromium 下从真实 v14 完整 dist（`git archive 6240dd6`）升到候选，通过，且除种子外存档逐项不变。`public-offline-browser` `--sites-307` 在 WebKit 与 Chromium 下各 17 项通过，含 v3、v4 worker 与 v5、v6 完整 dist 升到 v7。
+
+**首次打开与延迟补卡的定向回归**（证据前缀 `c3-`）：`star-cards-v11-regressions` 在 WebKit 与 Chromium 下十项都通过（原八项加 `firstOpenSeedless`、`deferredSeedless`），`npm test` 133 项（126 通过，7 跳过，0 失败）。两项新用例未发现实现缺陷，`dist/` 未改动；其余检查沿用上一段的证据。
 
 **公开请求边界。** 以下脚本都断言只请求同源静态资源，没有跨源、私库、账号或 Supabase 路径：`public-offline-browser`、`star-cards-v11-browser-check`、`star-cards-upgrade-snapshot`、`board-ux-browser-check`。星座字段不进入导出、私库与账号同步，由 `tests/star-cards-v11.test.js` 断言（见下文）。
 
