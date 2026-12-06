@@ -33,6 +33,7 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
   });
   home.on('pageerror', error => faults.push(error.message));
   const state = () => page.evaluate(() => JSON.parse(syntheticGame.storage.getItem()));
+  const c3 = {};
   const readGrant = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant')));
   const queueEntries = () => Object.keys(localStorage).filter(key => key.startsWith('private-synthetic-v1:'))
     .map(key => JSON.parse(localStorage.getItem(key)).event);
@@ -64,37 +65,248 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
       ', browser status ' + await page.locator('#private-status').innerText() +
       ', game status ' + await page.locator('#status, #new-game-notice, #new-game-play [role=status]').allTextContents());
   }
+  async function sudoku(day) {
+    const snapshot = await state();
+    const round = snapshot.rounds[snapshot.level];
+    const solution = await page.evaluate(async ({ level, round }) => {
+      const { puzzleForRound } = await import('/play/progress.js');
+      return puzzleForRound(level, round).solution;
+    }, { level: snapshot.level, round });
+    const cells = page.locator('#board .cell');
+    const keypad = digit => button(page.locator('#keypad'), String(digit)).click();
+    const first = round.values.indexOf(0);
+    const ordinary = predicate => waitForRow(day, 'sudoku', 'play', predicate);
+    if (day === dates[1]) {
+      for (const [index, value] of round.values.entries()) {
+        if (value === solution[index]) continue;
+        await cells.nth(index).click();
+        await keypad(solution[index]);
+      }
+      await page.getByText('已完成', { exact: true }).waitFor();
+      const { events } = await ordinary(row => row.end_reason === 'completed');
+      const end = events.find(row => row.end_reason === 'completed');
+      assert.equal(end.details.independent, true);
+      assert.equal(end.details.board, round.id.replaceAll(':', '-'));
+      assert.deepEqual(end.response.values, solution);
+      assert.equal(end.hint.status, 'not_applicable');
+      assert.ok(Number.isInteger(end.active_ms) && end.active_ms > 0, JSON.stringify(end));
+      c3.sudokuCompletion = { eventId: end.event_id, cells: solution.length, activeMs: end.active_ms };
+      return;
+    }
+    await cells.nth(first).click();
+    await page.locator('#notes').click();
+    await page.evaluate(() => { window.armOpeningHold = true; });
+    await keypad(2);
+    await page.waitForFunction(() => typeof window.releaseOpeningRead === 'function');
+    await page.waitForFunction(index => document.querySelectorAll('#board .cell')[index].classList.contains('noted'), first);
+    await keypad(2);
+    await page.waitForFunction(index => !document.querySelectorAll('#board .cell')[index].classList.contains('noted'), first);
+    assert.equal((await query('?from=' + day + '&to=' + day + '&game=sudoku&mode=play')).play_rounds.length, 0);
+    await page.evaluate(() => window.releaseOpeningRead());
+    await page.locator('#undo').click();
+    const ledger = await ordinary(row => row.event_type === 'undo');
+    const [start, present, add, remove, undo] = ledger.events;
+    assert.deepEqual([start.event_type, present.event_type, add.event_type], ['start', 'present', 'note_add']);
+    assert.equal(ledger.play_rounds.length, 1);
+    assert.deepEqual(add.details, { cell: first, digit: 2 });
+    assert.deepEqual(remove.details, { cell: first, digit: 2, revision_of: add.event_id });
+    assert.equal(undo.details.revision_of, remove.event_id);
+    await context.setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    await context.setOffline(false);
+    await ordinary(row => row.event_type === 'resume');
+    await page.reload();
+    await cells.nth(first).waitFor();
+    await page.locator('#undo').click();
+    const recovered = await ordinary(row => row.event_type === 'undo' && row.outcome === 'missing');
+    const unknown = recovered.events.find(row => row.event_type === 'undo' && row.outcome === 'missing');
+    assert.equal(unknown.details.revision_of, undefined);
+    const pause = recovered.events.find(row => row.event_type === 'pause');
+    assert.equal(pause.outcome, 'interrupted');
+    assert.equal(pause.end_reason, 'offline');
+    assert.equal(pause.active_ms, null);
+    const wrong = solution[first] % 4 + 1;
+    await cells.nth(first).click();
+    await keypad(wrong);
+    await page.locator('#check').click();
+    await page.locator('#status').getByText('带下划线的格子需要再看看。', { exact: true }).waitFor();
+    await keypad(solution[first]);
+    await page.locator('#check').click();
+    await page.locator('#status').getByText('目前填的都对，继续填空格吧！', { exact: true }).waitFor();
+    const { events } = await ordinary(row => row.event_type === 'feedback' && row.outcome === 'correct');
+    const [original, revised] = events.filter(row => row.event_type === 'edit');
+    assert.equal(revised.details.revision_of, original.event_id);
+    const feedback = events.filter(row => row.event_type === 'feedback');
+    assert.deepEqual(feedback.map(row => row.outcome), ['incorrect', 'correct']);
+    for (const row of feedback) {
+      assert.deepEqual(row.feedback, { status: 'shown', timing: 'after', type: 'correctness' });
+      assert.deepEqual(row.hint, { status: 'not_applicable' });
+    }
+    c3.sudokuChanges = { add: add.event_id, remove: remove.event_id, undo: undo.event_id,
+      unknownUndo: unknown.event_id, offlinePause: pause.event_id, revised: revised.event_id,
+      feedback: feedback.map(row => row.event_id), atomicPlayRounds: ledger.play_rounds.length, queuedAddThenRemove: true };
+  }
+
+  async function dino(day, observation) {
+    await page.locator('#dino-variant').selectOption(observation ? 'observation' : 'classic');
+    const start = page.locator('#dino-two');
+    const cards = page.locator('#dino-cards button');
+    const submit = page.locator('#dino-submit');
+    const next = page.locator('#dino-next');
+    const mode = observation ? 'observation' : 'play';
+    const firstDay = day === dates[0];
+    const questions = firstDay ? observation ? 2 : 10 : 1;
+    const startAt = await page.evaluate(() => performance.now());
+    await start.click();
+    await submit.waitFor();
+    let excludedMs;
+    for (let index = 0; index < questions; index++) {
+      const turnStart = await page.evaluate(() => performance.now());
+      if (index) {
+        await next.click();
+        await page.locator('#dino-position').getByText(new RegExp('第 ' + (index + 1) + ' 题')).waitFor();
+      }
+      const values = (await cards.allTextContents()).map(Number);
+      const first = values.findIndex((value, i) => values.slice(i + 1).includes(10 - value));
+      const second = values.findIndex((value, i) => i > first && value === 10 - values[first]);
+      assert.ok(first >= 0 && second >= 0);
+      await cards.nth(second).click();
+      await cards.nth(first).click();
+      if (index === 0 && firstDay) {
+        const blurred = await page.evaluate(() => {
+          dispatchEvent(new Event('blur'));
+          return performance.now();
+        });
+        await page.clock.runFor(3000);
+        excludedMs = await page.evaluate(since => {
+          dispatchEvent(new Event('focus'));
+          return performance.now() - since;
+        }, blurred);
+      }
+      const offline = firstDay && observation && index === 1;
+      if (offline) {
+        await context.setOffline(true);
+        await page.waitForFunction(() => !navigator.onLine);
+      }
+      let offlineMs;
+      if (firstDay && !observation && index === 1) {
+        await context.setOffline(true);
+        await page.waitForFunction(() => !navigator.onLine);
+        const since = await page.evaluate(() => performance.now());
+        await page.clock.runFor(3000);
+        await context.setOffline(false);
+        await page.waitForFunction(() => navigator.onLine && !syntheticGame.offline());
+        offlineMs = await page.evaluate(started => performance.now() - started, since);
+      }
+      const settling = index === 9 && !observation;
+      const displayed = settling ? page.locator('#dino-result-text').filter({ hasText: /这局完成啦.*答对啦/ })
+        : page.locator('#dino-feedback[data-kind="correct"]');
+      try {
+        await submit.click();
+        await displayed.waitFor({ timeout: 2000 });
+      } catch (error) {
+        // A background refresh can render the selected cards just before the
+        // preceding card action exits its busy state. Retry only that same,
+        // still unsubmitted set of cards.
+        if (!await displayed.isVisible() && await submit.isVisible() && await submit.isEnabled()) {
+          await submit.click();
+        }
+        try {
+          await displayed.waitFor({ timeout: 3000 });
+        } catch {
+          const { run, last } = (await state()).dino;
+          assert.fail(JSON.stringify({ index, observation, selected: run?.questions.at(-1)?.selected,
+            reason: last?.reason, feedback: last?.feedback, position: await page.locator('#dino-position').textContent(),
+            result: await page.locator('#dino-result-text').textContent(), status: await page.locator('#private-status').textContent(),
+            notice: await page.locator('#dino-notice').textContent(), error: error.message }));
+        }
+      }
+      if (offline) await context.setOffline(false);
+      if (offlineMs) {
+        const wallMs = await page.evaluate(since => performance.now() - since, turnStart);
+        const { events } = await waitForRow(day, 'dino-ten', mode, row => row.event_type === 'answer' && row.presentation_order === 2);
+        const answer = events.find(row => row.event_type === 'answer' && row.presentation_order === 2);
+        assert.ok(answer.active_ms > 0 && answer.active_ms <= wallMs - offlineMs + 100,
+          JSON.stringify({ answer, wallMs, offlineMs }));
+        c3.playOfflineWait = { eventId: answer.event_id, activeMs: answer.active_ms, wallMs, excludedMs: offlineMs };
+      }
+      if (index === 0 && firstDay) {
+        const wallMs = await page.evaluate(since => performance.now() - since, startAt);
+        const { events } = await waitForRow(day, 'dino-ten', mode, row => row.event_type === 'answer');
+        const answer = events.find(row => row.event_type === 'answer');
+        assert.ok(answer.active_ms > 0 && answer.active_ms <= wallMs - excludedMs + 100,
+          JSON.stringify({ answer, wallMs, excludedMs }));
+        assert.ok(excludedMs >= 3000);
+        c3[mode + 'Blur'] = { eventId: answer.event_id, activeMs: answer.active_ms, wallMs, excludedMs };
+      }
+    }
+    if (!firstDay) return;
+    const { events } = await waitForRow(day, 'dino-ten', mode, row => observation
+      ? row.event_type === 'answer' && row.presentation_order === questions
+      : row.end_reason === 'completed');
+    const answers = events.filter(row => row.event_type === 'answer');
+    assert.equal(answers.length, questions);
+    for (const [index, row] of answers.entries()) {
+      assert.equal(row.presentation_order, index + 1);
+      assert.deepEqual(row.details.combination, [...row.response.values].sort((a, b) => a - b));
+      assert.deepEqual(row.details.signature, [...row.details.cards].sort((a, b) => a - b));
+      assert.deepEqual(row.feedback, { status: 'shown', timing: 'after', type: 'correctness' });
+      assert.equal(row.details.independent_combinations, 1);
+    }
+    if (observation) {
+      assert.equal(answers[1].active_ms, null);
+      c3.observationOffline = answers[1].event_id;
+    } else {
+      const end = events.find(row => row.end_reason === 'completed');
+      assert.equal(answers.at(-1).seq + 1, end.seq);
+      c3.dinoCompletion = { answers: answers.map(row => row.event_id), end: end.event_id };
+    }
+  }
   async function play(game, mode, day, finalize = true) {
     const observation = mode === 'observation';
     await page.locator('#lobby a[href="#' + route[game] + '"]').click();
     if (game === 'sudoku' && observation) {
       await page.locator('#sudoku-observation').click();
       const dialog = page.locator('#sudoku-observation-dialog');
-      await dialog.locator('.cell:not(.fixed)').first().click();
-      await button(dialog, '1').click();
+      await dialog.waitFor();
+      if (day === dates[0]) {
+        const puzzle = await page.evaluate(async () => {
+          const key = syntheticGame.observationSaveKey;
+          const { id } = JSON.parse(sessionStorage.getItem(key));
+          const plan = syntheticGame.roundPlan(id);
+          const { puzzleFor } = await import('/play/puzzles.js');
+          return puzzleFor(plan.difficulty, plan.serial);
+        });
+        for (const [index, clue] of puzzle.clues.entries()) {
+          if (clue) continue;
+          await dialog.locator('.cell').nth(index).click();
+          await button(dialog, String(puzzle.solution[index])).click();
+        }
+        const { events } = await waitForRow(day, game, mode, row => row.end_reason === 'completed');
+        const end = events.find(row => row.end_reason === 'completed');
+        assert.equal(end.details.independent, true);
+        assert.equal(end.details.board, end.item_id);
+        assert.deepEqual(end.response.values, puzzle.solution);
+        assert.equal(end.hint.status, 'not_applicable');
+        assert.ok(end.active_ms > 0, JSON.stringify(end));
+        c3.sudokuObservationCompletion = { eventId: end.event_id, cells: puzzle.solution.length, activeMs: end.active_ms };
+      } else {
+        await dialog.locator('.cell:not(.fixed)').first().click();
+        await button(dialog, '1').click();
+      }
       await button(dialog, '结束观察').click();
     } else if (game === 'sudoku') {
       if (day === dates[1]) {
         await page.locator('#modes button', { hasText: '9×9' }).click();
         await page.locator('#levels [data-level=medium]').click();
+        await page.locator('#board[data-level=medium] .cell:not(.fixed)').first().waitFor();
       }
       const start = page.locator('#sudoku-start');
       if (await start.isVisible()) await start.click();
-      await page.locator('#board .cell:not(.fixed)').first().click();
-      await button(page, '1').click();
+      await page.locator('#board .cell:not(.fixed)').first().waitFor();
+      await sudoku(day);
     } else if (game === 'dino-ten') {
-      await page.locator('#dino-variant').selectOption(observation ? 'observation' : 'classic');
-      await page.locator('#dino-two').click();
-      const cards = page.locator('#dino-cards button');
-      const submit = page.locator('#dino-submit');
-      await submit.waitFor();
-      const values = (await cards.allTextContents()).map(Number);
-      const first = values.findIndex((value, index) => values.slice(index + 1).includes(10 - value));
-      const second = values.findIndex((value, index) => index > first && value === 10 - values[first]);
-      assert.ok(first >= 0 && second >= 0);
-      await cards.nth(first).click();
-      await cards.nth(second).click();
-      await submit.click();
+      await dino(day, observation);
       // Navigation triggers the normal Dino interruption path.
     } else {
       await page.locator('#new-game-mode').selectOption(observation ? 'observation' : 'practice');
@@ -138,6 +350,25 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
     await page.addInitScript(origin => {
       const fetcher = window.fetch;
       window.fetch = async (url, options) => {
+        if (window.armOpeningHold && String(url) === origin + '/functions/v1/family/game/rounds' &&
+          options?.method === 'POST' && JSON.parse(options.body).game === 'sudoku') {
+          const response = await fetcher(url, options);
+          window.armOpeningHold = false;
+          window.holdOpeningRead = true;
+          await new Promise(resolve => {
+            window.allowOpeningPreview = resolve;
+            dispatchEvent(new Event('focus'));
+          });
+          return response;
+        }
+        if (window.holdOpeningRead && String(url) === origin + '/functions/v1/family/game/play-state' &&
+          (!options?.method || options.method === 'GET')) {
+          window.holdOpeningRead = false;
+          await new Promise(resolve => {
+            window.releaseOpeningRead = resolve;
+            window.allowOpeningPreview();
+          });
+        }
         const key = 'collection-test-replay';
         const fault = JSON.parse(sessionStorage.getItem(key) ?? 'null');
         const matches = fault && String(url) === origin + '/functions/v1/family/game/events' &&
@@ -174,6 +405,7 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
         await page.locator('#private-shell').waitFor();
       }
       for (const game of games) {
+        console.log(engine + ' C3 ' + day + ' ' + game);
         if (index === 1 && game === 'number-detective') {
           await play(game, 'observation', day);
           await play(game, 'play', day, false);
@@ -230,6 +462,14 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
     assert.equal(ordinary.assignments.length, 0);
     const allEvents = [...ordinary.events, ...observation.events];
     assert.equal(new Set(allEvents.map(row => row.event_id)).size, allEvents.length);
+    c3.timedRows = {};
+    for (const game of games) {
+      c3.timedRows[game] = Object.fromEntries([['play', ordinary], ['observation', observation]].map(([mode, result]) => {
+        const row = result.events.find(event => event.game === game && Number.isInteger(event.active_ms) && event.active_ms > 0);
+        assert.ok(row, engine + ' missing measured active_ms for ' + game + '/' + mode);
+        return [mode, { eventId: row.event_id, eventType: row.event_type, activeMs: row.active_ms }];
+      }));
+    }
     for (const [mode, result] of [['play', ordinary], ['observation', observation]]) {
       const counts = new Map();
       for (const row of result.events) {
@@ -309,6 +549,7 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
     // Hold a different, genuinely unsent event during withdrawal.
     await back();
     await page.locator('#lobby a[href="#sudoku"]').click();
+    await button(page.locator('#modes'), '热身').click();
     await page.locator('#undo').waitFor();
     await context.setOffline(true);
     await page.locator('#undo').click();
@@ -345,7 +586,7 @@ export async function collectionBrowserCheck({ browser, engine, account, parent,
       offline: true, resumedAfterReload: true, withdrawn: 403, freshGrantOldBatch: 404,
       discardedUnsentEvent: unsent.event_id },
     crossHousehold: { attach: 404, event: 404, query: 404, export: 404 }, deletion: { login: 403, event: 401, query: 404, export: 404 },
-    ordinary, observation, filtered };
+    c3, ordinary, observation, filtered };
   } finally {
     await Promise.all([context.close(), parentContext.close()]);
   }

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { stageAccountSudoku } from './stage-sudoku-account.mjs';
+import { stageAccountPlay } from './stage-sudoku-account.mjs';
 import { playAssets } from '../private/play-assets.js';
 
 const root = new URL('../', import.meta.url);
@@ -42,6 +42,9 @@ if (args[0] === '--site') {
   if (!anonKey && !/^sb_publishable_[\w-]+$/.test(key ?? '')) throw new Error('Supply only a publishable or anon API key');
   const dist = args[2] ? pathToFileURL(args[2].replace(/\/$/, '') + '/') : new URL('dist/', root);
   const readDist = async file => readFile(new URL(file, dist), 'utf8');
+  const accountAssets = await Promise.all(playAssets.map(async file => [
+    '/play/' + file, stageAccountPlay(file, await readDist(file)),
+  ]));
   await mkdir(site, { recursive: true });
   await cp(dist, site, { recursive: true });
   const play = new URL('play/', site);
@@ -75,7 +78,8 @@ if (args[0] === '--site') {
     ['/family-play.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./public-game-login.js');\n"],
     ...await Promise.all(['client', 'events', 'game-link', 'account-sync', 'sudoku-observation', 'public-game-login']
       .map(async name => ['/' + name + '.js', await read('private/' + name + '.js')])),
-    ...await Promise.all(playAssets.map(async file => ['/play/' + file, file === 'game.js' ? stageAccountSudoku(await readDist(file)) : await readDist(file)])),
+    ['/play/account-evidence.js', await read('private/account-evidence.js')],
+    ...accountAssets,
   ]);
   await cp(new URL('media/', dist), new URL('media/', play), { recursive: true });
   const hash = createHash('sha256');

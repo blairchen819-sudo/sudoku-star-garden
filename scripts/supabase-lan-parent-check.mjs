@@ -25,10 +25,11 @@ import { readFamily, exportPlaySave } from '../dist/family.js';
 import { applyDraw } from '../dist/dino-album.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
 
-const dir = 'output/evidence/supabase-lan-parent/collection/';
+const dir = 'output/evidence/supabase-lan-parent/c3-evidence/';
 await mkdir(dir, { recursive: true });
 const raceOnly = process.env.PRIVATE_TEST_HOSTED_RACE_ONLY === '1';
 const collectionOnly = process.env.PRIVATE_TEST_HOSTED_COLLECTION_ONLY === '1';
+const loopbackOnly = process.env.PRIVATE_TEST_HOSTED_LOOPBACK_ONLY === '1' || collectionOnly;
 const { PRIVATE_TEST_PG_ADMIN_URL: adminUrl, PRIVATE_TEST_PG_CA_FILE: caFile } = process.env;
 const base = new URL(adminUrl);
 assert.equal(base.hostname, '127.0.0.1');
@@ -293,7 +294,7 @@ try {
   const nonLanHeaders = [{ Host: 'outside.example.test' }, { Origin: siteOrigin }, { 'Sec-Fetch-Site': 'cross-site' }];
   for (const headers of nonLanHeaders) assert.equal((await call(lanOrigin, '/api/profiles', { headers })).status, 403);
   assert.throws(() => privateServer({ policy: {} }, { tls, lanParent: {}, publicOrigin: siteOrigin }), /direct HTTPS/);
-  const interfaceAddress = Object.values(networkInterfaces()).flat().find(row => row.family === 'IPv4' &&
+  const interfaceAddress = !loopbackOnly && Object.values(networkInterfaces()).flat().find(row => row.family === 'IPv4' &&
     !row.internal && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(row.address));
   let nonSubnet;
   if (interfaceAddress) {

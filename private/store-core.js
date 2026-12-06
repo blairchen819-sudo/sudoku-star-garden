@@ -12,6 +12,7 @@ const dinoSignature = value => typeof value === 'string' && /^[1-9](\+[1-9]){6,7
   value.split('+').sort().join('+') === value;
 const canonicalMode = mode => mode === 'practice' ? 'play' : mode;
 const digest = token => createHash('sha256').update(token).digest('hex');
+const sudokuOpeningId = (profile, roundId, index) => digest(['sudoku-first-move', profile, roundId, index].join(':'));
 const passwordHash = (password, salt) => scryptSync(password, salt, 64);
 const dummySalt = randomBytes(16).toString('hex');
 const dummyHash = passwordHash('', dummySalt);
@@ -428,7 +429,8 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       const { remaining } = currentQuota;
       requireThat(remaining.total > 0 && (mode !== 'observation' || remaining.observation > 0), 'daily_limit', 409);
       if (preview) return { ...round, ...currentQuota, shanghai_date: round.start_shanghai_date,
-        resumed: false, provisional: true, collect: session.collect };
+        resumed: false, provisional: true, collect: session.collect,
+        ...(session.collect && { first_event_id: sudokuOpeningId(profile, round.round_id, 2) }) };
       const assigned = mode === 'observation' && ['egg-delivery', 'sudoku'].includes(body.game);
       const plan = assigned ? (yield observationPlan(round, body.difficulty)) : null;
       requireThat(!assigned || plan, 'observation_unavailable', 409);
@@ -640,17 +642,19 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     const result = yield start(session, { game: 'sudoku', round_id: roundId, mode: 'play' });
     if (session.collect && !result.resumed) {
       const laterEdit = firstEdit < 0 ? undefined : board.undo.slice(firstEdit + 1).find(entry => entry.index === cell);
-      const digit = laterEdit?.value ?? board.values[cell];
+      const value = laterEdit?.value ?? board.values[cell];
       const marks = laterEdit?.marks ?? board.marks[cell];
       const priorMarks = board.undo[firstEdit]?.marks ?? before?.marks[cell] ?? 0;
-      const type = digit ? 'edit' : (marks & ~priorMarks) ? 'note_add' : priorMarks ? 'note_remove' : 'erase';
+      const toggled = marks ^ priorMarks;
+      const candidate = !value && toggled && !(toggled & (toggled - 1)) ? 32 - Math.clz32(toggled) : null;
+      const type = value ? 'edit' : candidate ? (marks & toggled ? 'note_add' : 'note_remove') : 'erase';
       const common = { round_id: roundId, phase: 'practice', category: 'play', bank_version: 'sudoku-catalog',
-        schema_version: 1, occurred_at_utc: result.started_at_utc };
+        schema_version: 1, occurred_at_utc: result.started_at_utc, hint: { status: 'not_applicable' } };
       yield submit(session, [{ event_type: 'start' },
         { event_type: 'present', item_id: localId.replaceAll(':', '-'), presentation_order: 1 },
-        { event_type: type, item_id: localId.replaceAll(':', '-'), presentation_order: 1, details: { cell, digit } },
+        { event_type: type, item_id: localId.replaceAll(':', '-'), presentation_order: 1, details: { cell, digit: candidate ?? value } },
       ].map((event, index) => ({ ...common, ...event, seq: index + 1,
-        event_id: digest(['sudoku-first-move', session.profile_id, roundId, index].join(':')) })));
+        event_id: sudokuOpeningId(session.profile_id, roundId, index) })));
     }
     return yield get('SELECT * FROM play_rounds WHERE profile_id = ? AND round_id = ?', session.profile_id, roundId);
   });

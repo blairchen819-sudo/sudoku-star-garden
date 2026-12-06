@@ -1,0 +1,117 @@
+{
+  "postgres": "TLSv1.3",
+  "migrations": [
+    "20261206000001_initial.sql",
+    "20261206000002_play_state.sql",
+    "20261206000003_auth_and_permissions.sql",
+    "20261206000004_family_retention.sql",
+    "20261206000005_lan_parent.sql",
+    "20261206063448_collection_activation.sql"
+  ],
+  "restrictedRoles": true,
+  "transactionalMigrationRollback": true,
+  "acl": "PostgreSQL role checks, no PostgREST service",
+  "auth": "isolated signed fixture, no hosted GoTrue",
+  "privateInterfaceListener": false,
+  "disallowedHostAndOrigin": 403,
+  "publicParentRoutes": 404,
+  "browser": [],
+  "reservationChecks": [],
+  "collectionRuns": [
+    {
+      "engine": "chromium",
+      "baseline": "6240dd68cc98b863f01d49e1ce3e2f02c365adba",
+      "totals": {
+        "ordinary": 140,
+        "observation": 77,
+        "ordinarySnapshots": 10
+      },
+      "replay": {
+        "eventId": "d5148da5-81bf-429b-9ad6-1bb6b49e8da4",
+        "count": 1,
+        "receipts": [
+          false,
+          true
+        ],
+        "offline": true,
+        "resumedAfterReload": true,
+        "withdrawn": 403,
+        "freshGrantOldBatch": 404,
+        "discardedUnsentEvent": "8b1fbbcb-6273-4501-bc13-a4f1b66c8a17"
+      },
+      "deletion": {
+        "login": 403,
+        "event": 401,
+        "query": 404,
+        "export": 404,
+        "databaseRows": {
+          "events": 0,
+          "assignments": 0,
+          "play_rounds": 0
+        }
+      }
+    },
+    {
+      "engine": "webkit",
+      "baseline": "6240dd68cc98b863f01d49e1ce3e2f02c365adba",
+      "totals": {
+        "ordinary": 140,
+        "observation": 77,
+        "ordinarySnapshots": 10
+      },
+      "replay": {
+        "eventId": "53769628-c326-465f-a770-5eedc9395fb5",
+        "count": 1,
+        "receipts": [
+          false,
+          true
+        ],
+        "offline": true,
+        "resumedAfterReload": true,
+        "withdrawn": 403,
+        "freshGrantOldBatch": 404,
+        "discardedUnsentEvent": "461c2a0c-f95b-4db1-9236-b38363ff53c1"
+      },
+      "deletion": {
+        "login": 403,
+        "event": 401,
+        "query": 404,
+        "export": 404,
+        "databaseRows": {
+          "events": 0,
+          "assignments": 0,
+          "play_rounds": 0
+        }
+      }
+    }
+  ],
+  "v14CompletionStylePreservedInBothBundles": true,
+  "collectionPolicy": {
+    "missingRetention": "closed",
+    "invalidRetention": "rejected",
+    "missingEnvironment": "closed",
+    "invalidEnvironment": "closed",
+    "mismatchedActivation": "closed",
+    "beforeOptIn": "closed",
+    "afterOptIn": "open",
+    "killSwitch": "closed",
+    "oldGrant": 403,
+    "oldBatchWithNewGrant": 404,
+    "applicationRollbackTo5686610": "closed",
+    "deletedProfilesAfterRollback": "unavailable"
+  },
+  "syntheticDictionary": {
+    "count": 2,
+    "days": [
+      "2026-12-05",
+      "2026-12-06"
+    ],
+    "ordered": true,
+    "duplicate": [
+      true,
+      true
+    ],
+    "equalityOfExportAndQuery": true,
+    "afterConsentRevocation": 403
+  }
+}

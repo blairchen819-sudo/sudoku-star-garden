@@ -24,7 +24,7 @@ export function mapRendererEvent(event, { plan, item }) {
     phase: observation ? 'formal' : 'practice', category: observation ? 'observation' : 'play',
     ...(observation ? { frozen_ref: event.pair_id ?? plan.pair_id ?? item } : {}),
     event_type: eventTypes[event.event_type], occurred_at_utc: event.occurred_at_utc,
-    outcome: outcomes[event.outcome], end_reason: reasons[event.end_reason],
+    outcome: outcomes[event.outcome], end_reason: reasons[event.end_reason], active_ms: event.active_ms,
     ...(event.hint === 'not_applicable' ? { hint: { status: 'not_applicable' } }
       : event.event_type === 'hint' || event.event_type === 'route_review'
         ? { hint: { status: 'shown', type: 'visual', ...(event.event_type === 'route_review' ? { reviewed: true } : {}) } } : {}),
@@ -168,11 +168,18 @@ async function launch(status) {
   let paused = JSON.parse(grantStorage.getItem(pauseKey) ?? '{}');
   let limits;
   let offline = false;
+  function setOffline(value, pauseChanged = false) {
+    const changed = offline !== value;
+    offline = value;
+    if (grant.account && (changed || pauseChanged)) window.dispatchEvent(new Event('account-availability'));
+  }
   const recordLimits = value => {
     limits = value;
-    paused = Object.fromEntries(Object.entries(value.games).map(([game, row]) => [game, row.paused]));
+    const next = Object.fromEntries(Object.entries(value.games).map(([game, row]) => [game, row.paused]));
+    const pauseChanged = Object.keys(next).some(game => Boolean(next[game]) !== Boolean(paused[game]));
+    paused = next;
     grantStorage.setItem(pauseKey, JSON.stringify(paused));
-    offline = false;
+    setOffline(false, pauseChanged);
   };
   const stateKey = prefix + "synthetic-rounds:" + grant.queue_scope;
   const readTicket = id => JSON.parse(localStorage.getItem(ticketKey(id)) ?? "null");
@@ -251,7 +258,7 @@ async function launch(status) {
         ? syncFailure(error) : '无法确认游戏会话。请联网后刷新，或向家长重新申请。';
       return;
     }
-    offline = true;
+    setOffline(true);
   }
   let shellReady = true;
   if (!offline) {
@@ -300,7 +307,7 @@ async function launch(status) {
     })
       .catch(error => {
         if ([401, 403].includes(error.status)) revoke();
-        else if (networkFailed(error)) offline = true;
+        else if (networkFailed(error)) setOffline(true);
         throw error;
       })
       .finally(() => { readingLimits = undefined; });
@@ -363,7 +370,7 @@ async function launch(status) {
       }
     } catch (error) {
       if ([401, 403].includes(error.status)) { revoke(); return; }
-      if (!navigator.onLine) offline = true;
+      if (!navigator.onLine) setOffline(true);
       if (!closed() && networkFailed(error) && !interruptedRequest(error) && !offline) {
         try { await refreshLimits(); } catch { /* Keep the last authenticated quota during an outage. */ }
       }
@@ -381,7 +388,7 @@ async function launch(status) {
       state.seq = state.collect ? 3 : 0;
       saveState(localId);
       void flush();
-      return; // The account write persists the first action and its opening events.
+      return state.firstEventId; // The account write persists the first action and its opening events.
     }
     if (grant.account && (!grant.collect || state.collect === false)) {
       if (event.event_type === 'end') {
@@ -407,6 +414,7 @@ async function launch(status) {
       saveState(localId);
       if (grant.paired) status.textContent = (offline ? '私库离线' : '私库') + ' · ' + queue.pending() + ' 条事件待送';
       void flush();
+      return envelope.event_id;
     } catch (error) {
       status.textContent = '私库事件未保存 · ' + error.message;
     }
@@ -428,6 +436,7 @@ async function launch(status) {
     } : null;
     rounds.set(localId, { round: { round_id, game, mode }, seq: result.last_seq ?? 0,
       ended: result.ended, collect: result.collect, ...(result.provisional && { provisional: true }), deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
+      ...(result.first_event_id && { firstEventId: result.first_event_id }),
       bankVersion: plan?.bank_version ?? bankVersion, observation, keepUntil,
       ...(plan ? { plan, item } : {}) });
     if (!result.provisional) saveState(localId);
@@ -464,7 +473,7 @@ async function launch(status) {
       } catch (error) {
         if ([401, 403].includes(error.status)) { revoke(); return; }
         if (!networkFailed(error) || !accountSync.storage.getItem(stableSaveKey)) throw error;
-        offline = true;
+        setOffline(true);
       }
     }
     if (offline && !accountSync.storage.getItem(stableSaveKey)) throw new Error('请联网加载此家庭档案。');
