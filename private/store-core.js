@@ -145,8 +145,9 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     return { ...grant, account: true, collect: collectionEnabled && Boolean(profile.consent) };
   }));
 
-  // Normal Dino rounds counted by quota() that ended without finishing ten questions, by an end event
-  // or the account save. An ended account round can no longer settle, so releasing it cannot add rewards.
+  // Normal Dino rounds counted by quota() that ended without finishing ten questions. Account rounds
+  // settle only through the account save, so only its immutable end reason releases them; end events
+  // release device rounds, which never settle on the server.
   const releasedDino = flow(function* releasedDino(profile, day) {
     const counted = new Set((yield all(`SELECT round_id FROM rounds WHERE profile_id = ? AND game = 'dino-ten'
         AND start_shanghai_date = ? AND mode NOT IN ('teaching', 'observation')
@@ -160,7 +161,8 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     };
     for (const row of yield all(`SELECT e.round_id, e.end_reason FROM events e JOIN rounds r
         ON r.profile_id = e.profile_id AND r.round_id = e.round_id
-      WHERE r.profile_id = ? AND r.game = 'dino-ten' AND r.start_shanghai_date = ? AND e.event_type = 'end'`,
+      WHERE r.profile_id = ? AND r.game = 'dino-ten' AND r.start_shanghai_date = ? AND e.event_type = 'end'
+        AND NOT EXISTS (SELECT 1 FROM play_rounds p WHERE p.profile_id = r.profile_id AND p.round_id = r.round_id)`,
     profile, day)) note(row.round_id, row.end_reason);
     const saved = yield get('SELECT snapshot FROM play_state WHERE profile_id = ?', profile);
     for (const row of saved ? JSON.parse(saved.snapshot).protection.rounds : []) {

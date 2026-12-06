@@ -95,7 +95,9 @@ const migrations = (await readdir('supabase/migrations')).filter(name => name.en
 let parentPool;
 let edgePool;
 const staging = await mkdtemp(join(tmpdir(), 'sudoku-public-config-'));
-const readClock = () => simulatedTime;
+// While set, server time runs with the wall clock from simulatedTime, like the browser's installed clock.
+let flowingFrom = null;
+const readClock = () => flowingFrom ? simulatedTime + Date.now() - flowingFrom : simulatedTime;
 const dayOne = Date.parse('2026-12-05T15:50:00.000Z');
 const dayTwo = Date.parse('2026-12-05T16:05:00.000Z');
 let simulatedTime = dayOne;
@@ -332,9 +334,9 @@ check: try {
   const stage = (target, source) => execFileSync(process.execPath,
     ['scripts/stage-supabase-direct.mjs', '--site', config, ...(source ? [source] : [])],
     { stdio: 'inherit', env: { ...process.env, SUDOKU_STAGE_SITE_DIRECTORY: target } });
-  stage(join(staging, 'v12-site'));
-  stage(siteDirectory, join(staging, 'dist'));
-  for (const target of [siteDirectory, join(staging, 'v12-site')]) {
+  stage(join(staging, 'v15-site'), join(staging, 'dist'));
+  stage(siteDirectory);
+  for (const target of [siteDirectory, join(staging, 'v15-site')]) {
     const html = await readFile(join(target, 'parent/index.html'), 'utf8');
     assert.match(html, /type="module" src="\/parent-entry.js"/);
     assert.doesNotMatch(html, /已配对设备入口/);
@@ -343,7 +345,10 @@ check: try {
     const config = await readFile(join(target, 'family-config.js'), 'utf8');
     assert.doesNotMatch(config, /postgres|service_role|SUDOKU_.*_DATABASE_URL/i);
   }
-  console.log('v12 and clean public v15 staging passed');
+  for (const file of ['star-album.js', 'star-view.js', 'star-cards.css']) {
+    assert.deepEqual(await readFile(join(siteDirectory, file)), await readFile(new URL('../dist/' + file, import.meta.url)));
+  }
+  console.log('Clean public v15 and candidate staging passed; candidate root keeps the constellation files');
 
   edge = publicGame({ allowedOrigin: siteOrigin, identity: auth.identity, clockFor: () => readClock,
     usingStore: edgePostgres(edgePool, { collectionActivation: useActivation }),
@@ -541,10 +546,175 @@ check: try {
         assert.deepEqual(afterPlay.progress.rounds.warmup.values, expectedValues);
         assert.equal(monthlyProgress(afterPlay.progress.rewards, dayOne).available, 800);
         assert.deepEqual(errors, []);
-        console.log(name + ' clean v15 HTTPS parent login → same profile → play → sync, revision ' +
+        console.log(name + ' candidate HTTPS parent login → same profile → play → sync, revision ' +
           beforePlay.revision + ' → ' + afterPlay.revision);
       } finally { await browser.close(); }
     }
+
+    // Normal Dino on the same old profile: timeouts after two finished rounds leave a retry start.
+    simulatedTime = Date.parse('2026-12-06T02:00:00.000Z');
+    flowingFrom = Date.now();
+    {
+      const browser = await chromium.launch({ headless: true });
+      try {
+        const page = await browser.newPage({ ignoreHTTPSErrors: true });
+        page.setDefaultTimeout(20_000);
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.clock.install({ time: readClock() });
+        const advance = async ms => {
+          simulatedTime += ms;
+          await page.clock.fastForward(ms);
+        };
+        const button = name => page.getByRole('button', { name, exact: true });
+        const waitText = (id, pattern) => page.waitForFunction(({ id, source }) =>
+          new RegExp(source).test(document.getElementById(id)?.textContent ?? ''), { id, source: pattern.source }, { polling: 100 });
+        const waitQuota = count => page.waitForFunction(expected =>
+          document.querySelector('[data-quota="dino-ten"]')?.textContent === `今日剩余 ${expected} 次开局`, count, { polling: 100 });
+        const openDino = async () => {
+          await page.locator('#private-shell').waitFor();
+          await page.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+          if (await page.locator('#dino').isHidden()) await page.locator('#lobby a[href="#dino"]').click();
+          await page.locator('#dino:not([hidden])').waitFor();
+        };
+        await page.goto(siteOrigin + '/parent/');
+        await page.locator('[name=username]').fill(parent.username);
+        await page.locator('[name=password]').fill(parent.password);
+        await button('登录').click();
+        await page.locator('#parent:not([aria-busy])').waitFor();
+        await page.getByRole('combobox', { name: '切换家庭档案' }).selectOption(legacyProfile);
+        await page.locator('#parent:not([aria-busy])').waitFor();
+        await button('进入家庭游戏').click();
+        await page.waitForURL(siteOrigin + '/play/');
+        await openDino();
+        const grant = await page.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant')));
+        assert.equal(grant.profile, legacyProfile);
+        assert.equal(grant.collect, false);
+        const remaining = async () => (await game(grant, '/game/limits')).body.games['dino-ten'].remaining.total;
+        const waitRemaining = async expected => {
+          for (let attempt = 0; attempt < 50 && await remaining() !== expected; attempt++) await page.waitForTimeout(200);
+          assert.equal(await remaining(), expected);
+        };
+        const sync = () => page.evaluate(() => syntheticGame.sync());
+        const dinoLedger = snapshot => Object.values(snapshot.rewards.months).flatMap(month => month.completions)
+          .filter(row => row.source === 'dino');
+        const cardTotal = snapshot => Object.values(snapshot.dino.album.counts).reduce((sum, value) => sum + value, 0);
+        const combos = async () => {
+          const cards = await page.$$eval('#dino-cards button', nodes => nodes.map(node => Number(node.textContent)));
+          const count = Number(/选 (\d) 张/.exec(await page.locator('#dino-position').innerText())[1]);
+          const found = new Map();
+          (function walk(start, picked) {
+            if (picked.length === count) {
+              const values = picked.map(index => cards[index]);
+              const key = [...values].sort((x, y) => x - y).join('+');
+              if (values.reduce((sum, value) => sum + value, 0) === 10 && !found.has(key)) found.set(key, picked);
+              return;
+            }
+            for (let index = start; index < cards.length; index++) walk(index + 1, [...picked, index]);
+          })(0, []);
+          return [...found.values()];
+        };
+        const submit = async indexes => {
+          for (const index of indexes) {
+            await page.locator('#dino-cards button').nth(index).click();
+            await page.locator(`#dino-cards button:nth-child(${index + 1})[aria-pressed="true"]`).waitFor();
+          }
+          await page.locator('#dino-submit:not([disabled])').click();
+        };
+        const begin = async () => {
+          await page.locator('#dino-two:not([disabled])').click();
+          await page.locator('#dino-play:not([hidden])').waitFor();
+          await waitText('dino-position', /第 1 题 · 已完成 0 \/ 10/);
+          await waitText('dino-time', /^20$/);
+        };
+        const complete = async () => {
+          await begin();
+          for (let number = 1; number <= 10; number++) {
+            const [first, second] = await combos();
+            await submit(first);
+            await waitText('dino-position', /本题已找到 1 \/ 2 组/);
+            await submit(second);
+            if (number < 10) await waitText('dino-position', new RegExp(`第 ${number + 1} 题`));
+          }
+          await page.locator('#dino-lobby:not([hidden])').waitFor();
+          await waitText('dino-result-text', /这局完成啦/);
+          assert.equal(await sync(), true);
+        };
+        const timeOut = async () => {
+          await begin();
+          await advance(21_000);
+          await page.locator('#dino-lobby:not([hidden])').waitFor();
+          await waitText('dino-result-text', /20 秒到了，还没找齐两组不同的组合，这局未完成/);
+        };
+
+        const before = await legacySnapshot();
+        await waitRemaining(3);
+        await waitQuota(3);
+        await complete();
+        await complete();
+        await waitRemaining(1);
+        await waitQuota(1);
+        for (let attempt = 1; attempt <= 4; attempt++) {
+          await timeOut();
+          await waitRemaining(1);
+          await waitQuota(1);
+          assert.equal(await page.locator('#dino-two').isEnabled(), true);
+          if (attempt === 2) {
+            await page.reload();
+            await openDino();
+            await waitQuota(1);
+          }
+        }
+        assert.equal(await sync(), true);
+        const afterTimeouts = await legacySnapshot();
+        const today = afterTimeouts.progress.protection.rounds.filter(row => row.game === 'dino-ten' &&
+          row.started_shanghai_date === '2026-12-06');
+        assert.deepEqual(today.map(row => row.end_reason), ['completed', 'completed', 'time', 'time', 'time', 'time']);
+        assert.equal(dinoLedger(afterTimeouts.progress).length - dinoLedger(before.progress).length, 2);
+        assert.equal(cardTotal(afterTimeouts.progress) - cardTotal(before.progress), 2);
+        for (let repeat = 0; repeat < 3; repeat++) assert.equal(await sync(), true);
+        assert.equal((await legacySnapshot()).revision, afterTimeouts.revision);
+        console.log('Dino: two finished rounds and four timeouts on the old profile keep one Edge start; repeated syncs keep revision ' +
+          afterTimeouts.revision);
+
+        await complete();
+        await waitRemaining(0);
+        await waitQuota(0);
+        const settled = await legacySnapshot();
+        assert.equal(dinoLedger(settled.progress).length - dinoLedger(before.progress).length, 3);
+        assert.equal(cardTotal(settled.progress) - cardTotal(before.progress), 3);
+        const retry = dinoLedger(settled.progress).at(-1);
+        assert.equal(retry.points, settled.progress.dino.last.score);
+        assert.equal(settled.progress.dino.last.base, 200);
+        assert.equal(new Set(dinoLedger(settled.progress).map(row => row.roundId)).size, dinoLedger(settled.progress).length);
+        await page.locator('#dino-two[disabled]').waitFor({ state: 'attached' });
+        assert.equal(await page.locator('#dino-three').isDisabled(), true);
+        const direct = await game(grant, '/game/rounds', 'POST',
+          { round_id: 'ui-synthetic-dino-blocked', game: 'dino-ten', mode: 'play', duration_ms: 200_000 });
+        assert.equal(direct.status, 409);
+        assert.equal(direct.body.error, 'daily_limit');
+        await page.reload();
+        await openDino();
+        await waitQuota(0);
+        assert.equal(await sync(), true);
+        assert.deepEqual(await legacySnapshot(), settled);
+        assert.equal((await admin.query('SELECT count(*)::int AS count FROM family_direct.events WHERE profile_id=$1',
+          [legacyProfile])).rows[0].count, 0);
+        assert.deepEqual(errors, []);
+        console.log(`Dino: the retry settles once (${retry.points} points, one card), the Edge balance is zero and blocks a direct start; reload and resync change nothing`);
+
+        for (let index = 1; index <= 3; index++) {
+          assert.equal((await game(grant, '/game/rounds', 'POST',
+            { round_id: 'ui-synthetic-egg-' + index, game: 'egg-delivery', mode: 'play' })).status, 200);
+        }
+        const fourth = await game(grant, '/game/rounds', 'POST', { round_id: 'ui-synthetic-egg-4', game: 'egg-delivery', mode: 'play' });
+        assert.equal(fourth.status, 409);
+        assert.equal(fourth.body.error, 'daily_limit');
+        console.log('Other games keep their limit on the Edge: three egg-delivery starts, the fourth refused');
+      } finally { await browser.close(); }
+    }
+    simulatedTime = readClock();
+    flowingFrom = null;
 
     const beforeRollback = await legacySnapshot();
     const finalTicket = (await issue()).body;
@@ -735,10 +905,10 @@ check: try {
       await status('此档案已有进度，无法覆盖或合并。');
       await idle();
 
-      const timer = parentPage.getByLabel('恐龙凑十每局秒数');
-      await timer.fill('97');
-      await timer.locator('xpath=ancestor::form').getByRole('button', { name: '保存', exact: true }).click();
-      await status('设置已同步。');
+      // Normal Dino rounds use the fixed per-question clock; the saved seconds only reach old in-flight saves.
+      await parentPage.getByText(/恐龙凑十：.*固定规则，没有可调时长。/).waitFor();
+      assert.equal(await parentPage.getByLabel('恐龙凑十每局秒数').count(), 0);
+      assert.equal((await parentCall(profilePath(imported) + '/play-settings', 'PUT', { seconds: 97 })).status, 200);
       const limit = parentPage.locator('form[data-game=sudoku]');
       await limit.locator('[name=daily_limit]').fill('8');
       await limit.getByRole('button', { name: '保存' }).click();

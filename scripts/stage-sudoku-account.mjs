@@ -10,10 +10,12 @@ export function accountTransform(file, source, edit) {
 // staged /play/ game.js, accepting the v12 and phase-one board entry points.
 export function stageAccountSudoku(source) {
   const v14 = source.includes('function startPrivateSudoku(roundId)');
-  return accountTransform('game.js', source, replace => patchGame(replace, v14));
+  // Per-question Dino rounds need two distinct combinations before the next question.
+  const twoCombinations = source.includes('const answered = run?.questions[prior?.questions.length - 1];');
+  return accountTransform('game.js', source, replace => patchGame(replace, v14, twoCombinations));
 }
 
-function patchGame(replace, v14) {
+function patchGame(replace, v14, twoCombinations) {
   replace('function allowSudoku(round) {', `let sudokuView = 0;
 let openingSudoku = false;
 window.addEventListener('hashchange', () => { sudokuView++; });
@@ -175,10 +177,13 @@ lobbyView.refresh();`);
     }`);
   replace(`  const oldQuestion = prior?.questions.at(-1);
   const question = run?.questions.at(-1);
-  const feedback = run?.feedback ?? after.last?.feedback;
+${twoCombinations ? `  // A second correct combination deals the next question in the same write.
+  const answered = run?.questions[prior?.questions.length - 1];
+` : ''}  const feedback = run?.feedback ?? after.last?.feedback;
   if (oldQuestion?.selected.length === active.count && feedback &&
     ((!run && after.last?.reason === 'completed') ||
-      (run?.questions.length === prior.questions.length && question?.puzzleId === oldQuestion.puzzleId && !question.selected.length))) {
+${twoCombinations ? `      (answered?.puzzleId === oldQuestion.puzzleId && !answered.selected.length))) {`
+    : `      (run?.questions.length === prior.questions.length && question?.puzzleId === oldQuestion.puzzleId && !question.selected.length))) {`}
     const combination = oldQuestion.selected.map(index => oldQuestion.cards[index]);
     emit({ event_type: 'answer', item_id: oldQuestion.puzzleId, presentation_order: prior.questions.length,
       outcome: feedback.kind === 'correct' ? 'correct' : 'incorrect',

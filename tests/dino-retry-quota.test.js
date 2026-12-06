@@ -213,6 +213,42 @@ test('the private server releases a normal Dino start on a timeout or manual end
   assert.equal(await remaining('dino-ten'), 3);
 });
 
+test('an account round is released only by its saved end, never by an end event, and then cannot settle', () => {
+  const clock = Date.parse('2026-12-06T08:00:00Z');
+  const store = openStore(':memory:', () => clock, { accountSync: true });
+  try {
+    const { profile } = store.createFamily('synthetic-parent', 'fixture');
+    const parent = store.auth(store.login({ username: 'synthetic-parent', password: 'fixture' }).token, 'parent');
+    store.consent(parent, profile, { enabled: true });
+    const grant = store.accountSession(parent, profile);
+    assert.equal(grant.collect, true);
+    const session = store.auth(grant.token, 'game');
+    const remaining = () => store.gameLimits(session).games['dino-ten'].remaining.total;
+    store.start(session, { game: 'dino-ten', mode: 'play', round_id: 'ui-account-1', duration_ms: 200_000 });
+    store.submit(session, [{ round_id: 'ui-account-1', event_id: 'ui-account-1-end', seq: 1, phase: 'practice',
+      category: 'play', bank_version: 'dino-v10', schema_version: 1, event_type: 'end', end_reason: 'timeout',
+      occurred_at_utc: new Date(clock).toISOString() }]);
+    assert.equal(remaining(), 2);
+
+    const write = mutate => {
+      const { revision, snapshot } = store.accountRead(session);
+      const family = readFamily(JSON.stringify(snapshot), false);
+      mutate(family);
+      return store.accountWrite(session, { operation_id: 'op-' + revision, revision, snapshot: JSON.parse(serializeFamily(family)) });
+    };
+    write(family => {
+      reserveStart(family, 'dino-ten', 'practice', clock, 'account:1', {});
+      family.protection.rounds.at(-1).end_reason = 'time';
+    });
+    assert.equal(remaining(), 3);
+    assert.throws(() => write(family => { family.protection.rounds.at(-1).end_reason = 'completed'; }),
+      { message: 'round_already_ended' });
+    assert.equal(remaining(), 3);
+  } finally {
+    store.close();
+  }
+});
+
 test('lowering the daily limit counts released normal Dino starts as free', () => {
   let clock = Date.parse('2026-12-05T15:00:00Z');
   const store = openStore(':memory:', () => clock);

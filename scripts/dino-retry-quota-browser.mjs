@@ -1,16 +1,19 @@
 // Headless check that normal Dino timeouts leave the protective daily start for a retry on the public build.
 // Usage: node scripts/dino-retry-quota-browser.mjs [chromium|webkit]
+// DINO_SITE_DIRECTORY serves a staged site root instead of dist/.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { FAMILY_SAVE_KEY, readFamily, remainingStarts } from '../dist/family.js';
 
 const require = createRequire(import.meta.url);
 const playwright = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.argv[2] || 'chromium';
-const dist = new URL('../dist/', import.meta.url);
-const evidence = new URL(`../output/dino-retry-quota/${engine}/`, import.meta.url);
+const site = process.env.DINO_SITE_DIRECTORY;
+const dist = site ? pathToFileURL(site.replace(/\/$/, '') + '/') : new URL('../dist/', import.meta.url);
+const evidence = new URL(`../output/dino-retry-quota/${site ? 'staged-' : ''}${engine}/`, import.meta.url);
 await mkdir(evidence, { recursive: true });
 const START = Date.parse('2026-12-06T08:00:00Z');
 const NEXT_DAY = Date.parse('2026-12-06T16:00:05Z');
@@ -213,6 +216,14 @@ await a.locator('#dino-lobby:not([hidden])').waitFor();
 await waitQuota(a, 2);
 await a.screenshot({ path: new URL('03-next-day-observation.png', evidence).pathname, fullPage: true });
 pass('an observation round ended early still spends its start');
+
+const sky = await context.newPage();
+await sky.goto(url + '#sudoku');
+await sky.locator('#star-album-open').click();
+await sky.locator('#star-album[open]').waitFor();
+assert.equal(await sky.locator('#star-album-title').innerText(), '星座图鉴');
+await sky.screenshot({ path: new URL('04-constellation-album.png', evidence).pathname, fullPage: true });
+pass('the constellation album still opens from the public sudoku page');
 
 await context.close();
 await browser.close();
