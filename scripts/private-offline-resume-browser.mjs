@@ -168,7 +168,7 @@ async function verify(engine) {
       return (await (await caches.open(names[0])).keys()).map(request => new URL(request.url).pathname);
     });
     assert.ok(cached.includes('/play/') && cached.includes('/play/game.js') && cached.includes('/play/style.css'));
-    assert.ok(cached.every(path => ['/play/', '/game-link.js', '/sudoku-observation.js', '/events.js', '/client.js']
+    assert.ok(cached.every(path => ['/play/', '/game-link.js', '/account-sync.js', '/sudoku-observation.js', '/events.js', '/client.js']
       .includes(path) || /^\/play\/(library\/)?[\w-]+\.(js|css)$/.test(path)));
     await startDetective();
     await answer(0);

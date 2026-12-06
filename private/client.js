@@ -26,12 +26,22 @@ export function privateApi({ base = '', token, fetcher = globalThis.fetch, timeo
       else headers.Authorization = 'Bearer ' + token;
     }
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const result = await fetcher(url, {
-      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: 'omit', cache: 'no-store', redirect: 'error',
-      ...(timeout ? { signal: AbortSignal.timeout(timeout) } : {}),
-    });
-    const payload = await result.json();
+    const signal = timeout ? AbortSignal.timeout(timeout) : undefined;
+    let result;
+    let payload;
+    try {
+      result = await fetcher(url, {
+        method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: 'omit', cache: 'no-store', redirect: 'error',
+        ...(signal && { signal }),
+      });
+      payload = await result.json();
+    } catch (error) {
+      if (!signal?.aborted || error instanceof SyntaxError) throw error;
+      if (result && !result.ok) throw new PrivateStoreError(result.status, result.statusText || 'http_error');
+      // A browser may reject fetch or JSON parsing with a generic abort error.
+      throw signal.reason ?? error;
+    }
     if (!result.ok) throw new PrivateStoreError(result.status, directLogin ? '家长登录失败，请核对账号和密码。' : payload.error);
     if (directLogin) return { token: payload.access_token };
     return payload;

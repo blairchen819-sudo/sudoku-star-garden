@@ -77,7 +77,14 @@ export function clearGameGrant(grant, { discardQueue = true } = {}) {
   } else sessionStorage.removeItem(grantKey);
 }
 
-const networkFailed = error => error instanceof TypeError || error.name === 'TimeoutError';
+const interruptedRequest = error => error.status == null &&
+  (['TimeoutError', 'AbortError'].includes(error.name) ||
+    /^(?:fetch is aborted|the operation was aborted|the (?:fetch|operation) was aborted due to timeout|signal timed out)\.?$/i.test(error.message));
+const networkFailed = error => interruptedRequest(error) || (error.status == null && error instanceof TypeError);
+const syncStatus = '正在同步家庭档案…';
+const retryDelays = [350, 1000];
+const retryableSyncRequest = path => ['/game/limits', '/game/play-state', '/game/check', '/game/events'].includes(path) ||
+  /^\/game\/rounds\/[^/]+\/attach$/.test(path);
 
 async function prepareOfflineShell() {
   const workers = navigator.serviceWorker;
@@ -109,7 +116,36 @@ async function launch(status) {
     return;
   }
   const shell = document.getElementById('private-shell');
-  const request = privateApi({ token: grant.token, timeout: 5000 });
+  const send = privateApi({ token: grant.token, timeout: 5000 });
+  let revoked = false;
+  let assetUnavailable = false;
+  let retrying = 0;
+  let statusBeforeRetry;
+  const closed = () => revoked || localGrantClosed(localStorage, grant) || Date.parse(grant.expires_at) <= Date.now() ||
+    (grant.paired && JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null')?.queue_scope !== grant.queue_scope);
+
+  async function request(path, method, body) {
+    if (!grant.account || !retryableSyncRequest(path)) return send(path, method, body);
+    // Save writes and event batches keep their original IDs and payloads when a receipt is lost.
+    let retry = 0;
+    try {
+      for (;;) {
+        try { return await send(path, method, body); }
+        catch (error) {
+          if (!interruptedRequest(error) || retry === retryDelays.length || !navigator.onLine || closed()) throw error;
+          if (retry === 0 && retrying++ === 0) {
+            statusBeforeRetry = status.textContent;
+            if (!assetUnavailable) status.textContent = syncStatus;
+          }
+          const delay = retryDelays[retry++];
+          await new Promise(resolve => setTimeout(resolve, delay));
+          if (!navigator.onLine || closed()) throw error;
+        }
+      }
+    } finally {
+      if (retry && --retrying === 0 && status.textContent === syncStatus) status.textContent = statusBeforeRetry;
+    }
+  }
   const savePrefix = grant.profile
     ? profilePrefix(grant.profile) + (grant.account ? 'account:' : '')
     : 'synthetic-game:' + grant.queue_scope + ':';
@@ -197,6 +233,7 @@ async function launch(status) {
     if (localGrantClosed(localStorage, grant) || Date.parse(grant.expires_at) <= Date.now()) {
       throw Object.assign(new Error('consent_revoked'), { status: 403 });
     }
+    if (grant.account && navigator.onLine) status.textContent = syncStatus;
     recordLimits(await request('/game/limits'));
   } catch (error) {
     if ([401, 403].includes(error.status)) {
@@ -209,7 +246,8 @@ async function launch(status) {
       }
     }
     if (!networkFailed(error) || !grantStorage.getItem(pauseKey)) {
-      status.textContent = '无法确认游戏会话。请联网后刷新，或向家长重新申请。';
+      status.textContent = grant.account && ![401, 403].includes(error.status) && !networkFailed(error)
+        ? syncFailure(error) : '无法确认游戏会话。请联网后刷新，或向家长重新申请。';
       return;
     }
     offline = true;
@@ -234,11 +272,7 @@ async function launch(status) {
     }
     return rounds.get(id);
   }
-  let revoked = false;
-  let assetUnavailable = false;
   const pendingStarts = new Set();
-  const closed = () => revoked || localGrantClosed(localStorage, grant) || Date.parse(grant.expires_at) <= Date.now() ||
-    (grant.paired && JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null')?.queue_scope !== grant.queue_scope);
   function revoke() {
     revoked = true;
     accountSync?.clear();
@@ -291,6 +325,16 @@ async function launch(status) {
     return refreshingSlots;
   }
 
+  function offlineStatus() {
+    if (accountSync) return '设备离线 · 可继续已缓存的普通局 · 档案和积分待联网确认';
+    return (grant.paired ? '私库离线 · 已配对设备可按今日额度开普通局' : '私库离线 · 请联网后开新局') +
+      (queue.pending() ? ' · ' + queue.pending() + ' 条事件待送' : '');
+  }
+
+  function syncFailure(error) {
+    return '私库同步失败 · ' + (interruptedRequest(error) ? '连接超时，请检查网络后重试。' : error.message);
+  }
+
   async function flush() {
     if (closed()) { revoke(); return; }
     try {
@@ -312,15 +356,13 @@ async function launch(status) {
       }
     } catch (error) {
       if ([401, 403].includes(error.status)) { revoke(); return; }
-      if (!closed()) {
+      if (!navigator.onLine) offline = true;
+      if (!closed() && networkFailed(error) && !interruptedRequest(error) && !offline) {
         try { await refreshLimits(); } catch { /* Keep the last authenticated quota during an outage. */ }
       }
-      if (!closed() && !assetUnavailable) status.textContent = accountSync && offline
-        ? '设备离线 · 可继续已缓存的普通局 · 档案和积分待联网确认' :
-        (offline
-        ? (grant.paired ? '私库离线 · 已配对设备可按今日额度开普通局' : '私库离线 · 请联网后开新局') +
-          (queue.pending() ? ' · ' + queue.pending() + ' 条事件待送' : '')
-        : '私库同步失败 · ' + error.message) + expiryNotice();
+      if (!closed() && !assetUnavailable) status.textContent =
+        (networkFailed(error) && (!navigator.onLine || (offline && !interruptedRequest(error)))
+          ? offlineStatus() : syncFailure(error)) + expiryNotice();
     }
   }
 
@@ -401,9 +443,16 @@ async function launch(status) {
         window.dispatchEvent(new Event('family-sync'));
       } });
     if (!offline) {
-      await accountSync.sync();
-      await attachSaved(JSON.parse(accountSync.storage.getItem(stableSaveKey)));
-    } else if (!accountSync.storage.getItem(stableSaveKey)) throw new Error('请联网加载此家庭档案。');
+      try {
+        await accountSync.sync();
+        await attachSaved(JSON.parse(accountSync.storage.getItem(stableSaveKey)));
+      } catch (error) {
+        if ([401, 403].includes(error.status)) { revoke(); return; }
+        if (!networkFailed(error) || !accountSync.storage.getItem(stableSaveKey)) throw error;
+        offline = true;
+      }
+    }
+    if (offline && !accountSync.storage.getItem(stableSaveKey)) throw new Error('请联网加载此家庭档案。');
   }
   let saved;
   if (!grant.account) {
@@ -552,6 +601,7 @@ async function launch(status) {
     },
   };
   window.addEventListener('online', flush);
+  if (grant.account) window.addEventListener('offline', flush);
   window.addEventListener('focus', flush);
   window.addEventListener('storage', event => {
     if ([pairedGrantKey, profilePrefix(grant.profile) + 'revocation'].includes(event.key) && closed()) {
@@ -566,7 +616,8 @@ async function launch(status) {
   setInterval(() => {
     if (!directFamily() || !document.hidden) void flush();
   }, directFamily() ? 30_000 : 5000);
-  void flush();
+  if (offline && accountSync) status.textContent = offlineStatus() + expiryNotice();
+  else void flush();
   try {
     await import('/play/game.js');
     if (!closed()) shell.hidden = shell.inert = false;
@@ -578,4 +629,6 @@ async function launch(status) {
 }
 
 const status = globalThis.document?.getElementById('private-status');
-if (status) launch(status).catch(error => { status.textContent = '无法进入私库游戏 · ' + error.message; });
+if (status) launch(status).catch(error => {
+  status.textContent = '无法进入私库游戏 · ' + (interruptedRequest(error) ? '连接超时，请联网后刷新。' : error.message);
+});
