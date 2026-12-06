@@ -66,7 +66,7 @@ if (args[0] === '--site') {
     api.origin + '; base-uri \'none\'; form-action \'none\'; object-src \'none\'">';
   const playHtml = index.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy)
     .replace('./game.js', '/family-play.js')
-    .replace('<body>', `<body><p><a href="/">公开游戏</a> · <button id="change-game-account" hidden>切换玩法账号</button>
+    .replace('<body>', `<body><p><a href="/">公开游戏</a> · <a href="/parent/">家长私库</a> · <button id="change-game-account" hidden>切换玩法账号</button>
     <a id="paired-entry" href="/play/" hidden></a> · <span id="private-status" role="status">正在检查游戏会话。</span></p>
     <form id="game-login" method="post" hidden>
       <label>玩法邮箱 <input type="email" name="username" autocomplete="username" required></label>
@@ -92,10 +92,12 @@ if (args[0] === '--site') {
   ]);
   const parentFiles = new Map([
     ['parent/index.html', parentHtml],
+    ['family/index.html', parentHtml],
+    ['family-parent.js', "import './parent-entry.js';\n"],
     ['parent-entry.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./portal.js');\n"],
     ['portal.js', await read('private/portal.js')],
   ]);
-  await mkdir(new URL('parent/', site), { recursive: true });
+  await Promise.all(['parent/', 'family/'].map(path => mkdir(new URL(path, site), { recursive: true })));
   for (const [path, raw] of parentFiles) await writeFile(new URL(path, site), raw);
   await cp(new URL('media/', dist), new URL('media/', play), { recursive: true });
   const hash = createHash('sha256');

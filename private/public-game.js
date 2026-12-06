@@ -1,6 +1,6 @@
 import { bearer } from './supabase-auth.js';
 import { RequestError, requireThat } from './events.js';
-import { gameAccess } from './parent-access.js';
+import { gameAccess, parentPlayAccess, parentPlaySession } from './parent-access.js';
 import { routes } from './routes.js';
 
 const gameRoutes = routes.filter(([, pattern, role]) => role === 'game' && !pattern.source.includes('away-'));
@@ -10,6 +10,9 @@ const parentRoutes = [
     !/game-session|account-session|paired-device/.test(pattern.source)),
   ['GET', /^\/api\/profiles\/([\w.-]+)\/game-access$/, 'parent', null],
   ['PUT', /^\/api\/profiles\/([\w.-]+)\/game-access$/, 'parent', null],
+  ['GET', /^\/api\/profiles\/([\w.-]+)\/parent-play$/, 'parent', null],
+  ['PUT', /^\/api\/profiles\/([\w.-]+)\/parent-play$/, 'parent', null],
+  ['POST', /^\/api\/profiles\/([\w.-]+)\/account-session$/, 'parent', null],
 ];
 const grantPattern = /^[a-f0-9]{64}$/;
 
@@ -59,6 +62,10 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       const origin = request.headers.get('origin');
       requireThat(!origin || origin === allowedOrigin, 'origin_denied', 403);
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+      // A cached v4 portal reads these public capabilities before login.
+      if (path === '/policy' && !request.headers.has('authorization') && !request.headers.has('x-sudoku-game-grant')) {
+        return reply({ accountSync: true, production: true, collectionEnabled: false, retentionDays: null });
+      }
       const clock = clockFor(request);
       if (login) {
         const user = await identity(bearer(request.headers.get('authorization')));
@@ -74,12 +81,15 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       const match = pattern.exec('/api' + path);
       if (role === 'parent') {
         const user = await identity(bearer(request.headers.get('authorization')));
+        requireThat(!request.headers.has('x-sudoku-game-grant'), 'wrong_role', 403);
         const body = await readBody(request, path.endsWith('/play-import') ? 5_000_000 : 65536);
         return reply(await usingParentStore(clock, async (store, sql) => {
           const session = await sql.get('SELECT family_id FROM public_parent_accounts WHERE user_id = ?', user);
           requireThat(session, 'family_not_assigned', 403);
-          return handler ? handler(store, session, match[1], body, url.searchParams, match[2]) :
-            gameAccess(sql, session, match[1], request.method === 'PUT' ? body : undefined);
+          if (handler) return handler(store, session, match[1], body, url.searchParams, match[2]);
+          if (path.endsWith('/account-session')) return parentPlaySession(store, sql, session, user, match[1]);
+          const access = path.endsWith('/parent-play') ? parentPlayAccess : gameAccess;
+          return access(sql, session, match[1], request.method === 'PUT' ? body : undefined);
         }));
       }
       const grant = request.headers.get('x-sudoku-game-grant') ?? '';
@@ -87,13 +97,18 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       let body = await readBody(request, path === '/game/play-state' ? 5_000_000 : 65536);
       return reply(await usingStore(clock, async (store, sql) => {
         const session = await store.auth(grant, 'game');
-        const authorized = await sql.get(`SELECT 1 FROM public_game_sessions s
+        const parentPlay = session.account && await sql.get('SELECT 1 FROM active_parent_play_sessions WHERE token_hash = ?',
+          session.token_hash);
+        const authorized = parentPlay || await sql.get(`SELECT 1 FROM public_game_sessions s
           JOIN public_game_accounts a USING (user_id)
           WHERE s.token_hash = ? AND a.profile_id = ? AND a.family_id = ?`,
         session.token_hash, session.profile_id, session.family_id);
-        requireThat(session.account && authorized, 'session_revoked', 403);
+        requireThat(session.account && authorized, 'account_session_required', 403);
         if (path === '/game/play-state' && request.method === 'PUT') {
-          requireThat(body?.epoch === session.epoch, 'operation_epoch_mismatch', 409);
+          // v4 clients omit epoch. The parent-issued grant has already passed
+          // the same profile epoch check in store.auth and in the binding view.
+          requireThat(body && (body.epoch === session.epoch || (parentPlay && !Object.hasOwn(body, 'epoch'))),
+            'operation_epoch_mismatch', 409);
           const { epoch, ...operation } = body;
           body = operation;
         }

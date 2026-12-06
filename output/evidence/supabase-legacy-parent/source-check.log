@@ -1,0 +1,3 @@
+Whitespace check passed.
+The v12 dist tree and all seven historical migrations are unchanged from d7d8ed2.
+Clean v15 generation is verified in postgres-browser.log.

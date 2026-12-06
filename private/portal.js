@@ -9,6 +9,7 @@ const filters = $('filters');
 const result = $('results');
 let parent;
 let profile;
+let parentPlayEnabled = false;
 let offset = null;
 let lastQuery;
 let busy = false;
@@ -185,7 +186,10 @@ function showProfile() {
     $('launch').disabled = !policy.accountSync && $('pair').disabled;
   }
   if (directFamily() || policy.publicParent) $('pair').hidden = true;
-  $('launch').hidden = Boolean(policy.publicParent);
+  if (policy.publicParent) {
+    $('launch').textContent = '进入家庭游戏';
+    $('launch').disabled = !profile || !parentPlayEnabled;
+  }
   accessControls.hidden = !profile || !policy.publicParent;
   if (policy.publicParent) {
     $('consent').hidden = !policy.collectionEnabled;
@@ -198,7 +202,19 @@ if (policy?.accountSync) $('launch').textContent = '进入家庭游戏';
 
 async function showGameAccess() {
   accessControls.replaceChildren();
+  parentPlayEnabled = false;
   if (!profile) return;
+  const parentPlay = await parent(path() + '/parent-play');
+  parentPlayEnabled = parentPlay.enabled;
+  $('launch').disabled = !parentPlayEnabled;
+  const parentToggle = document.createElement('button');
+  parentToggle.textContent = parentPlayEnabled ? '关闭家长账号续玩' : '开启家长账号续玩';
+  parentToggle.onclick = run(async () => {
+    const updated = await parent(path() + '/parent-play', 'PUT', { enabled: !parentPlayEnabled });
+    clearProfileQueues(localStorage, profile.id, updated);
+    await showGameAccess();
+  });
+  accessControls.append(parentToggle);
   const state = await parent(path() + '/game-access');
   const label = document.createElement('p');
   label.textContent = state.assigned ? (state.enabled ? '家庭玩法账号同步已开启' : '家庭玩法账号同步已关闭') : '此档案尚未绑定玩法账号';
@@ -216,6 +232,7 @@ async function showGameAccess() {
 
 async function selectProfile(id) {
   profile = profiles.find(profile => profile.id === id);
+  parentPlayEnabled = false;
   picker.value = profile?.id ?? '';
   if (currentGrant()?.profile !== profile?.id) clearCurrentGrant(false);
   result.textContent = '';
@@ -268,7 +285,7 @@ for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
 $('launch').onclick = run(async () => {
   if (policy.accountSync) {
     const previous = currentGrant();
-    if (previous?.account && previous.profile === profile.id && !localGrantClosed(localStorage, previous) &&
+    if (!policy.publicParent && previous?.account && previous.profile === profile.id && !localGrantClosed(localStorage, previous) &&
       Date.parse(previous.expires_at) > Date.now()) {
       try {
         await privateApi({ token: previous.token })('/game/check', 'POST');
@@ -278,8 +295,9 @@ $('launch').onclick = run(async () => {
         if (![401, 403].includes(error.status)) throw error;
       }
     }
-    clearCurrentGrant();
+    clearCurrentGrant(!policy.publicParent);
     const grant = await parent(path() + '/account-session', 'POST');
+    if (policy.publicParent) clearProfileQueues(localStorage, grant.profile, grant);
     sessionStorage.setItem(grantKey, JSON.stringify(grant));
     location.assign('/play/');
     return;

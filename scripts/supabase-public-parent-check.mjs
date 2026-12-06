@@ -14,11 +14,13 @@ import { assertPrivateSchema } from '../private/postgres-policy.js';
 import { supabaseAuth } from '../private/supabase-auth.js';
 import { publicGame } from '../private/public-game.js';
 import { edgePostgres } from '../private/edge-postgres.js';
-import { readFamily, exportPlaySave } from '../dist/family.js';
+import { readFamily, exportPlaySave, reserveStart } from '../dist/family.js';
 import { applyDraw } from '../dist/dino-album.js';
+import { editCell, ensureRound, puzzleForRound } from '../dist/progress.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
 
 const { PRIVATE_TEST_PG_ADMIN_URL: adminUrl, PRIVATE_TEST_PG_CA_FILE: caFile } = process.env;
+const legacyOnly = process.env.PRIVATE_TEST_LEGACY_PARENT === '1';
 const base = new URL(adminUrl);
 assert.equal(base.hostname, '127.0.0.1');
 assert.match(base.pathname, /^\/sudoku_private_synthetic_[\w-]+$/);
@@ -100,7 +102,7 @@ let simulatedTime = dayOne;
 let edgeActivation;
 const useActivation = () => edgeActivation;
 let serverErrors = 0;
-try {
+check: try {
   await admin.query('CREATE SCHEMA auth; CREATE TABLE auth.users (id uuid PRIMARY KEY)');
   // Apply the deployed baseline first and front-load a legacy grant for the upgrade check.
   const lanMigration = migrations.indexOf('20261206000005_lan_parent.sql');
@@ -114,7 +116,7 @@ try {
   await admin.query(`INSERT INTO family_direct.families VALUES
     ('synthetic-one','synthetic-one','',''), ('synthetic-two','synthetic-two','','')`);
   for (const [id, family] of [['synthetic-empty', 'synthetic-one'], ['synthetic-import', 'synthetic-one'],
-    ['synthetic-alt', 'synthetic-one'], ['synthetic-other', 'synthetic-two'], ['synthetic-dual', 'synthetic-two']]) {
+    ['synthetic-alt', 'synthetic-one'], ['synthetic-legacy', 'synthetic-one'], ['synthetic-other', 'synthetic-two'], ['synthetic-dual', 'synthetic-two']]) {
     await admin.query('INSERT INTO family_direct.profiles(id, family_id) VALUES ($1,$2)', [id, family]);
   }
   const parent = await user('synthetic-parent', 'synthetic-one');
@@ -127,13 +129,117 @@ try {
   for (const account of [parent, otherParent]) {
     await admin.query('INSERT INTO family_direct.parent_accounts VALUES ($1,$2)', [account.id, account.family]);
   }
-  const before = new pg.Pool({
-    ...postgresConnection(adminUrl, 'fixture', { production: true, caFile }),
-    options: '-c search_path=family_direct',
-  });
-  const legacy = await edgePostgres(before)(readClock, store =>
-    store.accountSession({ family_id: primary.family }, primary.profile));
-  await before.end();
+  let edge;
+  const apiOrigin = await listen(createServer(tls, async (req, res) => {
+    const url = new URL(req.url, 'https://localhost');
+    if (url.pathname.startsWith('/auth/v1/')) {
+      const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'apikey, content-type',
+        'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
+      const reply = (status, value) => res.writeHead(status, headers).end(JSON.stringify(value));
+      if (req.headers.apikey !== key && req.method !== 'OPTIONS') return reply(401, {});
+      if (req.method === 'OPTIONS') return reply(204, null);
+      if (req.method === 'POST' && url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password') {
+        const credentials = await readRequest(req);
+        if (credentials === undefined) return;
+        const account = accounts.get(credentials.email);
+        if (!account || account.password !== credentials.password) return reply(401, {});
+        return reply(200, { access_token: authToken(account) });
+      }
+      if (req.method === 'GET' && url.pathname === '/auth/v1/user') {
+        const user = identity(req.headers.authorization);
+        return user ? reply(200, { id: user.id, is_anonymous: false }) : reply(401, {});
+      }
+      return reply(404, {});
+    }
+    const body = await readRequest(req);
+    if (body === undefined) return;
+    const response = await edge(new Request(apiOrigin + req.url, {
+      method: req.method, headers: req.headers, ...(body === null ? {} : { body: JSON.stringify(body) }),
+    }));
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
+  }));
+  const auth = supabaseAuth({ url: apiOrigin, key, fetcher: async (url, options) => {
+    const result = await call(apiOrigin, url.slice(apiOrigin.length), {
+      method: options.method, headers: options.headers, body: options.body && JSON.parse(options.body),
+    });
+    return Response.json(result.body, { status: result.status });
+  } });
+  const legacyProfile = 'synthetic-legacy';
+  const legacyPath = '/profiles/' + legacyProfile;
+  const legacySnapshot = async () => {
+    const { rows: [row] } = await admin.query(`SELECT a.user_id, p.family_id, p.id AS profile, p.consent, p.epoch,
+      s.revision::integer, s.snapshot::jsonb AS progress, s.import_hash,
+      (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.round_id) FROM family_direct.play_rounds r WHERE r.profile_id = p.id) AS rounds
+      FROM family_direct.parent_accounts a
+      JOIN family_direct.profiles p USING (family_id) JOIN family_direct.play_state s ON s.profile_id = p.id
+      WHERE a.user_id = $1 AND p.id = $2`, [parent.id, legacyProfile]);
+    return row;
+  };
+  function archiveSource(ref, destination, paths) {
+    const archive = execFileSync('git', ['archive', ref, ...paths], { maxBuffer: 50_000_000 });
+    assert.equal(spawnSync('tar', ['-x', '-C', destination], { input: archive }).status, 0);
+  }
+  // Run the archived v4 handler with the old restricted role and verified
+  // PostgreSQL TLS. Only the runtime adapters and loopback host check differ.
+  const archiveV4 = join(staging, 'v4');
+  await mkdir(archiveV4);
+  archiveSource('e03640d', archiveV4, ['package.json', 'private', 'dist', 'scripts/stage-supabase-direct.mjs',
+    'supabase/functions/family/index.ts']);
+  execFileSync(process.execPath, ['scripts/stage-supabase-direct.mjs'], { cwd: archiveV4 });
+  const oldEdgeFile = join(archiveV4, 'supabase/functions/family/index.ts');
+  const oldSource = (await readFile(oldEdgeFile, 'utf8'))
+    .replace('npm:pg@8.23.1', import.meta.resolve('pg'))
+    .replace('const directDatabase = ', 'const directDatabase = database.hostname === "127.0.0.1" && database.username === "sudoku_family_edge" || ');
+  const oldUrl = new URL(await role('sudoku_family_edge'));
+  oldUrl.search = '';
+  const oldSettings = {
+    SUDOKU_EDGE_DATABASE_URL: oldUrl.href, SUDOKU_SITE_ORIGIN: apiOrigin, SUPABASE_URL: apiOrigin,
+    SUPABASE_ANON_KEY: key, SUDOKU_DB_CA_PEM: tls.cert.toString(),
+  };
+  globalThis.legacyParentFixture = {
+    env: { get: name => oldSettings[name] },
+    serve: handler => { edge = handler; },
+    fetch: async (url, options) => {
+      const result = await call(apiOrigin, url.slice(apiOrigin.length), { headers: options.headers });
+      return Response.json(result.body, { status: result.status });
+    },
+  };
+  await writeFile(oldEdgeFile, 'const { fetch, ...Deno } = globalThis.legacyParentFixture;\n' + oldSource + '\nexport { pool };');
+  const { pool: v4Pool } = await import(pathToFileURL(oldEdgeFile));
+  let legacy;
+  let snapshotBefore;
+  try {
+    const old = readFamily(null, true);
+    old.score = 75;
+    old.dino.settings.seconds = 91;
+    recordCompletion(old.rewards, 'synthetic-legacy-earn', 900, dayOne, 'sudoku');
+    setGift(old.rewards, null, '合成旧礼物', 100);
+    redeemGift(old.rewards, redemptionOffer(monthlyProgress(old.rewards, dayOne), old.rewards.gifts[0]), dayOne, 'synthetic-legacy-redeem');
+    const board = ensureRound(old, 'warmup');
+    const puzzle = puzzleForRound('warmup', board);
+    const index = puzzle.clues.indexOf(0);
+    assert.equal(editCell(board, index, puzzle.solution[index]), true);
+    assert.ok(reserveStart(old, 'sudoku', 'practice', dayOne, board.id, { level: 'warmup' }));
+    const v4 = (suffix, method, body, headers) => call(apiOrigin, '/functions/v1/family' + suffix, { method, body, headers });
+    const parentHeader = { Authorization: 'Bearer ' + authToken(parent) };
+    const imported = await v4(legacyPath + '/play-import', 'POST', JSON.parse(exportPlaySave(old)), parentHeader);
+    assert.equal(imported.status, 200, JSON.stringify(imported.body));
+    const ticket = await v4(legacyPath + '/account-session', 'POST', undefined, parentHeader);
+    assert.equal(ticket.status, 200, JSON.stringify(ticket.body));
+    legacy = ticket.body;
+    const prior = await v4('/game/play-state', 'GET', undefined, { 'X-Sudoku-Game-Grant': legacy.token });
+    assert.equal(prior.status, 200);
+    assert.equal(prior.body.snapshot.score, 75);
+    assert.equal(monthlyProgress(prior.body.snapshot.rewards, dayOne).available, 800);
+    snapshotBefore = await legacySnapshot();
+    assert.equal(snapshotBefore.rounds.length, 1);
+    console.log('Archived v4 over TLS imported, signed and read existing parent play on ledger 00001–00004');
+  } finally {
+    await v4Pool.end();
+    delete globalThis.legacyParentFixture;
+    edge = () => new Response(null, { status: 503 });
+  }
   const candidate = await readFile('supabase/migrations/' + migrations[lanMigration], 'utf8');
   await admin.query(candidate.replace(/COMMIT;\s*$/, 'ROLLBACK;'));
   const { rows: [rolledBack] } = await admin.query(`SELECT
@@ -207,42 +313,6 @@ try {
   assert.deepEqual(portAcl.rows[0], { game_read: false, lan_read: false, anon_read: false });
   console.log('Migration, role isolation and PostgreSQL ' + ssl.version + ' passed');
 
-  let edge;
-  const apiOrigin = await listen(createServer(tls, async (req, res) => {
-    const url = new URL(req.url, 'https://localhost');
-    if (url.pathname.startsWith('/auth/v1/')) {
-      const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'apikey, content-type',
-        'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
-      const reply = (status, value) => res.writeHead(status, headers).end(JSON.stringify(value));
-      if (req.headers.apikey !== key && req.method !== 'OPTIONS') return reply(401, {});
-      if (req.method === 'OPTIONS') return reply(204, null);
-      if (req.method === 'POST' && url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password') {
-        const credentials = await readRequest(req);
-        if (credentials === undefined) return;
-        const account = accounts.get(credentials.email);
-        if (!account || account.password !== credentials.password) return reply(401, {});
-        return reply(200, { access_token: authToken(account) });
-      }
-      if (req.method === 'GET' && url.pathname === '/auth/v1/user') {
-        const user = identity(req.headers.authorization);
-        return user ? reply(200, { id: user.id, is_anonymous: false }) : reply(401, {});
-      }
-      return reply(404, {});
-    }
-    const body = await readRequest(req);
-    if (body === undefined) return;
-    const response = await edge(new Request(apiOrigin + req.url, {
-      method: req.method, headers: req.headers, ...(body === null ? {} : { body: JSON.stringify(body) }),
-    }));
-    res.writeHead(response.status, Object.fromEntries(response.headers));
-    res.end(Buffer.from(await response.arrayBuffer()));
-  }));
-  const auth = supabaseAuth({ url: apiOrigin, key, fetcher: async (url, options) => {
-    const result = await call(apiOrigin, url.slice(apiOrigin.length), {
-      method: options.method, headers: options.headers, body: options.body && JSON.parse(options.body),
-    });
-    return Response.json(result.body, { status: result.status });
-  } });
   const siteDirectory = join(staging, 'site');
   const serverRoot = pathToFileURL(siteDirectory + '/');
   const siteOrigin = await listen(createServer(tls, async (req, res) => {
@@ -258,9 +328,7 @@ try {
   })).then(origin => origin.replace('127.0.0.1', 'localhost'));
   const config = join(staging, 'config.json');
   await writeFile(config, JSON.stringify({ url: apiOrigin, key }), { mode: 0o600 });
-  const v14 = '6240dd68cc98b863f01d49e1ce3e2f02c365adba';
-  const archive = execFileSync('git', ['archive', v14, 'dist'], { maxBuffer: 50_000_000 });
-  assert.equal(spawnSync('tar', ['-x', '-C', staging], { input: archive }).status, 0);
+  archiveSource('f2e578f3247036ff0ab99d8dc33479204049d958', staging, ['dist']);
   const stage = (target, source) => execFileSync(process.execPath,
     ['scripts/stage-supabase-direct.mjs', '--site', config, ...(source ? [source] : [])],
     { stdio: 'inherit', env: { ...process.env, SUDOKU_STAGE_SITE_DIRECTORY: target } });
@@ -275,7 +343,7 @@ try {
     const config = await readFile(join(target, 'family-config.js'), 'utf8');
     assert.doesNotMatch(config, /postgres|service_role|SUDOKU_.*_DATABASE_URL/i);
   }
-  console.log('v12 and clean public v14 staging passed');
+  console.log('v12 and clean public v15 staging passed');
 
   edge = publicGame({ allowedOrigin: siteOrigin, identity: auth.identity, clockFor: () => readClock,
     usingStore: edgePostgres(edgePool, { collectionActivation: useActivation }),
@@ -316,7 +384,7 @@ try {
     assert.equal(options.headers['cache-control'], 'no-store');
   }
   assert.equal((await edgeCall('/profiles', 'OPTIONS')).body, '');
-  for (const suffix of ['/paired-device', '/game-session', '/account-session']) {
+  for (const suffix of ['/paired-device', '/game-session']) {
     assert.equal((await parentCall(primaryPath + suffix, 'POST')).status, 404);
   }
   const fromOutside = await call(apiOrigin, '/functions/v1/family/profiles', { headers: {
@@ -324,6 +392,186 @@ try {
   } });
   assert.equal(fromOutside.status, 200);
   console.log('Anonymous, game JWT, second family, dual role and preflight checks passed');
+
+  if (legacyOnly) {
+    const snapshotAfter = await legacySnapshot();
+    assert.deepEqual(snapshotAfter, snapshotBefore);
+    assert.equal((await admin.query('SELECT count(*)::int AS count FROM family_direct.game_accounts WHERE profile_id=$1',
+      [legacyProfile])).rows[0].count, 0);
+    console.log(JSON.stringify({
+      upgrade: 'all mapped persisted fields equal', profile: snapshotAfter.profile, parentMapping: 'same Auth UUID and family',
+      family: snapshotAfter.family_id, consent: snapshotAfter.consent, epoch: snapshotAfter.epoch,
+      revision: snapshotAfter.revision, score: snapshotAfter.progress.score,
+      balance: monthlyProgress(snapshotAfter.progress.rewards, dayOne).available, rounds: snapshotAfter.rounds,
+      unchanged: ['snapshot (all fields)', 'import_hash'],
+    }));
+
+    const issuance = legacyPath + '/account-session';
+    const launchAccess = legacyPath + '/parent-play';
+    const issue = () => parentCall(issuance, 'POST');
+    const game = (grant, path = '/game/play-state', method = 'GET', body) => edgeCall(path, method, body, grant.token, true);
+    const issued = await issue();
+    assert.equal(issued.status, 200, JSON.stringify(issued.body));
+    const ticket = issued.body;
+    const life = Date.parse(ticket.expires_at) - Date.now();
+    assert.ok(life > 3_590_000 && life <= 3_600_000, 'expected one hour');
+    assert.equal(ticket.profile, legacyProfile);
+    assert.equal(ticket.collect, false);
+    assert.equal(ticket.epoch, snapshotBefore.epoch);
+    const firstRead = await game(ticket);
+    assert.equal(firstRead.status, 200);
+    assert.equal(firstRead.body.revision, snapshotBefore.revision);
+    assert.equal(firstRead.body.collect, false);
+    const bootstrap = await edgeCall('/policy');
+    assert.deepEqual(bootstrap.body, { accountSync: true, production: true, collectionEnabled: false, retentionDays: null });
+    assert.equal((await game(ticket, '/policy')).status, 401);
+    const priorSave = structuredClone(firstRead.body.snapshot);
+    priorSave.protection.settings = snapshotBefore.progress.protection.settings;
+    assert.deepEqual(priorSave, snapshotBefore.progress);
+
+    for (const [path, method, body] of [[issuance, 'POST'], [launchAccess, 'GET'],
+      [launchAccess, 'PUT', { enabled: false }], ['/profiles', 'GET'],
+      [legacyPath + '/consent', 'PUT', { enabled: true }], [legacyPath, 'DELETE']]) {
+      assert.equal((await game(ticket, path, method, body)).status, 401);
+      assert.equal((await edgeCall(path, method, body, authToken(primary))).status, 403);
+      assert.equal((await edgeCall(path, method, body)).status, 401);
+    }
+    assert.equal((await parentCall(issuance, 'POST', undefined, otherParent)).status, 404);
+    assert.equal((await game(ticket, '/game/play-state', 'PUT', {
+      revision: firstRead.body.revision, snapshot: firstRead.body.snapshot, operation_id: 'wrong-epoch', epoch: ticket.epoch + 1,
+    })).status, 409);
+    const v4Write = await game(ticket, '/game/play-state', 'PUT', {
+      revision: firstRead.body.revision, snapshot: firstRead.body.snapshot, operation_id: 'legacy-client-sync',
+    });
+    assert.equal(v4Write.status, 200, JSON.stringify(v4Write.body));
+    assert.equal(v4Write.body.revision, snapshotBefore.revision + 1);
+    assert.equal((await game(ticket, '/game/events', 'POST', [{}])).status, 403);
+    simulatedTime = Date.parse(ticket.expires_at);
+    assert.equal((await game(ticket)).status, 401);
+    simulatedTime = dayOne;
+    for (const query of [
+      'SELECT * FROM family_direct.parent_play_sessions',
+      'INSERT INTO family_direct.sessions (token_hash) VALUES (NULL)',
+      'INSERT INTO family_direct.account_sessions (token_hash) VALUES (NULL)',
+      'INSERT INTO family_direct.parent_play_sessions (token_hash) VALUES (NULL)',
+    ]) await assert.rejects(parentPool.query(query), { code: '42501' });
+    for (const pool of [edgePool, admin]) {
+      if (pool === admin) await admin.query('SET ROLE anon');
+      try {
+        await assert.rejects(pool.query("SELECT * FROM family_direct.issue_parent_play(NULL,NULL,NULL)"), { code: '42501' });
+      } finally {
+        if (pool === admin) await admin.query('RESET ROLE');
+      }
+    }
+    assert.equal((await parentPool.query('SELECT * FROM family_direct.issue_parent_play($1,$2,$3)',
+      [otherParent.id, legacyProfile, 'a'.repeat(64)])).rowCount, 0);
+    const beforeDisable = (await issue()).body;
+    assert.equal((await parentCall(launchAccess, 'PUT', { enabled: false })).status, 200);
+    assert.equal((await issue()).status, 403);
+    assert.equal((await game(beforeDisable)).status, 403);
+    await parentCall(launchAccess, 'PUT', { enabled: true });
+    assert.equal((await game(beforeDisable)).status, 403);
+
+    const activation = randomUUID();
+    await admin.query('INSERT INTO family_direct.retention_policy (singleton, approved_days, collection_activation) VALUES (1, 14, $1)',
+      [activation]);
+    assert.equal((await issue()).body.collect, false);
+    edgeActivation = activation;
+    assert.equal((await issue()).body.collect, false);
+    assert.equal((await parentCall(legacyPath + '/consent', 'PUT', { enabled: true })).status, 200);
+    const consented = (await issue()).body;
+    assert.equal(consented.collect, true);
+    assert.equal((await parentCall(legacyPath + '/consent', 'PUT', { enabled: false })).status, 200);
+    assert.equal((await game(consented)).status, 403);
+    assert.equal((await issue()).body.collect, false);
+    edgeActivation = undefined;
+
+    const active = (await issue()).body;
+    await admin.query('INSERT INTO family_direct.game_accounts VALUES ($1,$2,false)', [parent.id, 'synthetic-dual']);
+    assert.equal((await issue()).status, 403);
+    assert.equal((await roleLogin(parent)).status, 403);
+    assert.equal((await game(active)).status, 403);
+    await admin.query('DELETE FROM family_direct.game_accounts WHERE user_id=$1', [parent.id]);
+    console.log('Parent ticket expiry, authorization, old client compatibility, raw ACL, collection and epoch rejection matrix passed');
+
+    for (const [name, launcher] of Object.entries({ chromium, webkit })) {
+      const browser = await launcher.launch({ headless: true });
+      try {
+        const page = await browser.newPage({ ignoreHTTPSErrors: true });
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.clock.install({ time: dayOne });
+        await page.goto(siteOrigin + '/parent/');
+        await page.locator('[name=username]').fill(parent.username);
+        await page.locator('[name=password]').fill(parent.password);
+        await page.getByRole('button', { name: '登录', exact: true }).click();
+        await page.locator('#parent:not([aria-busy])').waitFor();
+        await page.getByRole('combobox', { name: '切换家庭档案' }).selectOption(legacyProfile);
+        await page.locator('#parent:not([aria-busy])').waitFor();
+        await page.getByRole('button', { name: '进入家庭游戏', exact: true }).click();
+        await page.waitForURL(siteOrigin + '/play/');
+        await page.locator('#private-shell').waitFor();
+        const state = () => page.evaluate(() => JSON.parse(syntheticGame.storage.getItem()));
+        const grant = await page.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant')));
+        assert.equal(grant.profile, legacyProfile);
+        assert.equal(grant.collect, false);
+        assert.equal(await page.locator('#game-login').isVisible(), false);
+        const beforePlay = await legacySnapshot();
+        const browserRead = await state();
+        assert.equal(browserRead.score, 75);
+        assert.equal(browserRead.dino.settings.seconds, 91);
+        assert.equal(monthlyProgress(browserRead.rewards, dayOne).available, 800);
+        const board = browserRead.rounds.warmup;
+        assert.equal(board.id, snapshotBefore.progress.rounds.warmup.id);
+        assert.deepEqual(board.values, beforePlay.progress.rounds.warmup.values);
+        const puzzle = puzzleForRound('warmup', board);
+        const index = board.values.indexOf(0);
+        await page.locator('#lobby a[href="#sudoku"]').click();
+        await page.locator('#board .cell').nth(index).click();
+        await page.locator('#keypad').getByRole('button', { name: String(puzzle.solution[index]), exact: true }).click();
+        assert.equal(await page.evaluate(() => syntheticGame.sync()), true);
+        const afterPlay = await legacySnapshot();
+        assert.ok(afterPlay.revision > beforePlay.revision);
+        assert.equal(afterPlay.profile, beforePlay.profile);
+        assert.equal(afterPlay.user_id, beforePlay.user_id);
+        assert.deepEqual(afterPlay.rounds, snapshotBefore.rounds);
+        assert.equal(afterPlay.progress.rounds.warmup.id, board.id);
+        const expectedValues = [...board.values];
+        expectedValues[index] = puzzle.solution[index];
+        assert.deepEqual(afterPlay.progress.rounds.warmup.values, expectedValues);
+        assert.equal(monthlyProgress(afterPlay.progress.rewards, dayOne).available, 800);
+        assert.deepEqual(errors, []);
+        console.log(name + ' clean v15 HTTPS parent login → same profile → play → sync, revision ' +
+          beforePlay.revision + ' → ' + afterPlay.revision);
+      } finally { await browser.close(); }
+    }
+
+    const beforeRollback = await legacySnapshot();
+    const finalTicket = (await issue()).body;
+    const currentEdge = edge;
+    const fallback = join(staging, 'rollback');
+    await mkdir(fallback);
+    archiveSource('0c171d7', fallback, ['dist', 'private', 'package.json']);
+    const { publicGame: gameOnly } = await import(pathToFileURL(join(fallback, 'private/public-game.js')));
+    const { edgePostgres: rollbackStore } = await import(pathToFileURL(join(fallback, 'private/edge-postgres.js')));
+    await setAccess(primary, true);
+    const optionalTicket = (await roleLogin(primary)).body;
+    edge = gameOnly({ allowedOrigin: siteOrigin, identity: auth.identity, clockFor: () => readClock, usingStore: rollbackStore(edgePool, { collectionActivation: useActivation }) });
+    assert.equal((await issue()).status, 404);
+    assert.equal((await game(finalTicket)).status, 403);
+    assert.equal((await game(optionalTicket)).status, 200);
+    assert.deepEqual(await legacySnapshot(), beforeRollback);
+    assert.equal((await admin.query(`SELECT has_table_privilege(
+      'sudoku_family_edge', 'family_direct.parent_accounts', 'SELECT') AS old_acl`)).rows[0].old_acl, false);
+    edge = currentEdge;
+    assert.equal((await game((await issue()).body)).body.revision, beforeRollback.revision);
+    assert.deepEqual(await legacySnapshot(), beforeRollback);
+    assert.equal((await admin.query('SELECT count(*)::int AS count FROM family_direct.events WHERE profile_id=$1',
+      [legacyProfile])).rows[0].count, 0);
+    assert.equal(serverErrors, 0);
+    console.log('Safe game-only Edge rollback and roll-forward preserved all account/profile/progress fields; parent-only access paused during rollback');
+    break check;
+  }
 
   const observe = alt;
   const observedPath = profilePath(observe);
