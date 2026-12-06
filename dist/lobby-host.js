@@ -102,7 +102,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     get('dino').hidden = route !== 'dino';
     get('new-game').hidden = !Object.hasOwn(newGames, route);
     get('choose-lobby').hidden = route === 'lobby';
-    for (const id of ['sudoku-total', 'collection', 'library']) get(id).hidden = route !== 'sudoku';
+    for (const id of ['sudoku-total', 'collection', 'star-album-open', 'library']) get(id).hidden = route !== 'sudoku';
     if (Object.hasOwn(newGames, route)) get('new-game-title').textContent = GAME_NAMES[route];
     refresh();
   }

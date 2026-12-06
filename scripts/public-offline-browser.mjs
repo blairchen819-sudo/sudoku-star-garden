@@ -214,11 +214,12 @@ try {
     await waitForCache(page);
     const entries = await page.evaluate(async () => {
       const names = await caches.keys();
-      const cache = await caches.open(names.find(name => name.startsWith('star-garden-offline-v3:') || name.startsWith('star-garden-offline-v2:')));
+      const cache = await caches.open(names.find(name => name.startsWith('star-garden-offline-v4:')));
       return (await cache.keys()).map(request => new URL(request.url).pathname.slice(1)).sort();
     });
-    assert.equal(entries.length, 103);
-    assert.ok(entries.every(path => /^(index\.html|style\.css|[a-z-]+\.js|library\/[a-z0-9-]+\.js|media\/dino\/(?:[a-z]+\.webp|voice\/[a-z]+\.mp3))$/.test(path)));
+    assert.equal(entries.length, 118);
+    assert.ok(entries.every(path => /^(index\.html|style\.css|star-cards\.css|[a-z-]+\.js|library\/[a-z0-9-]+\.js|media\/dino\/(?:[a-z]+\.webp|voice\/[a-z]+\.mp3)|media\/constellations\/constellation-[a-z]{3}\.webp)$/.test(path)));
+    assert.equal(entries.filter(path => path.startsWith('media/constellations/')).length, 12);
     assert.equal(await page.locator('#lobby a:visible').count(), 5);
     await open();
     let verify;
@@ -252,6 +253,10 @@ try {
       finish = async () => {
         for (const index of blanks.slice(1)) await enter(index);
         await page.getByText(/过关啦！获得/).first().waitFor();
+        await page.waitForFunction(() => document.getElementById('star-card-dialog')?.open &&
+          document.querySelector('#star-card-body .star-picture')?.naturalWidth > 0);
+        assert.equal(Object.keys((await save()).constellations.draws).length, 1);
+        await page.locator('#star-card-close').click();
       };
     } else {
       await page.locator('#dino-two').click();

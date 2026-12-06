@@ -21,6 +21,7 @@
     <div class="rewards">
       <span id="sudoku-total" class="total"><span aria-hidden="true">★</span> 总积分 <strong id="score">0</strong></span>
       <button id="collection" type="button">贴纸册</button>
+      <button id="star-album-open" type="button" aria-haspopup="dialog" aria-label="星座图鉴">星座</button>
       <button id="limits-open" type="button" aria-haspopup="dialog">每日限额</button>
       <button id="monthly" type="button" aria-haspopup="dialog">每月挑战</button>
       <button id="gifts" type="button" aria-haspopup="dialog">礼物</button>
@@ -162,6 +163,27 @@
     <div id="dino-album-detail" class="dino-album-detail" hidden></div>
     <div id="dino-album-grid" class="dino-album-grid"></div>
   </dialog>
+  <!-- Not direct children of body: star-cards.css themes body:has(> .constellation-ui) for standalone pages. -->
+  <div class="star-dialogs">
+    <dialog id="star-album" class="constellation-ui star-album-shell" aria-labelledby="star-album-title">
+      <div class="star-header">
+        <div>
+          <p class="star-game">星星数独</p>
+          <h2 id="star-album-title">星座图鉴</h2>
+        </div>
+        <button type="button" class="star-action" id="star-album-close">关闭</button>
+      </div>
+      <p class="star-intro">解完一题数独，发现一片星空。重复卡只加张数，不加分。</p>
+      <div class="star-progress">
+        <p id="star-album-progress"></p>
+      </div>
+      <section class="star-grid" id="star-album-grid" aria-label="星座收藏"></section>
+    </dialog>
+    <dialog id="star-card-dialog" class="star-dialog constellation-ui" aria-labelledby="star-card-title">
+      <button type="button" class="star-action star-close" id="star-card-close" aria-label="关闭卡片">关闭</button>
+      <div id="star-card-body"></div>
+    </dialog>
+  </div>
   <dialog id="modal" aria-labelledby="modal-title">
     <h2 id="modal-title"></h2>
     <div id="modal-content"></div>

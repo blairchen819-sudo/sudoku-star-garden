@@ -55,6 +55,8 @@
   }
   .rewards { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
   .rewards { flex-wrap: wrap; }
+  /* Only the public build loads the constellation album; private shells keep the control hidden. */
+  #star-album-open:not([data-ready]) { display: none; }
   .total { font-size: .94rem; font-variant-numeric: tabular-nums; }
   .total > span { color: #8a5702; }
   main { width: min(calc(100% - 32px), 1060px); margin: 0 auto; padding: 24px 0 18px; }

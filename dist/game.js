@@ -15,6 +15,23 @@ const saveStorage = privateGame?.storage ?? localStorage;
 const saveKey = (privateGame?.savePrefix ?? '') + FAMILY_SAVE_KEY;
 const familyClock = createFamilyClock();
 void preloadLibraries();
+// The private shell, its offline manifest and the staged Edge bundle carry only playAssets.
+const starsLoading = privateGame ? Promise.resolve(null) : loadStars();
+let stars = null;
+let starView = null;
+
+async function loadStars() {
+  try {
+    const [album, view] = await Promise.all([import('./star-album.js'), import('./star-view.js')]);
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = new URL('./star-cards.css', import.meta.url).href;
+    document.head.append(sheet);
+    return { ...album, ...view };
+  } catch {
+    return null;
+  }
+}
 
 const get = (id) => document.getElementById(id);
 const board = get('board');
@@ -228,6 +245,7 @@ function refreshFamilyView({ key }) {
     if (JSON.stringify(game.rewards) !== previousRewards) refreshRewards();
     dinoView.refresh();
     lobbyView?.refresh();
+    if (get('star-album').open) starView?.refresh();
   }
 }
 window.addEventListener('storage', refreshFamilyView);
@@ -422,7 +440,8 @@ function select(index, focus = false) {
 
 function victoryMessage(round) {
   const stickers = round.unlocked.length ? ` 获得贴纸「${round.unlocked.join('」「')}」！` : '';
-  return `过关啦！获得 ${round.award} 分。${stickers}`;
+  const star = stars?.describeStarDraw(game.constellations?.draws?.[round.id]);
+  return `过关啦！获得 ${round.award} 分。${stickers}${star ? ` ${star}` : ''}`;
 }
 
 function applyMove(changed, message, eventType = "edit") {
@@ -431,11 +450,14 @@ function applyMove(changed, message, eventType = "edit") {
   showCheck = false;
   const places = round.values.map((_, i) => place(i, LEVELS[game.level]));
   const won = awardCompletion(game, game.level, activePuzzle().solution);
+  let draw = null;
   if (won) {
     const reservation = sudokuReservation(round.id);
     if (reservation) reservation.end_reason = "completed";
     pencil = false;
     document.body.classList.add('victory');
+    // Same save as the award; keyed by round id so refreshes and peer tabs read it back.
+    draw = stars?.settleStarDraw(game, round.id) ?? null;
   }
   const saved = save();
   if (saved && privateGame) {
@@ -448,8 +470,11 @@ function applyMove(changed, message, eventType = "edit") {
   lobbyView?.refresh();
   render();
   if (won) renderLibrary();
-  if (won) say(victoryMessage(round));
-  else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
+  if (won) {
+    say(victoryMessage(round));
+    // Keypad buttons are disabled once the board is won, so closing returns to the board cell.
+    if (draw) starView?.showDraw(draw, cells[selected]);
+  } else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
   else say(message);
 }
 
@@ -954,8 +979,20 @@ lobbyView = setupLobby({
   syncLegacy: dinoView.refresh,
   syncSudoku: syncSudokuStart,
 });
+stars = await starsLoading;
+if (stars) {
+  starView = stars.setupStars({
+    getAlbum: () => stars.normalizeStarAlbum(game.constellations),
+    onOpenChange: open => {
+      if (open) rewardView.dismiss();
+    },
+  });
+  starView.setOpener(get('star-album-open'));
+  get('star-album-open').dataset.ready = '';
+}
 await updateFamily(() => null, { checkpoint: false });
 dinoView.refresh();
+starView?.refresh();
 await showActiveRound();
 
 lobbyView.refresh();
