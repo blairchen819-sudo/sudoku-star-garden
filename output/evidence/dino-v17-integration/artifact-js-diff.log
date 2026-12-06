@@ -1,0 +1,137 @@
+== 站点 ��v17 → 候选）
+--- v17/game-link.js	2026-12-06 17:28:48
++++ candidate/game-link.js	2026-12-06 17:59:08
+@@ -484,11 +484,12 @@
+     await attachSaved(saved);
+   }
+ 
++  const { chargesStart } = await import('/play/games-common.js');
+   function importedStarts(game) {
+     if (!saved?.protection?.rounds.some(row => row.imported_play)) return 0;
+     const day = shanghaiDate(new Date().toISOString());
+     return saved.protection.rounds.filter(row => row.imported_play && row.game === game &&
+-      row.started_shanghai_date === day).length;
++      row.started_shanghai_date === day && chargesStart(row)).length;
+   }
+ 
+   globalThis.syntheticGame = {
+@@ -526,6 +527,19 @@
+         ? (mode === 'observation' ? row?.remaining.observation : row?.remaining.total) : 0;
+       const available = Math.max(0, (offline ? held : held + (online ?? 0)) - importedStarts(game));
+       return { ...row, paused: closed() || Boolean(paused[game]), available };
++    },
++    // Deliver ended rounds before reading limits, so a released start is visible to the next start check.
++    async refreshQuota() {
++      if (closed() || offline) return;
++      try {
++        if (queue.pending() && (await queue.flush()).revoked) {
++          revoke();
++          return;
++        }
++        await accountSync?.sync();
++        await readingLimits?.catch(() => {});
++        await refreshLimits();
++      } catch { /* Keep the last confirmed quota; the server still checks the start. */ }
+     },
+     atomicSudoku: directFamily() && grant.account,
+     hasReservation: id => pendingStarts.has(id) || sudokuPreviews.has(id),
+
+== 站点 ��v17 → 候选）
+--- v17/portal.js	2026-12-06 17:28:48
++++ candidate/portal.js	2026-12-06 17:59:08
+@@ -3,6 +3,7 @@
+ import { categories, shanghaiDate } from './events.js';
+ import { V2_SAVE_KEY } from '/play/progress.js';
+ import { exportPlaySave, FAMILY_SAVE_KEY, GAME_NAMES, importPlaySave, readFamily } from '/play/family.js';
++import { DINO_RULE_COPY } from '/play/dino.js';
+ 
+ const $ = id => document.getElementById(id);
+ const filters = $('filters');
+@@ -83,19 +84,12 @@
+ function showPlaySettings({ snapshot }) {
+   const heading = document.createElement('h2');
+   heading.textContent = '普通玩法设置';
+-  const seconds = document.createElement('input');
+-  Object.assign(seconds, { type: 'number', min: 10, max: 600, required: true, value: snapshot.dino.settings.seconds });
+-  const timer = document.createElement('form');
+-  const timeLabel = document.createElement('label');
+-  timeLabel.append('恐龙凑十每局秒数 ', seconds);
+-  const save = document.createElement('button');
+-  save.textContent = '保存';
+-  timer.append(timeLabel, save);
++  const timer = document.createElement('p');
++  timer.textContent = `恐龙凑十：${DINO_RULE_COPY.timer}；${DINO_RULE_COPY.questions}。固定规则，没有可调时长。`;
+   async function change(body) {
+     showPlaySettings(await parent(path() + '/play-settings', 'PUT', body));
+     $('status').textContent = '设置已同步。';
+   }
+-  timer.onsubmit = run(() => change({ seconds: seconds.valueAsNumber }));
+   const giftForm = gift => {
+     const form = document.createElement('form');
+     const name = document.createElement('input');
+
+== 站点 ��v17 → 候选）
+
+== Edge _generated/private/store-core.js（v8 → 候选）
+--- v8/private/store-core.js	2026-12-06 17:59:08
++++ candidate/private/store-core.js	2026-12-06 17:59:08
+@@ -144,6 +144,32 @@
+     yield run('INSERT INTO account_sessions VALUES (?)', grant.queue_scope);
+     return { ...grant, account: true, collect: collectionEnabled && Boolean(profile.consent) };
+   }));
++
++  // Normal Dino rounds counted by quota() that ended without finishing ten questions. Account rounds
++  // settle only through the account save, so only its immutable end reason releases them; end events
++  // release device rounds, which never settle on the server.
++  const releasedDino = flow(function* releasedDino(profile, day) {
++    const counted = new Set((yield all(`SELECT round_id FROM rounds WHERE profile_id = ? AND game = 'dino-ten'
++        AND start_shanghai_date = ? AND mode NOT IN ('teaching', 'observation')
++      UNION SELECT p.round_id FROM play_rounds p WHERE p.profile_id = ? AND p.game = 'dino-ten' AND p.day = ?
++        AND NOT EXISTS (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`,
++    profile, day, profile, day)).map(row => row.round_id));
++    if (!counted.size) return 0;
++    const reasons = new Map();
++    const note = (roundId, reason) => {
++      if (counted.has(roundId) && reason && reasons.get(roundId) !== 'completed') reasons.set(roundId, reason);
++    };
++    for (const row of yield all(`SELECT e.round_id, e.end_reason FROM events e JOIN rounds r
++        ON r.profile_id = e.profile_id AND r.round_id = e.round_id
++      WHERE r.profile_id = ? AND r.game = 'dino-ten' AND r.start_shanghai_date = ? AND e.event_type = 'end'
++        AND NOT EXISTS (SELECT 1 FROM play_rounds p WHERE p.profile_id = r.profile_id AND p.round_id = r.round_id)`,
++    profile, day)) note(row.round_id, row.end_reason);
++    const saved = yield get('SELECT snapshot FROM play_state WHERE profile_id = ?', profile);
++    for (const row of saved ? JSON.parse(saved.snapshot).protection.rounds : []) {
++      if (row.game === 'dino-ten' && row.mode !== 'observation') note('ui-' + row.round_id.replaceAll(':', '-'), row.end_reason);
++    }
++    return [...reasons.values()].filter(reason => reason !== 'completed' && reason !== 'legacy').length;
++  });
+ 
+   const quota = flow(function* quota(profile, game, day) {
+     const settings = (yield get('SELECT daily_limit, observation_limit, paused FROM game_limits WHERE profile_id = ? AND game = ?',
+@@ -156,7 +182,8 @@
+     const extra = (yield get(`SELECT COUNT(*) AS count FROM play_rounds p
+       WHERE p.profile_id = ? AND p.game = ? AND p.day = ? AND NOT EXISTS
+         (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`, profile, game, day)).count;
+-    const total = Math.max(0, settings.daily_limit - counts.total - reserved - extra);
++    const released = game === 'dino-ten' ? (yield releasedDino(profile, day)) : 0;
++    const total = Math.max(0, settings.daily_limit - counts.total - reserved - extra + released);
+     return { ...settings, paused: Boolean(settings.paused), remaining: {
+       total, observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
+     } };
+@@ -178,9 +205,14 @@
+         WHERE profile_id = ? AND game = ? AND day >= ? AND ticket IS NULL
+           AND epoch = (SELECT epoch FROM profiles WHERE id = ?) GROUP BY day`, profile, game, shanghaiDate(now()), profile));
+       for (const { day, held } of reservedDays) {
+-        const used = (yield get(`SELECT COUNT(*) AS count FROM rounds
++        // Same accounting as quota(): released normal Dino starts are not spent.
++        const counts = (yield get(`SELECT COUNT(*) AS count FROM rounds
+           WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`, profile, game, day)).count;
+-        requireThat(body.daily_limit >= held + used, 'away_quota_reserved', 409);
++        const extra = (yield get(`SELECT COUNT(*) AS count FROM play_rounds p
++          WHERE p.profile_id = ? AND p.game = ? AND p.day = ? AND NOT EXISTS
++            (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`, profile, game, day)).count;
++        const released = game === 'dino-ten' ? (yield releasedDino(profile, day)) : 0;
++        requireThat(body.daily_limit >= held + counts + extra - released, 'away_quota_reserved', 409);
+       }
+       (yield run(`INSERT INTO game_limits VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile_id, game) DO UPDATE
+         SET daily_limit = excluded.daily_limit, observation_limit = excluded.observation_limit, paused = excluded.paused`,

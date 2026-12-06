@@ -357,8 +357,9 @@ try {
   await back(b);
   await open(b, 'sudoku');
   await b.locator('#modes button', { hasText: '9×9' }).click();
-  await b.locator('#sudoku-start').waitFor();
-  assert.ok(await b.locator('#sudoku-start').isDisabled());
+  // The constellation board has no start button: offline, the fresh puzzle stays locked.
+  await b.locator('#sudoku-blocked:not([hidden])').waitFor();
+  assert.ok(await b.locator('#board').evaluate(node => node.inert));
   assert.equal((await state(b)).protection.rounds.filter(row => row.game === 'sudoku').length, freshBefore);
   let discardReceipts = true;
   const replayEvidence = { committed: false, duplicate: false };

@@ -1,0 +1,9 @@
+PASS webkit · two finished rounds: two completions, two cards, one protective start left
+PASS webkit · four consecutive timeouts, with a reload and a second tab in between, keep one start, the retry button, two completions and two cards
+PASS webkit · the retry finishes in the second tab: one more completion (280 points) and one more card, zero starts left
+PASS webkit · zero balance blocks a new start; reload changes nothing
+PASS webkit · the next Shanghai day restores three starts, and a timeout there still keeps all three
+PASS webkit · an observation round ended early still spends its start
+PASS webkit · the constellation album still opens from the public sudoku page
+DONE webkit · 7 checks · evidence /Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Dino-Question-Timer-1206/output/dino-retry-quota/staged-webkit/
+webkit exit=0

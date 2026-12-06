@@ -1,0 +1,141 @@
+The files belonging to this database system will be owned by user "ericmr".
+This user must also own the server process.
+
+The database cluster will be initialized with locale "C".
+The default text search configuration will be set to "english".
+
+Data page checksums are disabled.
+
+creating directory /var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-8ZKNo2/data ... ok
+creating subdirectories ... ok
+selecting dynamic shared memory implementation ... posix
+selecting default max_connections ... 100
+selecting default shared_buffers ... 128MB
+selecting default time zone ... Asia/Shanghai
+creating configuration files ... ok
+running bootstrap script ... ok
+performing post-bootstrap initialization ... ok
+syncing data to disk ... ok
+
+Success. You can now start the database server using:
+
+    '/opt/homebrew/opt/postgresql@16/bin/pg_ctl' -D /var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-8ZKNo2/data -l logfile start
+
+Generating a 2048 bit RSA private key
+............+++++
+...........................................................................................+++++
+writing new private key to '/var/folders/k_/pylfrdhx46lgpv226tlpcbnr0000gn/T/sudoku-pg-8ZKNo2/key.pem'
+-----
+waiting for server to start.... done
+server started
+(node:95548) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+Private PostgreSQL migration applied
+(node:95550) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+Private PostgreSQL migration applied
+TAP version 13
+# (node:95553) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: PostgreSQL migration is repeatable and API roles have no private schema access
+ok 1 - PostgreSQL migration is repeatable and API roles have no private schema access
+  ---
+  duration_ms: 120.962541
+  type: 'test'
+  ...
+# Subtest: paired devices return original IDs for all five games on two Shanghai days
+ok 2 - paired devices return original IDs for all five games on two Shanghai days
+  ---
+  duration_ms: 468.932542
+  type: 'test'
+  ...
+# Subtest: independent pools serialize quotas and rollback event batches
+ok 3 - independent pools serialize quotas and rollback event batches
+  ---
+  duration_ms: 165.117792
+  type: 'test'
+  ...
+# Subtest: production flags persist approved retention across restarts and keep observation markers until deletion
+ok 4 - production flags persist approved retention across restarts and keep observation markers until deletion
+  ---
+  duration_ms: 154.726334
+  type: 'test'
+  ...
+# (node:95588) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: private:dev migrates and seeds synthetic mode only
+ok 5 - private:dev migrates and seeds synthetic mode only
+  ---
+  duration_ms: 284.130125
+  type: 'test'
+  ...
+# (node:95619) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:95625) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: production PostgreSQL bootstraps one mode-0600 parent and keeps collection off
+ok 6 - production PostgreSQL bootstraps one mode-0600 parent and keeps collection off
+  ---
+  duration_ms: 1056.313541
+  type: 'test'
+  ...
+# Subtest: production startup rejects TLS, authentication, application privilege and exposure failures
+ok 7 - production startup rejects TLS, authentication, application privilege and exposure failures
+  ---
+  duration_ms: 1560.813334
+  type: 'test'
+  ...
+# (node:95554) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: default off, role separation, family isolation and loopback host/origin
+ok 8 - default off, role separation, family isolation and loopback host/origin
+  ---
+  duration_ms: 274.867083
+  type: 'test'
+  ...
+# Subtest: two-day timeline, filter combinations, page boundaries and opportunity denominators
+ok 9 - two-day timeline, filter combinations, page boundaries and opportunity denominators
+  ---
+  duration_ms: 219.19075
+  type: 'test'
+  ...
+# Subtest: atomic start, refresh, multi-tab quota, Shanghai midnight and idempotent ordered replay
+ok 10 - atomic start, refresh, multi-tab quota, Shanghai midnight and idempotent ordered replay
+  ---
+  duration_ms: 264.995
+  type: 'test'
+  ...
+# Subtest: away expiry uses the original start, includes the exact deadline and preserves later events on retry
+ok 11 - away expiry uses the original start, includes the exact deadline and preserves later events on retry
+  ---
+  duration_ms: 1.046
+  type: 'test'
+  ...
+# Subtest: offline recovery, lost receipt, consent revocation, profile deletion and restart
+ok 12 - offline recovery, lost receipt, consent revocation, profile deletion and restart
+  ---
+  duration_ms: 283.08875
+  type: 'test'
+  ...
+# Subtest: retention removes expired grants and fixture rounds
+ok 13 - retention removes expired grants and fixture rounds
+  ---
+  duration_ms: 179.553875
+  type: 'test'
+  ...
+1..13
+# tests 13
+# suites 0
+# pass 13
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3944.421667
+(node:95662) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS PostgreSQL chromium
+waiting for server to shut down.... done
+server stopped
+Removed disposable PostgreSQL cluster and all synthetic schemas
+exit=0

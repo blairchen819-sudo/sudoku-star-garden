@@ -37,7 +37,7 @@
 保护性日开局次数（默认每天 3 次，家长可调，家庭账户由服务器 `daily_limit` 执行）原来统计每次开局，连续超时三次就无法重试。返修后，普通凑十（经典与扩展、两档）只有两种局占次数：进行中的局，以及完成 10 题的局。超时或中途结束的局在结束后立即归还次数。观察凑十和其他四款游戏仍按每次开局计。
 
 - 本地与公开入口：`dist/games-common.js` 的 `chargesStart` 判断一局是否占次数，`allowance` 只统计占次数的局。迁移来的 `legacy` 局仍计入。
-- 服务器：`private/store-core.js` 的 `quota()` 对恐龙凑十扣回已结束未完成的普通局。依据是该局的 `end` 事件（结束原因不是 `completed`），或家庭账户存档里保护局的结束原因（不是 `completed` 或 `legacy`）。任一来源记为完成的局都照常计入。家庭账户的已结束局不能改回进行中，也不能再结算，所以归还次数不会多发积分或卡片。Supabase 函数共用同一 `store-core.js`，无需改表。
+- 服务器：`private/store-core.js` 的 `quota()` 对恐龙凑十扣回已结束未完成的普通局。家庭账户局（`play_rounds` 有记录）只看账户存档里保护局的结束原因（不是 `completed` 或 `legacy`）；设备局只看该局的 `end` 事件（结束原因不是 `completed`）。任一来源记为完成的局都照常计入。账户局只能经存档结算，结算要求存档里该局为 `completed` 且此前未结束，而存档里的结束原因一经写入就不能再改（`round_already_ended`）。所以同一局要么归还开局次数，要么按完成结算，二者不会同时成立；采集开启时客户端另发的 `end` 事件也不能让账户局提前归还。设备局不在服务器结算。Supabase 函数共用同一 `store-core.js`，无需改表。
 - 客户端：家庭账户在恐龙局未完成结束后，以及开新局前，先送出结束记录与存档，再读一次额度（`syntheticGame.refreshQuota`）。这样大厅显示和开局检查都看到归还后的次数，服务器开局时仍会再核一次。
 - 家长收紧上限的预检（`setLimit`）与 `quota()` 用同一口径：已用次数减去已归还的普通凑十局。复审提示修正（`private/store-core.js`），测试 `lowering the daily limit counts released normal Dino starts as free`：一局完成、一局超时、今天有一个未核销离家槽位时，上限可以调到 2，调到 1 仍被 `away_quota_reserved` 挡住（修复前两者都被拒）。
 - 并发与去重沿用原路径：进行中的局占次数，开局在写锁和服务器事务内判定；完成结算仍由 `finishDino` 幂等和服务器每天 3 局完成上限把关，每局只记一次积分和一张卡。
@@ -95,3 +95,70 @@ node scripts/public-offline-browser.mjs
   - `scripts/dino-voice-rules-browser-check.mjs`：在基线（`6240dd6`）上即已失败（竖屏 `#choose-dino` 不可见），改动前即为过时脚本。
   - `scripts/private-fix-browser.mjs`、`scripts/private-offline-resume-browser.mjs`：仍点击 `#dino-next` 作为旧流程。
   - `scripts/dino-browser-check.mjs`：`README.md` 中列出，本次改动前即已过时。
+
+## 第 17 版集成
+
+生产在用的两个源，只读使用：
+
+- 公开 root 加家庭静态叠加层：Sites v17 提交 `65b692d691b66446ded79392a875e5ab3fd1b95a`（父链 `ae440d2` → `f2e578f`）。
+- 正式 Supabase family Edge v8 的工程源：`655124c517410b823d69add39e06db79d42a3648`。
+
+用 `655124c` 的 `scripts/stage-supabase-direct.mjs`、`f2e578f` 的 `dist/` 和 v17 的公开配置生成站点，与 `65b692d` 的 `dist/` 253 个文件逐字节一致。这说明 v17 就是这两个源加生成脚本的产物，本单在同一条链上集成。
+
+### 合并
+
+- `2a54cea` 把 `655124c` 合入本单分支（本单分支已含 v15 星座源 `f2e578f`）。冲突两处。`private/game-link.js` 让 `refreshQuota` 与 v8 的数独原子开局（`atomicSudoku`、`sudokuPreviews`）并存；`private/sudoku-observation.js` 取 v8 写法，新旧数独面板都能挂上。`private/portal.js`、`private/store-core.js` 自动合并。v8 的以下能力原样保留：家长旧账号签票、三种空 POST（签票、`/game/check`、`/game/rounds/:id/attach` 显式发 `{}`，Edge 放行零长正文）、权限隔离，以及详细采集默认关闭。
+- `280b8de`：
+  - `releasedDino` 收紧：账户局只看存档的结束原因，不再看 `end` 事件（见上文「服务器」一条）。
+  - `scripts/stage-sudoku-account.mjs` 的采集桥接补丁同时接受旧的单组合与新的两组合 `tracePrivateDino`。`scripts/stage-account-evidence-check.mjs` 在 `604b514`、`6240dd6`、`f2e578f` 和候选 `dist/` 上都能生成，并验证两组合时第一组只记作答、第二组记作答并发下一题。
+  - `scripts/supabase-public-parent-check.mjs` 用候选 `dist/` 生成站点（v15 原版生成仍保留检查），并在旧档续玩之后加入普通凑十额度场景。家长页改为断言固定规则文案。
+  - `scripts/dino-retry-quota-browser.mjs` 可用 `DINO_SITE_DIRECTORY` 指向生成后的站点，并加查星座图鉴。
+- 随后一个提交：`scripts/account-sync-browser.mjs` 中 v8 新增的离线 9×9 检查改按星座面板断言（无开始按钮，离线时题面锁定）；同时提交本文与证据。
+
+### 制品
+
+由 Peter 按正式配置从候选提交构建：
+
+```sh
+SUDOKU_STAGE_SITE_DIRECTORY=<站点目录> node scripts/stage-supabase-direct.mjs --site <v17 公开配置 JSON>
+```
+
+不带第三个参数时，静态源就是本提交的 `dist/`，含星座与恐龙改动。同一命令也会刷新 Edge 生成层 `supabase/functions/_generated/`；函数入口 `supabase/functions/family/index.ts` 与 v8 相同。
+
+与 v17 和 v8 的制品差异见 `output/evidence/dino-v17-integration/artifact-diff.log`，JS 原文差异见 `artifact-js-diff.log`，候选文件哈希见 `candidate-site.sha256` 与 `candidate-edge.sha256`（不含 `family-config.js`）。
+
+- 站点：253 个文件，数量与 v17 相同。根目录与 `/play/` 下的 `dino.js`、`dino-view.js`、`family.js`、`game.js`、`games-common.js`、`index.html`、`reward-view.js` 有差异，另有 `game-link.js`、`portal.js` 和 `play/offline-worker.js`（清单版本随内容变化）。`client.js` 与 v17 相同。根缓存键从 `v7-family-parent` 升到 `v8-family-parent`，已装 v17 的浏览器会换用新外壳。
+- Edge：`_generated/private/store-core.js`（计次与归还）。`_generated/dist/` 下 8 个模块从 v8 所用的 `e03640d` 版换成候选公开 `dist/`，服务器校验存档用的模块与 v17 起的客户端一致。
+- v17 修复的保留计数见 `v17-fixes-kept.log`。
+
+### 数据库迁移
+
+不需要。`supabase/migrations/` 与 `655124c` 完全相同，没有新表、列、函数或权限；归还开局只读取现有的 `rounds`、`play_rounds`、`events` 与 `play_state`。采集配置、Edge 环境变量、publishable key 与账本均沿用原值。
+
+### 定向验收（无头）
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm test` | 162 项：155 通过，0 失败，7 跳过（需外部 PostgreSQL）。含新单测：账户局的 `timeout` 结束事件不归还，存档记为超时后才归还，之后改为完成被 `round_already_ended` 拒绝 |
+| 托管旧档（`PRIVATE_TEST_HOSTED=1 PRIVATE_TEST_LEGACY_PARENT=1 npm run private:test:postgres`） | 通过。迁移、角色隔离与 TLS；匿名、玩法票、他户与双角色拒绝矩阵；家长签票、过期、旧客户端兼容；Chromium、WebKit 家长登录、选旧档、进入 `/play/`、游玩、同步。普通凑十：同一旧档当天完成两局、连续四次超时（第 2 次后刷新），Edge 仍剩 1 次，三次重复同步存档版本不变；再完成一局，多一次 300 分结算和一张卡，Edge 归零，直接开局返回 409 `daily_limit`，刷新和重同步不变；采集关闭下事件表为 0。送蛋仍只能开 3 局。之后安全回退与前滚通过 |
+| 托管完整（`PRIVATE_TEST_HOSTED=1 npm run private:test:postgres`） | 通过。Chromium、WebKit 家长登录、设置、导入、跨设备游玩、筛选、导出、同意采集、过期批次与删除 |
+| 公开入口（生成后的站点根，`DINO_SITE_DIRECTORY`，Chromium、WebKit） | 各 7/7：原 6 项（两局完成、四次超时仍可重开、第三局一次结算、归零禁用、次日恢复、观察仍扣次）加星座图鉴可打开 |
+| Edge 类型检查 | `deno check --no-lock --node-modules-dir=none supabase/functions/family/index.ts` 通过 |
+| PostgreSQL 存储（`npm run private:test:postgres`） | 13/13，离家浏览器检查通过 |
+| 局域网账户（`dino-retry-quota-account.mjs`、`npm run private:test:account`、PostgreSQL 账户） | 5/5；通过；通过 |
+| 采集桥接（`scripts/stage-account-evidence-check.mjs`） | 四个源均通过 |
+
+20 秒逐题、自动进题与旧局沿用整局规则，复用上文已验证的证据。
+
+### 差分证据
+
+同一个托管旧档检查，在两个集成前基线上运行，日志在 `output/evidence/dino-v17-integration/prefix/`：
+
+- `server-half.log`：候选 `dist/` 配 `655124c` 原版的 `store-core.js` 与 `game-link.js`。旧档续玩通过；第一次超时后 Edge 剩余 0（期望 1）断言失败。也就是只换客户端会出现两套计次口径。
+- `v17-baseline.log`：`655124c` 配 `f2e578f` 的 `dist/`，即 v17 原样。旧档续玩通过；凑十开局后没有 20 秒逐题题钟，等待失败。
+
+### 遗留
+
+- `tests/star-cards-v11.test.js` 会扫描整个 `supabase/` 目录，生成 Edge 之后 `_generated/` 里的公开模块副本含星座字样，该项因而失败。请在生成前跑 `npm test`，或先删除被忽略的 `_generated/`。
+- `scripts/supabase-collection-browser.mjs` 在 `655124c` 中已无调用方，仍按旧的「下一题」流程编写，未改。
+- 采集开启时，同一题第二组的 `active_ms` 从该题出现时起算。

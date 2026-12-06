@@ -1,0 +1,13 @@
+{
+  "engine": "webkit",
+  "passes": [
+    "two finished rounds: two completions, two cards, one protective start left",
+    "four consecutive timeouts, with a reload and a second tab in between, keep one start, the retry button, two completions and two cards",
+    "the retry finishes in the second tab: one more completion (280 points) and one more card, zero starts left",
+    "zero balance blocks a new start; reload changes nothing",
+    "the next Shanghai day restores three starts, and a timeout there still keeps all three",
+    "an observation round ended early still spends its start",
+    "the constellation album still opens from the public sudoku page"
+  ],
+  "problems": []
+}
