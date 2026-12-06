@@ -1,5 +1,7 @@
 # SQLite 家庭私库合成复验
 
+> 本页记录旧方案。当前入口和部署见 [Supabase 家庭账号](account-sync.md)。
+
 工单 W2-261205-90A1E8F3，候选基线 `e03640d7f1f968ca7aeab5ee81619082afdf2034`。本批证据写入 `output/evidence/lan-delivery/`。命令均使用合成家庭、独立服务和无头浏览器。
 
 ```sh

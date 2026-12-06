@@ -23,7 +23,7 @@ const assignmentInsert = `INSERT INTO observation_assignments
 const jsonColumns = ['response', 'hint', 'feedback', 'details'];
 
 export function createStore(sqlSession, clock, { production = false, retentionDays = production ? null : 14, initializeParent,
-  accountSync = false, manageRetentionPolicy = true, allowCollection = true, lanParent = false, atomicSudoku = false } = {}) {
+  accountSync = false, manageRetentionPolicy = true, allowCollection = true, publicParent = false, atomicSudoku = false } = {}) {
   if (retentionDays !== null && (!Number.isInteger(retentionDays) || retentionDays < 8 || retentionDays > 365)) {
     throw new Error("Retention must be an explicitly approved integer from 8 to 365 days");
   }
@@ -596,14 +596,14 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       ...assignmentBinds));
     // Ordinary account rounds exist even with detailed collection disabled.
     // Version/condition apply to the detailed dictionary, never to unknown values.
-    const rounds = lanParent && (!values.mode || canonicalMode(values.mode) === 'play') &&
+    const rounds = publicParent && (!values.mode || canonicalMode(values.mode) === 'play') &&
       Object.keys(filters).every(key => ['game', 'mode'].includes(key) || values[key] === undefined)
       ? yield all(`SELECT round_id, game, day AS start_shanghai_date, started_at_utc, imported
         FROM play_rounds WHERE profile_id = ? AND day BETWEEN ? AND ?
         ${values.game ? 'AND game = ?' : ''}
         ORDER BY day, started_at_utc NULLS LAST, round_id LIMIT ? OFFSET ?`,
       profileId, from, to, ...(values.game ? [values.game] : []), +limit + 1, +offset) : [];
-    return { events, groups, assignments, ...(lanParent && { play_rounds: rounds.slice(0, +limit) }),
+    return { events, groups, assignments, ...(publicParent && { play_rounds: rounds.slice(0, +limit) }),
       next_offset: Math.max(rows.length, rounds.length) > +limit ? +offset + +limit : null };
   });
 
@@ -692,7 +692,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     const scope = operation => (...args) => sqlSession.access(() => operation(...args));
     return {
       db: sqlSession.db, sql: sqlSession, access: sqlSession.access, close: sqlSession.close, transaction,
-      policy: { production, retentionDays, collectionEnabled, ...(accountSync ? { accountSync } : {}), ...(lanParent && { lanParent }) },
+      policy: { production, retentionDays, collectionEnabled, ...(accountSync ? { accountSync } : {}), ...(publicParent && { publicParent }) },
       setLimit: scope(setLimit), bindDevice: scope(bindDevice), pairedDevices: scope(pairedDevices),
       revokeDevice: scope(revokeDevice), awaySlots: scope(awaySlots), redeemAway: scope(redeemAway),
       gameLimits: scope(session => limits(session.profile_id)), parentLimits: scope(parentLimits),

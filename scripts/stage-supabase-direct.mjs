@@ -9,7 +9,7 @@ const read = path => readFile(new URL(path, root), 'utf8');
 const generated = new URL('supabase/functions/_generated/', root);
 const siteDirectory = process.env.SUDOKU_STAGE_SITE_DIRECTORY;
 const site = siteDirectory ? pathToFileURL(siteDirectory.replace(/\/$/, '') + '/') :
-  new URL('output/supabase-lan-parent/site/', root);
+  new URL('output/supabase-public-parent/site/', root);
 const args = process.argv.slice(2);
 if (args.length && args[0] !== '--site') throw new Error('Usage: stage-supabase-direct.mjs [--site <public config JSON> [<static source directory>]]');
 if (args[0] === '--site' && ![2, 3].includes(args.length)) throw new Error('Supply the path to the public config JSON');
@@ -25,7 +25,7 @@ async function copy(origin, path) {
   await writeFile(dest, source);
 }
 
-for (const file of ['store-core.js', 'play-state.js', 'sql-flow.js', 'routes.js', 'events.js', 'hosted-store.js', 'edge-postgres.js', 'supabase-auth.js', 'public-game.js']) {
+for (const file of ['store-core.js', 'play-state.js', 'sql-flow.js', 'routes.js', 'events.js', 'hosted-store.js', 'edge-postgres.js', 'supabase-auth.js', 'public-game.js', 'parent-access.js']) {
   await copy(generated, 'private/' + file);
 }
 for (const file of playAssets.filter(file => file.endsWith('.js'))) await copy(generated, 'dist/' + file);
@@ -43,7 +43,9 @@ if (args[0] === '--site') {
   const dist = args[2] ? pathToFileURL(args[2].replace(/\/$/, '') + '/') : new URL('dist/', root);
   const readDist = async file => readFile(new URL(file, dist), 'utf8');
   const accountAssets = await Promise.all(playAssets.map(async file => [
-    '/play/' + file, stageAccountPlay(file, await readDist(file)),
+    '/play/' + file, file === 'reward-view.js'
+      ? (await readDist(file)).replace("location.assign('/');", "location.assign('/parent/');")
+      : stageAccountPlay(file, await readDist(file)),
   ]));
   await mkdir(site, { recursive: true });
   await cp(dist, site, { recursive: true });
@@ -52,14 +54,14 @@ if (args[0] === '--site') {
 
   const index = await readDist('index.html');
   const siteIndex = index.replace('<p id="public-offline-status"',
-    '<p class="lobby-note"><a href="/play/">使用家庭玩法账号</a></p>\n    <p id="public-offline-status"');
+    '<p class="lobby-note"><a href="/play/">使用家庭玩法账号</a> · <a href="/parent/">家长私库</a></p>\n    <p id="public-offline-status"');
   await writeFile(new URL('index.html', site), siteIndex);
   const rootWorker = await readDist('games-common.js');
   // Only the staged overlay changes this cache key. Keep the root URL fix and
   // load the new root HTML when upgrading an already cached v12 installation.
   if (!/cachePrefix \+ 'v[0-9]+:' \+ scope/.test(rootWorker)) throw new Error('Verify the public root cache version before staging');
   await writeFile(new URL('games-common.js', site), rootWorker.replace(/cachePrefix \+ 'v([0-9]+):' \+ scope/,
-    (_, version) => "cachePrefix + 'v" + version + "-family-lan:' + scope"));
+    (_, version) => "cachePrefix + 'v" + version + "-family-parent:' + scope"));
   const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; style-src \'self\'; img-src \'self\' data:; media-src \'self\'; worker-src \'self\'; connect-src ' +
     api.origin + '; base-uri \'none\'; form-action \'none\'; object-src \'none\'">';
   const playHtml = index.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy)
@@ -72,6 +74,13 @@ if (args[0] === '--site') {
       <button disabled>登录玩法账号</button>
     </form><div id="private-shell" hidden inert>`)
     .replace('</body>', '</div></body>');
+  const parentHtml = (await read('private/portal.html'))
+    .replace('<title>', policy + '\n<meta name="referrer" content="no-referrer">\n<title>')
+    .replace(/  <p>家长同意后可配对[^\n]+\n  <a href="\/play\/">[^\n]+\n/, '')
+    .replace('<h1>家长私库</h1>', '<h1>家长私库</h1>\n<p><a href="/play/">家庭玩法账号</a></p>')
+    .replace('家长账号 <input', '家长邮箱 <input type="email"')
+    .replace('<button>登录</button>', '<button disabled>登录</button>')
+    .replace('src="/portal.js"', 'src="/parent-entry.js"');
   const files = new Map([
     ['/play/', playHtml],
     ['/family-config.js', 'export default ' + JSON.stringify({ url, key }) + ';\n'],
@@ -81,6 +90,13 @@ if (args[0] === '--site') {
     ['/play/account-evidence.js', await read('private/account-evidence.js')],
     ...accountAssets,
   ]);
+  const parentFiles = new Map([
+    ['parent/index.html', parentHtml],
+    ['parent-entry.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./portal.js');\n"],
+    ['portal.js', await read('private/portal.js')],
+  ]);
+  await mkdir(new URL('parent/', site), { recursive: true });
+  for (const [path, raw] of parentFiles) await writeFile(new URL(path, site), raw);
   await cp(new URL('media/', dist), new URL('media/', play), { recursive: true });
   const hash = createHash('sha256');
   for (const [path, raw] of files) {

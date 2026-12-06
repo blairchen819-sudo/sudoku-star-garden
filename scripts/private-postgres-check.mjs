@@ -81,7 +81,7 @@ try {
     PRIVATE_TEST_PG_ADMIN_URL: connection(adminRole, adminPassword, database),
   };
   if (process.env.PRIVATE_TEST_HOSTED === '1') {
-    run(process.execPath, ['scripts/supabase-lan-parent-check.mjs'], env);
+    run(process.execPath, ['scripts/supabase-public-parent-check.mjs'], env);
   } else {
     const migrationEnv = {
       ...env, PRIVATE_STORE_MODE: 'production', PRIVATE_STORE_PG_SCHEMA: 'family_private_browser',

@@ -1,6 +1,6 @@
 # 家长私库本机开发说明
 
-使用 Node.js 22.13+。本页是合成开发流程，家庭正式 SQLite 使用[私网启用手册](home-private-lan.md)。SQLite 由 Node 内置模块提供。以下启动命令会创建持久数据库，在空库中一次性载入合成数据，并监听回环端口 4785。
+使用 Node.js 22.13+。本页是 SQLite 本机合成开发流程。家庭联网部署见 [Supabase 家庭账号](account-sync.md)。SQLite 由 Node 内置模块提供。以下启动命令会创建持久数据库，在空库中一次性载入合成数据，并监听回环端口 4785。
 
 ```sh
 npm run private:dev

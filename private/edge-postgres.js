@@ -1,8 +1,8 @@
 import { hostedStore } from './hosted-store.js';
 
-/** @param {{production?: boolean, collectionActivation?: () => string | undefined}} options */
+/** @param {{production?: boolean, publicParent?: boolean, collectionActivation?: () => string | undefined}} options */
 export function edgePostgres(pool, options = {}) {
-  const { production = true, collectionActivation = () => undefined } = options;
+  const { production = true, publicParent = false, collectionActivation = () => undefined } = options;
 
   return async (clock, work) => {
     const client = await pool.connect();
@@ -24,7 +24,7 @@ export function edgePostgres(pool, options = {}) {
         all: async (statement, ...params) => (await query(statement, params)).rows,
         run: async (statement, ...params) => ({ changes: (await query(statement, params)).rowCount }),
       };
-      const store = await hostedStore(sql, clock, { production, activation: collectionActivation() });
+      const store = await hostedStore(sql, clock, { production, publicParent, activation: collectionActivation() });
       const result = await work(store, sql);
       await client.query("COMMIT");
       return result;

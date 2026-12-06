@@ -1,8 +1,16 @@
 import { bearer } from './supabase-auth.js';
 import { RequestError, requireThat } from './events.js';
+import { gameAccess } from './parent-access.js';
 import { routes } from './routes.js';
 
 const gameRoutes = routes.filter(([, pattern, role]) => role === 'game' && !pattern.source.includes('away-'));
+const parentRoutes = [
+  ['GET', /^\/api\/policy$/, 'parent', store => store.policy],
+  ...routes.filter(([, pattern, role]) => role === 'parent' &&
+    !/game-session|account-session|paired-device/.test(pattern.source)),
+  ['GET', /^\/api\/profiles\/([\w.-]+)\/game-access$/, 'parent', null],
+  ['PUT', /^\/api\/profiles\/([\w.-]+)\/game-access$/, 'parent', null],
+];
 const grantPattern = /^[a-f0-9]{64}$/;
 
 async function readBody(request, max) {
@@ -26,12 +34,17 @@ async function readBody(request, max) {
   catch { throw new RequestError(400, 'invalid_json'); }
 }
 
-export function publicGame({ allowedOrigin, identity, usingStore, clockFor = _request => Date.now, testClock = false,
+/** @param {{allowedOrigin: string, identity: (token: string) => Promise<string>,
+ * usingStore: ReturnType<import('./edge-postgres.js').edgePostgres>,
+ * usingParentStore?: ReturnType<import('./edge-postgres.js').edgePostgres> | null,
+ * clockFor?: (request: Request) => () => number, testClock?: boolean, logError?: (error: unknown) => void}} options */
+export function publicGame({ allowedOrigin, identity, usingStore, usingParentStore = null, clockFor = _request => Date.now, testClock = false,
   logError = _error => {} }) {
+  const allowedRoutes = usingParentStore ? [...gameRoutes, ...parentRoutes] : gameRoutes;
   return async request => {
     const headers = {
       'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-      'Access-Control-Allow-Origin': allowedOrigin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+      'Access-Control-Allow-Origin': allowedOrigin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-sudoku-game-grant' +
         (testClock ? ', x-sudoku-test-clock' : ''), Vary: 'Origin',
     };
@@ -40,10 +53,8 @@ export function publicGame({ allowedOrigin, identity, usingStore, clockFor = _re
       const url = new URL(request.url);
       const path = url.pathname.replace(/^(?:\/functions\/v1)?\/family(?=\/)/, '');
       const login = path === '/game/login' && ['POST', 'OPTIONS'].includes(request.method);
-      const route = gameRoutes.find(([method, pattern]) =>
+      const route = allowedRoutes.find(([method, pattern]) =>
         (request.method === 'OPTIONS' || method === request.method) && pattern.test('/api' + path));
-      // Parent endpoints are absent even for preflight. Never authenticate or
-      // touch the data store for paths outside the public game route set.
       requireThat(login || route, 'route_not_found', 404);
       const origin = request.headers.get('origin');
       requireThat(!origin || origin === allowedOrigin, 'origin_denied', 403);
@@ -59,10 +70,20 @@ export function publicGame({ allowedOrigin, identity, usingStore, clockFor = _re
           return grant;
         }));
       }
+      const [, pattern, role, handler] = route;
+      const match = pattern.exec('/api' + path);
+      if (role === 'parent') {
+        const user = await identity(bearer(request.headers.get('authorization')));
+        const body = await readBody(request, path.endsWith('/play-import') ? 5_000_000 : 65536);
+        return reply(await usingParentStore(clock, async (store, sql) => {
+          const session = await sql.get('SELECT family_id FROM public_parent_accounts WHERE user_id = ?', user);
+          requireThat(session, 'family_not_assigned', 403);
+          return handler ? handler(store, session, match[1], body, url.searchParams, match[2]) :
+            gameAccess(sql, session, match[1], request.method === 'PUT' ? body : undefined);
+        }));
+      }
       const grant = request.headers.get('x-sudoku-game-grant') ?? '';
       requireThat(grantPattern.test(grant), 'unauthenticated', 401);
-      const [, pattern, , handler] = route;
-      const match = pattern.exec('/api' + path);
       let body = await readBody(request, path === '/game/play-state' ? 5_000_000 : 65536);
       return reply(await usingStore(clock, async (store, sql) => {
         const session = await store.auth(grant, 'game');
