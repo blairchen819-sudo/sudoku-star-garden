@@ -113,8 +113,8 @@ export function gameFrame(root, title, onExit) {
 }
 
 
-const PUBLIC_CLIENT_PROBE = 'public-star-v14-client';
-const PUBLIC_CLIENT_CHECK = 'public-star-v14-check';
+const PUBLIC_CLIENT_PROBE = 'public-star-v15-client';
+const PUBLIC_CLIENT_CHECK = 'public-star-v15-check';
 
 function requestReply(target, message, timeout) {
   return new Promise(resolve => {
@@ -174,8 +174,8 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheGeneration = 14;
-  const cacheName = `${cachePrefix}v${cacheGeneration}-star-score-recovery:${scope}`;
+  const cacheGeneration = 15;
+  const cacheName = `${cachePrefix}v${cacheGeneration}-star-credits:${scope}`;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
@@ -195,19 +195,27 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
   ];
   const assets = new Set(paths.map(path => new URL(path, scope).href));
   const index = new URL('index.html', scope).href;
+  const credits = new URL('media/constellations/credits.html', scope).href;
+  const canonicalCredits = new URL('media/constellations/credits', scope).href;
   const mime = {
     html: /^text\/html$/, css: /^text\/css$/, js: /^(text|application)\/javascript$/,
     txt: /^text\/plain$/, webp: /^image\/webp$/, mp3: /^audio\/mpeg$/,
   };
 
   async function fetchAsset(url) {
-    const response = await fetch(url, { credentials: 'omit', redirect: 'error', cache: 'reload' });
+    const isCredits = url === credits;
+    const response = await fetch(url, { credentials: 'omit', redirect: isCredits ? 'follow' : 'error', cache: 'reload' });
     const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
     const extension = url === scope ? 'html' : url.split('.').at(-1);
     if (response.status !== 200 || !mime[extension].test(type) ||
+        (isCredits && response.url !== credits && response.url !== canonicalCredits) ||
         (url === scope && !(await response.clone().text()).includes('id="public-offline-status"'))) {
       throw new Error('Invalid public game asset: ' + url);
     }
+    // The credits navigation can use the original cache key after Sites canonicalizes its URL.
+    if (isCredits) return new Response(response.body, {
+      status: 200, headers: { 'Content-Type': response.headers.get('Content-Type') },
+    });
     return response;
   }
 

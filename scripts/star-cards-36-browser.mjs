@@ -15,12 +15,18 @@ const evidence = new URL('../output/evidence/star-cards-36/', import.meta.url);
 const current = new URL('../dist/', import.meta.url);
 const v18 = new URL('../node_modules/.star-v18/dist/', import.meta.url);
 const listenOnly = process.argv.includes('--serve');
+const sitesOnly = process.argv.includes('--sites-only');
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
   mp3: 'audio/mpeg', txt: 'text/plain' };
 const requests = [];
 const issues = [];
 let version = 'current';
 let held = null;
+let sites = null;
+const creditsPath = '/media/constellations/credits.html';
+const canonicalCreditsPath = '/media/constellations/credits';
+const otherCreditsPath = '/media/constellations/other-credits';
+const redirectedLibrary = '/library/dino-two-observe.js';
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -32,7 +38,14 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/play/scope-fixture-sw.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' })
     .end("self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));");
   if (url.pathname === '/index.html') return res.writeHead(307, { Location: '/' }).end();
-  const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+  if (sites && url.pathname === creditsPath) {
+    return res.writeHead(307, { Location: sites === 'wrong-credits' ? otherCreditsPath : canonicalCreditsPath }).end();
+  }
+  if (sites === 'library-redirect' && url.pathname === redirectedLibrary) {
+    return res.writeHead(307, { Location: '/library/dino-two.js' }).end();
+  }
+  const file = url.pathname === '/' ? 'index.html'
+    : sites && [canonicalCreditsPath, otherCreditsPath].includes(url.pathname) ? creditsPath.slice(1) : url.pathname.slice(1);
   try {
     if (!/^[\w./-]+$/.test(file) || file.includes('..')) throw new Error('Invalid path');
     const useOldViewBundle = version === 'mixed-view' &&
@@ -64,7 +77,7 @@ async function run() {
   await mkdir(evidence, { recursive: true });
   const browser = await { chromium, webkit }[engine].launch({ headless: true });
   const log = [];
-  const cacheName = `star-garden-offline-v14-star-score-recovery:${origin}/`;
+  const cacheName = `star-garden-offline-v15-star-credits:${origin}/`;
   const note = text => { log.push(text); console.log(text); };
   const rarities = new Set(STAR_WEIGHTS.filter(card => card.weight === 5).map(card => card.id));
   const catalog = await loadLibrary('warmup');
@@ -82,6 +95,8 @@ async function run() {
   });
 
   try {
+    await sitesCredits();
+    if (sitesOnly) return;
     for (const [width, height] of [[375, 812], [320, 800], [820, 1180], [768, 1024]]) {
       const context = await open(fixture(ordinarySeed, { historical: true, nearWin: true }), { width, height });
       const page = await tab(context);
@@ -387,7 +402,7 @@ async function run() {
     assert.equal((await saved(after)).constellationsV2, undefined);
     assert.match(await play.evaluate(() => navigator.serviceWorker.controller.scriptURL), /\/play\/scope-fixture-sw\.js$/);
     await offline.close();
-    note('PASS C7 v18 → v14 cache update keeps old Sudoku, queued input, Dino and family in place; new page reloads offline');
+    note('PASS C7 v18 → v15 cache update keeps old Sudoku, queued input, Dino and family in place; new page reloads offline');
 
     assert.deepEqual(issues, []);
     // Static catalog URLs are expected. Private fields, seeds, round data and request bodies are absent.
@@ -401,7 +416,137 @@ async function run() {
     note(`PASS no star save data in ${requests.length} loopback requests, no external requests or page errors`);
   } finally {
     await browser.close();
-    await writeFile(new URL(`star-cards-36-${engine}.txt`, evidence), log.join('\n') + '\n');
+    await writeFile(new URL(`${sitesOnly ? 'star-credits-sites' : 'star-cards-36'}-${engine}.txt`, evidence), log.join('\n') + '\n');
+  }
+
+  async function sitesCredits() {
+    sites = 'canonical';
+    for (const seed of [ordinarySeed, noCardSeed]) {
+      const context = await browser.newContext({ hasTouch: true });
+      const page = await context.newPage();
+      const initial = await page.goto(origin + canonicalCreditsPath);
+      assert.equal(initial.status(), 200);
+      assert.deepEqual(await page.evaluate(async key => [localStorage.getItem(key),
+        (await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length], FAMILY_SAVE_KEY), [null, 0, 0]);
+      await page.addInitScript(seed => {
+        const random = crypto.getRandomValues.bind(crypto);
+        crypto.getRandomValues = array => array instanceof Uint8Array && array.length === 16
+          ? (array.set(seed.match(/../g).map(hex => Number.parseInt(hex, 16))), array) : random(array);
+        navigator.serviceWorker.addEventListener('message', event => {
+          if (event.source === navigator.serviceWorker.controller && event.data === 'public-offline-ready') window.offlineReady = true;
+        });
+      }, seed);
+      await page.goto(origin + '/index.html#sudoku');
+      await cacheReady(page, cacheName);
+      assert.equal(await page.evaluate(() => window.offlineReady), true);
+      const cacheEntries = await page.evaluate(async name => {
+        const cache = await caches.open(name);
+        return (await cache.keys()).map(request => new URL(request.url).pathname);
+      }, cacheName);
+      assert.equal(cacheEntries.length, 146);
+      assert.ok(cacheEntries.includes(creditsPath));
+      assert.ok(!cacheEntries.includes(canonicalCreditsPath));
+      const path = { cacheName, creditsPath };
+      assert.deepEqual(await page.evaluate(async ({ cacheName, creditsPath }) => {
+        const item = await (await caches.open(cacheName)).match(creditsPath);
+        return [item.status, item.headers.get('content-type'), item.redirected];
+      }, path), [200, 'text/html', false]);
+      await ready(page);
+      const board = await solve(page);
+      const card = starResultFor(seed, board.id);
+      await hasResult(page, 'constellationsV2', board.id);
+      const first = await saved(page);
+      assert.equal(first.score, 10);
+      assert.deepEqual(first.completed, [board.id]);
+      assert.deepEqual(Object.keys(first.constellationsV2.draws), [board.id]);
+      assert.equal(first.constellationsV2.draws[board.id].id, card);
+      assert.equal(first.constellationsV2.pending, undefined);
+      await page.waitForFunction(() => !document.querySelector('#status').textContent.includes('卡片抽取待结算'));
+      if (card) await face(page, 'front');
+      else assert.equal(await page.locator('#star-card-dialog').evaluate(node => node.open), false);
+      await page.reload();
+      await ready(page);
+      await page.locator('#choose-lobby').click();
+      await page.locator('#lobby a[href="#sudoku"]').click();
+      await page.locator('#board:visible').waitFor();
+      const replay = await saved(page);
+      assert.equal(replay.score, first.score);
+      assert.deepEqual(replay.completed, first.completed);
+      assert.deepEqual(replay.constellationsV2, first.constellationsV2);
+      assert.equal(await page.locator('#star-card-dialog').evaluate(node => node.open), false);
+
+      if (card) {
+        await page.locator('#star-album-open').click();
+        assert.equal(await page.getByText('卡片抽取待结算，关闭旧游戏页面后再回来看看。').count(), 0);
+        const albumLink = page.locator('#star-album').getByRole('link', { name: '来源与许可' });
+        await page.evaluate(async ({ cacheName, creditsPath }) => {
+          const cache = await caches.open(cacheName);
+          window.fixtureCredits = await cache.match(creditsPath);
+          await cache.delete(creditsPath);
+        }, path);
+        const beforeRequests = requests.length;
+        await checkCreditsLink(page, albumLink);
+        assert.ok(requests.slice(beforeRequests).some(row => row.path === canonicalCreditsPath));
+        // Restore the validated install copy, then prove both offline entry links work.
+        await page.evaluate(async ({ cacheName, creditsPath }) => {
+          await (await caches.open(cacheName)).put(creditsPath, window.fixtureCredits);
+        }, path);
+        await context.setOffline(true);
+        await checkCreditsLink(page, albumLink);
+        await page.locator(`[data-card-id="${card}"]`).click();
+        await page.locator('#star-card-dialog').getByText('逐卡来源', { exact: true }).click();
+        await checkCreditsLink(page, page.locator('#star-card-dialog').getByRole('link', { name: '来源与许可' }));
+        note('PASS Sites credits online cache-miss follows the canonical route; offline album and card-back links return HTML');
+      }
+      await context.close();
+      note(`PASS Sites fresh install reports ready with 146 cache entries and settles ${card ?? 'no card'} once across reload and re-entry`);
+    }
+
+    const uncontrolled = await browser.newContext({ serviceWorkers: 'block' });
+    const online = await uncontrolled.newPage();
+    await online.goto(origin + '/#sudoku');
+    await ready(online);
+    await online.locator('#star-album-open').click();
+    await checkCreditsLink(online, online.locator('#star-album').getByRole('link', { name: '来源与许可' }), canonicalCreditsPath);
+    await uncontrolled.close();
+    note('PASS Sites uncontrolled online credits link lands at the canonical URL');
+
+    for (const mode of ['library-redirect', 'wrong-credits']) {
+      sites = mode;
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.addInitScript(() => {
+        const register = navigator.serviceWorker.register.bind(navigator.serviceWorker);
+        navigator.serviceWorker.register = async (...args) => {
+          const registration = await register(...args);
+          const observe = () => {
+            const worker = registration.installing;
+            if (!worker) return;
+            const update = () => { window.installState = worker.state; };
+            worker.addEventListener('statechange', update);
+            update();
+          };
+          registration.addEventListener('updatefound', observe);
+          observe();
+          return registration;
+        };
+      });
+      await page.goto(origin + '/');
+      await page.waitForFunction(() => window.installState === 'redundant');
+      assert.deepEqual(await page.evaluate(async () => [await caches.keys(), navigator.serviceWorker.controller]), [[], null]);
+      await context.close();
+      note(`PASS Sites negative ${mode} rejects install and removes the incomplete cache`);
+    }
+    sites = null;
+  }
+
+  async function checkCreditsLink(page, link, destination = creditsPath) {
+    assert.equal(await link.getAttribute('href'), './media/constellations/credits.html');
+    const [popup] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+    await popup.waitForURL(origin + destination);
+    await popup.getByRole('heading', { name: '星座图鉴 · 来源与许可' }).waitFor();
+    assert.equal(await popup.evaluate(() => document.contentType), 'text/html');
+    await popup.close();
   }
 
   async function open(save, options = {}) {

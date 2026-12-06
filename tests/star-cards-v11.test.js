@@ -77,15 +77,15 @@ test('a pending card marker survives the family save and is consumed by the draw
   assert.equal(settleStarDraw(stored, id, [5]).id, draw.id);
 });
 
-test('public offline cache lists every album module and card image at cache v14, shell keyed by /', () => {
+test('public offline cache lists every album module and card image at cache v15, shell keyed by /', () => {
   assert.deepEqual(PUBLIC_STAR_ASSETS, ['star-album.js', 'star-ledger.js', 'star-view.js', 'star-cards.css',
     'media/constellations/catalog.js', 'media/constellations/credits.html',
     'media/constellations/D3-CELESTIAL-LICENSE.txt', ...STAR_CARDS.map(card => card.image.src)]);
   for (const path of PUBLIC_STAR_ASSETS) assert.ok(statSync(new URL(path, dist)).size > 0, path);
   const worker = read('../dist/games-common.js');
   // Advance past the v18 cache while retaining its root shell.
-  assert.match(worker, /const cacheGeneration = 14;/);
-  assert.match(worker, /-star-score-recovery:\$\{scope\}/);
+  assert.match(worker, /const cacheGeneration = 15;/);
+  assert.match(worker, /-star-credits:\$\{scope\}/);
   assert.match(worker, /const paths = \[\n {4}'', 'style\.css'/);
   assert.doesNotMatch(worker, /'index\.html', 'style\.css'/);
   assert.match(worker, /\.\.\.PUBLIC_STAR_ASSETS,\n {2}\];/);
