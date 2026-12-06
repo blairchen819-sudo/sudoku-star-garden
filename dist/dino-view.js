@@ -1,6 +1,7 @@
 import {
-  DINO_DAILY_COMPLETE_ROUNDS, DINO_QUESTIONS_PER_ROUND, allowance, completedQuestionCount,
-  currentQuestion, dinoAction, dinoCapacity, dinoRoundLength, questionCompleted, startDino,
+  DINO_DAILY_COMPLETE_ROUNDS, DINO_QUESTIONS_PER_ROUND, DINO_RULE_COPY, allowance, completedQuestionCount,
+  currentQuestion, dinoAction, dinoCapacity, dinoQuestionTimed, dinoRoundLength, dinoTimerSpan,
+  questionCompleted, requiredAnswers, startDino,
 } from './dino.js';
 import {
   DINO_CARD_BY_ID, DINO_CARD_POOL, DINO_CARDS, DINO_CARD_TOTAL, cardImage, cardVoice,
@@ -336,7 +337,7 @@ export function setupDino({ getDino, now, update, lockSettings }) {
       buddy.style.left = '0%';
       return;
     }
-    const total = Math.max(1, run.settings.seconds * 1000);
+    const total = Math.max(1, dinoTimerSpan(run));
     const remain = Math.max(0, run.deadline - at);
     const progress = 1 - remain / total;
     buddy.style.left = `${Math.min(100, Math.max(0, progress * 100))}%`;
@@ -394,13 +395,13 @@ export function setupDino({ getDino, now, update, lockSettings }) {
         extended: '每次只出未见题，未见题不足一局时停止。',
         observation: '每天最多开始 1 局观察，占用 1 次开局额度。每局 60 秒、4 道独立保留题，不计分、不抽卡、不提供提示。',
       };
-      const practice = `每局 ${dino.settings.seconds} 秒，完成 ${DINO_QUESTIONS_PER_ROUND} 题才算一局并抽卡。已收集 ${collectedCount(dino.album)} / ${DINO_CARD_TOTAL}。`;
+      const practice = `${DINO_RULE_COPY.timer}，完成 ${DINO_QUESTIONS_PER_ROUND} 题才算一局并抽卡。已收集 ${collectedCount(dino.album)} / ${DINO_CARD_TOTAL}。`;
       get('dino-limits').textContent = !available
         ? '今天的三局已经完成啦。明天再来玩，或去玩星星数独。'
         : [variant.value === 'observation' ? '' : practice, rules[variant.value]].filter(Boolean).join(' ');
       result.hidden = !dino.last;
       if (dino.last) {
-        const { score, base, bonus, reason, feedback, at: settledAt, draw, completed, credited } = dino.last;
+        const { score, base, bonus, reason, feedback, at: settledAt, draw, completed, credited, issued } = dino.last;
         if (dino.last.variant === 'observation') {
           get('dino-result-text').textContent =
             `观察已结束，完成 ${completed} / ${dinoRoundLength(dino.last)} 题。本局 0 分，无抽卡。`;
@@ -408,7 +409,9 @@ export function setupDino({ getDino, now, update, lockSettings }) {
           return;
         }
         const headline = {
-          time: '时间到啦，这局未完成。',
+          time: dinoQuestionTimed(dino.last)
+            ? `第 ${issued} 题 ${dino.last.questionMs / 1000} 秒到了，还没找齐两组不同的组合，这局未完成。可以重新开一局。`
+            : '时间到啦，这局未完成。',
           ended: '这局未完成。',
           completed: '这局完成啦！',
           quota: '今天的完整局数用完啦！',
@@ -436,10 +439,12 @@ export function setupDino({ getDino, now, update, lockSettings }) {
     const question = currentQuestion(run);
     const number = run.questions.length;
     const questionId = `${run.id}:${number}`;
+    const timed = dinoQuestionTimed(run);
+    const found = timed ? ` · 本题已找到 ${Math.min(question.answers.length, requiredAnswers(run))} / ${requiredAnswers(run)} 组` : '';
     get('dino-position').textContent =
-      `${run.variant === 'observation' ? '观察 · ' : ''}第 ${number} 题 · 已完成 ${doneInRun} / ${target} · 选 ${run.count} 张`;
+      `${run.variant === 'observation' ? '观察 · ' : ''}第 ${number} 题 · 已完成 ${doneInRun} / ${target} · 选 ${run.count} 张${found}`;
     get('dino-time').textContent = `${time}`;
-    get('dino-time').dataset.urgent = String(time <= 10);
+    get('dino-time').dataset.urgent = String(time <= (timed ? 5 : 10));
     get('dino-score').textContent = `本局 ${run.score} 分`;
     refreshTrail(run, at);
     const filled = question.selected.length === run.count;
@@ -463,11 +468,16 @@ export function setupDino({ getDino, now, update, lockSettings }) {
       button.disabled = !time;
     });
     const feedback = get('dino-feedback');
-    const feedbackText = time ? run.feedback?.text ?? '再点一下选过的牌，就能换一张。' : '时间到啦，正在结算。';
+    const hint = timed
+      ? '每题找出两组不同的凑十组合，就会自动进下一题。再点一下选过的牌，就能换一张。'
+      : '再点一下选过的牌，就能换一张。';
+    const feedbackText = time ? run.feedback?.text ?? hint : '时间到啦，正在结算。';
     if (feedback.textContent !== feedbackText) feedback.textContent = feedbackText;
     feedback.dataset.kind = run.feedback?.kind ?? '';
     get('dino-submit').disabled = question.selected.length !== run.count;
-    get('dino-next').disabled = !time || !questionCompleted(question);
+    // Normal play advances on the second combination; the button only stays for older rounds.
+    get('dino-next').hidden = timed && !questionCompleted(question, run);
+    get('dino-next').disabled = !time || !questionCompleted(question, run);
     get('dino-next').textContent = doneInRun >= target ? '完成这局' : '下一题';
     get('dino-finish').disabled = !time;
   }

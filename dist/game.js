@@ -7,7 +7,9 @@ import {
 } from './progress.js';
 import { setupRewards } from './reward-view.js';
 import { createFamilyClock, FAMILY_SAVE_KEY, gameSetting, localId, readFamily, reserveStart, serializeFamily } from './family.js';
-import { dinoObservationEvents, dinoObservationPlan, finishDino, settleExpired } from './dino.js';
+import {
+  dinoObservationEvents, dinoObservationPlan, dinoQuestionTimed, dinoRoundDuration, finishDino, settleExpired,
+} from './dino.js';
 import { setupDino } from './dino-view.js';
 import { setupLobby, startMessage } from './lobby-host.js';
 
@@ -860,10 +862,12 @@ function tracePrivateDino(before, after) {
   }
   const oldQuestion = prior?.questions.at(-1);
   const question = run?.questions.at(-1);
+  // A second correct combination deals the next question in the same write.
+  const answered = run?.questions[prior?.questions.length - 1];
   const feedback = run?.feedback ?? after.last?.feedback;
   if (oldQuestion?.selected.length === active.count && feedback &&
     ((!run && after.last?.reason === 'completed') ||
-      (run?.questions.length === prior.questions.length && question?.puzzleId === oldQuestion.puzzleId && !question.selected.length))) {
+      (answered?.puzzleId === oldQuestion.puzzleId && !answered.selected.length))) {
     const combination = oldQuestion.selected.map(index => oldQuestion.cards[index]);
     emit({ event_type: 'answer', item_id: oldQuestion.puzzleId, presentation_order: prior.questions.length,
       outcome: feedback.kind === 'correct' ? 'correct' : 'incorrect',
@@ -918,10 +922,14 @@ async function updatePrivateDino(change, options) {
     const blocked = startMessage(game, 'dino-ten', now, plan?.mode);
     if (blocked) return blocked;
     const error = await privateGame.reserve(run.id, 'dino-ten', {
-      bankVersion: 'dino-v10', duration: run.settings.seconds * 1000, plan, item: plan?.item, signature,
+      bankVersion: 'dino-v10', duration: dinoRoundDuration(run), plan, item: plan?.item, signature,
     });
     if (error) return error;
-    run.deadline = privateGame.deadline(run.id) ?? run.deadline;
+    const reserved = privateGame.deadline(run.id);
+    if (reserved && dinoQuestionTimed(run)) {
+      run.limit = Math.min(run.limit, reserved);
+      run.deadline = Math.min(run.deadline, run.limit);
+    } else run.deadline = reserved ?? run.deadline;
   } else if (signature && run.questions.length > original.questions.length) {
     try { await privateGame.claimDino(run.id, signature); }
     catch { return '暂时无法确认这道题仍未见，请联网后重试。'; }
@@ -937,11 +945,11 @@ function updateDino(change, options) {
   return updateFamily((family, at, rollback) => {
     if (family.dino.run) {
       if (gameSetting(family, "dino-ten").paused && !get("dino-album").open) return "这款游戏已由家长暂停。";
+      const active = family.dino.run;
       const result = change(family, at, rollback);
-      const run = family.dino.run;
-      const round = family.protection.rounds.find(row => row.game === "dino-ten" &&
-        row.round_id === (run ?? family.dino.last)?.id);
-      if (run && round) round.questions = run.questions;
+      const run = family.dino.run ?? (family.dino.last?.id === active.id ? active : null);
+      const round = family.protection.rounds.find(row => row.game === "dino-ten" && row.round_id === run?.id);
+      if (round) round.questions = run.questions;
       return result;
     }
     if (options?.checkpoint === false) return null;
@@ -956,7 +964,7 @@ function updateDino(change, options) {
     }
     const observationPlan = dinoObservationPlan(run);
     reserveStart(family, "dino-ten", observationPlan?.mode ?? "practice", at, run.id, {
-      difficulty: run.count, deadline: run.deadline, questions: run.questions,
+      difficulty: run.count, deadline: run.limit ?? run.deadline, questions: run.questions,
       ...(observationPlan ? { observation_plan: observationPlan } : {}),
     });
     return result;

@@ -17,14 +17,18 @@ const DAYS = 28;
 const EXTREME = 3 * 10 * DAYS;
 const firstDay = Date.parse('2026-12-05T01:00:00Z');
 
+// The first two distinct value combinations, which clear a normal question.
 function answerIndexes(cards, mode) {
-  for (let mask = 1; mask < 1 << cards.length; mask += 1) {
+  const found = new Map();
+  for (let mask = 1; mask < 1 << cards.length && found.size < 2; mask += 1) {
     const indexes = cards.map((_, index) => index).filter(index => mask & (1 << index));
     if (indexes.length === mode && indexes.reduce((sum, index) => sum + cards[index], 0) === 10) {
-      return indexes;
+      const key = indexes.map(index => cards[index]).sort((a, b) => a - b).join('+');
+      if (!found.has(key)) found.set(key, indexes);
     }
   }
-  assert.fail('No answer for dealt item');
+  assert.equal(found.size, 2, 'Dealt item needs two distinct answers');
+  return [...found.values()];
 }
 
 export function measureCurrent(mode) {
@@ -45,13 +49,12 @@ export function measureCurrent(mode) {
         exposure += 1;
         if (seen.has(key)) firstRepeatAt ??= exposure;
         seen.add(key);
-        for (const index of answerIndexes(question.cards, mode)) {
-          assert.equal(dinoAction(game, { id, number }, { type: 'pick', index }, now, rolls), null);
-        }
-        const expected = { id, number, selected: question.selected.join(',') };
-        assert.equal(dinoAction(game, expected, { type: 'submit' }, now, rolls), null);
-        if (number < DINO_DEFAULTS.questions) {
-          assert.equal(dinoAction(game, expected, { type: 'next' }, now, rolls), null);
+        for (const answer of answerIndexes(question.cards, mode)) {
+          for (const index of answer) {
+            assert.equal(dinoAction(game, { id, number }, { type: 'pick', index }, now, rolls), null);
+          }
+          const expected = { id, number, selected: question.selected.join(',') };
+          assert.equal(dinoAction(game, expected, { type: 'submit' }, now, rolls), null);
         }
       }
       assert.equal(game.dino.last.reason, 'completed');

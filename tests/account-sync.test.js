@@ -5,7 +5,7 @@ import { seedSynthetic, roles } from '../private/seed.js';
 import { exportPlaySave, readFamily } from '../dist/family.js';
 import { monthKey, recordCompletion, redemptionOffer, monthlyProgress, redeemGift, setGift } from '../dist/rewards.js';
 import { applyDraw, collectedCount } from '../dist/dino-album.js';
-import { dinoAction, solutions, startDino } from '../dist/dino.js';
+import { dinoAction, dinoRoundDuration, solutions, startDino } from '../dist/dino.js';
 
 const first = Date.parse('2026-12-05T15:59:50Z');
 const newSave = () => readFamily(null, true);
@@ -112,8 +112,9 @@ test('two game grants share a Dino settlement and its album draw exactly once', 
   const round = 'synthetic-dino';
   startDino(family.dino, 2, first, round);
   const { deadline_utc } = store.start(a, {
-    round_id: 'ui-' + round, game: 'dino-ten', mode: 'play', duration_ms: 60_000,
+    round_id: 'ui-' + round, game: 'dino-ten', mode: 'play', duration_ms: dinoRoundDuration(family.dino.run),
   });
+  assert.equal(Date.parse(deadline_utc) - Date.parse(new Date(first).toISOString()), 200_000);
   family.protection.rounds.push({ game: 'dino-ten', mode: 'play', round_id: round,
     started_shanghai_date: '2026-12-05', deadline: Date.parse(deadline_utc), end_reason: null });
   store.accountWrite(a, { operation_id: 'dino-start', revision: 0, snapshot: family });
@@ -126,14 +127,15 @@ test('two game grants share a Dino settlement and its album draw exactly once', 
   }
   for (let number = 0; number < 10; number++) {
     const { cards } = resumed.dino.run.questions.at(-1);
-    const picks = [];
-    for (const value of [...solutions(cards, 2)][0].split('+').map(Number)) {
-      const index = cards.findIndex((card, i) => card === value && !picks.includes(i));
-      picks.push(index);
-      action('pick', index);
+    for (const key of [...solutions(cards, 2)].slice(0, 2)) {
+      const picks = [];
+      for (const value of key.split('+').map(Number)) {
+        const index = cards.findIndex((card, i) => card === value && !picks.includes(i));
+        picks.push(index);
+        action('pick', index);
+      }
+      action('submit');
     }
-    action('submit');
-    if (resumed.dino.run) action('next');
   }
   resumed.protection.rounds[0].end_reason = 'completed';
   const body = { operation_id: 'dino-settled', revision: shared.revision, snapshot: resumed };
@@ -141,5 +143,5 @@ test('two game grants share a Dino settlement and its album draw exactly once', 
   assert.equal(store.accountWrite(a, body).duplicate, true);
   const result = store.accountRead(a).snapshot;
   assert.equal(collectedCount(result.dino.album), 1);
-  assert.equal(monthlyProgress(result.rewards, first).earned, 150);
+  assert.equal(monthlyProgress(result.rewards, first).earned, 300);
 });
