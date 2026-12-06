@@ -76,7 +76,9 @@ let levelRequest = 0;
 const activeRound = () => game.rounds[game.level];
 const activePuzzle = () => activeRound() && puzzleForRound(game.level, activeRound());
 const locks = navigator.locks;
-const database = locks ? null : openWriteDatabase();
+// Shared by the write-lock fallback and the public album's card seed; the private shell needs it only without locks.
+const writeDatabase = locks && privateGame ? null : openWriteDatabase();
+const database = locks ? null : writeDatabase;
 let safeWrites = Boolean(locks);
 let serializedWrite = false;
 database?.then(connection => {
@@ -469,9 +471,63 @@ function replayPeerStar(albumBefore) {
   say(victoryMessage(round));
 }
 
+// The family's card seed. Web Locks only serialize writes; another tab's localStorage can still return a save
+// without the seed, so the authoritative copy lives in IndexedDB, whose readwrite transactions are serialized
+// and visible across tabs once committed. Boards are settled only after this seed is known.
+const STAR_SEED_KEY = 'star-seed';
+let starSeed = null;
+
+async function resolveStarSeed(hint) {
+  const connection = await writeDatabase;
+  if (!connection) return null;
+  return new Promise(resolve => {
+    try {
+      const transaction = connection.transaction('writes', 'readwrite');
+      const store = transaction.objectStore('writes');
+      let seed = null;
+      const request = store.get(STAR_SEED_KEY);
+      request.onsuccess = () => {
+        seed = stars.validStarSeed(request.result);
+        if (seed) return;
+        seed = stars.validStarSeed(hint) ?? stars.randomStarSeed();
+        store.put(seed, STAR_SEED_KEY);
+      };
+      transaction.oncomplete = () => resolve(seed);
+      transaction.onerror = () => resolve(null);
+      transaction.onabort = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+// Without IndexedDB, the save's own seed is read and written inside the serialized write instead.
+async function ensureStarSeed() {
+  try {
+    const authoritative = await resolveStarSeed(game.constellations?.seed);
+    await write(serialized => {
+      if (!serialized) return;
+      refreshFromStorage();
+      const seed = authoritative ?? stars.validStarSeed(game.constellations?.seed) ?? stars.randomStarSeed();
+      if (game.constellations?.seed !== seed) {
+        const before = game.constellations;
+        game.constellations = stars.withStarSeed(game.constellations, seed);
+        if (!save()) {
+          game.constellations = before;
+          if (!authoritative) return;
+        }
+      }
+      starSeed = seed;
+    });
+  } catch {
+    get('save-warning').hidden = false;
+  }
+  if (starSeed && pendingStars().length) void settlePendingStars();
+}
+
 // Background settlement: callers do not await it, so it never rejects; a failed read keeps the marker for a later try.
 function settlePendingStars() {
-  if (!stars) return Promise.resolve();
+  if (!stars || !starSeed) return Promise.resolve();
   return write(serialized => {
     if (!serialized) return;
     const albumBefore = game.constellations;
@@ -488,6 +544,7 @@ function settlePendingStars() {
     }
     if (stored !== rawSave) return;
     const before = game.constellations;
+    game.constellations = stars.withStarSeed(game.constellations, starSeed);
     const draws = new Map(pending.map(id => [id, stars.settleStarDraw(game, id)]));
     if (!save()) {
       game.constellations = before;
@@ -526,7 +583,9 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
     pencil = false;
     document.body.classList.add('victory');
     // Same save as the award; keyed by round id so refreshes and peer tabs read it back.
-    if (stars) {
+    // Before the seed is known the card stays owed, so the first card shown always comes from that seed.
+    if (stars && starSeed) {
+      game.constellations = stars.withStarSeed(game.constellations, starSeed);
       for (const id of pendingStars()) stars.settleStarDraw(game, id);
       draw = stars.settleStarDraw(game, round.id);
     } else if (!privateGame) markPendingStar(round.id);
@@ -1108,7 +1167,7 @@ void starsLoading.then(loaded => {
   stars = loaded;
   get('star-album-open').dataset.ready = '';
   if (ready && activeRound()?.award) say(victoryMessage(activeRound()));
-  if (pendingStars().length) void settlePendingStars();
+  void ensureStarSeed();
 });
 await updateFamily(() => null, { checkpoint: false });
 dinoView.refresh();

@@ -34,9 +34,10 @@ const CANDIDATE_SHA256 = {
   'media/constellations/constellation-uma.webp': '444bd99cfb05ab29c9374b9c12be6deaeaf632657b320ebd9a812015b5c70332',
   'media/constellations/constellation-umi.webp': 'eabe2279739e038d9dfd24cca6f83a15bc97aa594803f5a925c0a7a391fb0e32',
   'source/D3-CELESTIAL-LICENSE.txt': 'a8c79239001ad4bea243d1796b85084e1fc39309c5c5a663930a1b46320254c6',
-  'star-album.js': '87545984623440fe2575ea5ab6c746d3c4b525ecb4dd086a720b5d143e7aa347',
   'star-cards.css': 'ed21e436e4a627fe6bfd7c4527b3a8a6df622eabfdd5f9c4bb694c38cf859efa',
 };
+// star-album.js differs from the candidate only by the family card seed and its hash (see star-cards-v11-integration.md).
+const V14_STAR_ALBUM_SHA256 = 'edd5e1ec881524d58e7b752e021a6d6bb6697e103b89412aa1f03e158a9bf96b';
 // v11 renders album tiles once and updates them in place (candidate sha d5903617…); see docs/star-cards-v11-integration.md.
 const V11_STAR_VIEW_SHA256 = '98d17cc3a7962ff2cc4611d09f028f1fce97bc043a95bf65c297f9bc9db3dd57';
 
@@ -78,6 +79,7 @@ test('constellation assets stay byte-identical to the accepted candidate', () =>
     assert.equal(createHash('sha256').update(readFileSync(new URL(path, dist))).digest('hex'), sha, path);
   }
   assert.equal(createHash('sha256').update(readFileSync(new URL('star-view.js', dist))).digest('hex'), V11_STAR_VIEW_SHA256);
+  assert.equal(createHash('sha256').update(readFileSync(new URL('star-album.js', dist))).digest('hex'), V14_STAR_ALBUM_SHA256);
 });
 
 test('a pending card marker survives the family save and is consumed by the draw', () => {
@@ -114,11 +116,14 @@ test('private shell, Edge bundle and family modules do not load the album', () =
   const game = read('../dist/game.js');
   assert.doesNotMatch(game, /from ['"]\.\/star-/);
   assert.match(game, /privateGame \? Promise\.resolve\(null\) : loadStars\(\)/);
+  assert.equal(game.match(/ensureStarSeed\(\)/g).length, 2);
+  assert.match(game, /if \(!loaded\) return;[\s\S]*void ensureStarSeed\(\);\n\}\);/);
+  assert.equal(game.match(/resolveStarSeed\(/g).length, 2);
   const privateCode = [...walk(new URL('../private/', import.meta.url)), ...walk(new URL('../supabase/', import.meta.url))]
     .filter(url => /\.(js|ts|sql|html)$/.test(url.pathname));
   assert.ok(privateCode.length > 10);
   for (const url of privateCode) {
-    assert.doesNotMatch(readFileSync(url, 'utf8'), /constellation|star-album|star-view|star-cards/i, url.pathname);
+    assert.doesNotMatch(readFileSync(url, 'utf8'), /constellation|star-album|star-view|star-cards|star-seed/i, url.pathname);
   }
 });
 
@@ -127,10 +132,12 @@ test('local family save keeps the album while play-save export and import drop i
   settle(family, 'warmup', 3);
   const local = JSON.parse(serializeFamily(family));
   assert.equal(local.constellations.draws[family.rounds.warmup.id].id, STAR_CARDS[3].id);
+  assert.equal(typeof local.constellations.seed, 'string');
   assert.deepEqual(readFamily(JSON.stringify(local), false).constellations, local.constellations);
   for (const includeOnline of [false, true]) {
     const packet = exportPlaySave(family, { includeOnline });
     assert.doesNotMatch(packet, /constellation/);
+    assert.equal(packet.includes(local.constellations.seed), false, 'the card seed never leaves the local save');
     assert.equal(Object.hasOwn(JSON.parse(packet).save, 'constellations'), false);
   }
   const forged = JSON.parse(exportPlaySave(family));
@@ -148,7 +155,7 @@ test('private account play-state projection never stores constellation fields', 
   const parent = store.auth(store.login(roles[0]).token, 'parent');
   const { id: profile } = store.profiles(parent)[0];
   const packet = JSON.parse(exportPlaySave(readFamily(v11Save(), false)));
-  packet.save.constellations = { ...newStarAlbum(), counts: { [STAR_CARDS[0].id]: 1 } };
+  packet.save.constellations = { ...newStarAlbum(), seed: 'a'.repeat(32), counts: { [STAR_CARDS[0].id]: 1 } };
   assert.equal(store.importPlay(parent, profile, packet).revision, 1);
   const game = store.auth(store.accountSession(parent, profile).token, 'game');
   const first = store.accountRead(game);
@@ -156,6 +163,7 @@ test('private account play-state projection never stores constellation fields', 
   const snapshot = { ...structuredClone(first.snapshot), constellations: packet.save.constellations };
   assert.equal(store.accountWrite(game, { operation_id: 'with-album', revision: 1, snapshot }).duplicate, false);
   assert.doesNotMatch(JSON.stringify(store.accountRead(game)), /constellation/);
+  assert.doesNotMatch(JSON.stringify(store.accountRead(game)), /a{32}/, 'the card seed stays out of account sync');
 });
 
 test('private event contract rejects constellation fields', () => {

@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { FAMILY_SAVE_KEY, pinDigest, readFamily, serializeFamily } from '../dist/family.js';
 import { applyDraw } from '../dist/dino-album.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
+import { STAR_COLLECTION_ID } from '../dist/star-album.js';
 
 const require = createRequire(import.meta.url);
 const playwright = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -145,6 +146,12 @@ function record(state) {
   };
 }
 
+// The first album load stores only the family seed (the album is otherwise empty), so that field is compared apart.
+function withoutAlbumSeed(snapshot) {
+  const { seed, ...album } = snapshot.constellations ?? { collectionId: STAR_COLLECTION_ID, counts: {}, draws: {}, last: null };
+  return { ...snapshot, constellations: album };
+}
+
 function diff(before, after, prefix = '') {
   if (JSON.stringify(before) === JSON.stringify(after)) return [];
   const object = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -186,8 +193,9 @@ try {
   assert.ok(await completedTint(), 'completed tint survives the upgrade');
   assert.equal(await tab.locator('#star-card-dialog').evaluate(node => node.open), false, 'no card for pre-upgrade wins');
   stages.upgraded = record(await save());
-  const upgradeDiff = diff(stages.liveCompleted, stages.upgraded);
-  assert.deepEqual(upgradeDiff, [], 'upgrade leaves the save untouched');
+  assert.match(stages.upgraded.constellations.seed, /^[0-9a-f]{32}$/, 'the album stores the family seed on load');
+  const upgradeDiff = diff(withoutAlbumSeed(stages.liveCompleted), withoutAlbumSeed(stages.upgraded));
+  assert.deepEqual(upgradeDiff, [], 'upgrade leaves the save untouched apart from the family seed');
 
   // Offline reload from the candidate cache keeps the completed board and its tint.
   await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });

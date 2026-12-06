@@ -416,7 +416,26 @@ export function normalizeStarAlbum(album) {
       roundId: album.last.roundId,
     };
   }
-  return { collectionId: STAR_COLLECTION_ID, counts, draws, last };
+  const seed = validStarSeed(album.seed);
+  return { collectionId: STAR_COLLECTION_ID, counts, draws, last, ...(seed ? { seed } : {}) };
+}
+
+export function validStarSeed(seed) {
+  return typeof seed === 'string' && /^[0-9a-f]{32}$/.test(seed) ? seed : null;
+}
+
+export function randomStarSeed() {
+  return [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * The family's card seed on the album: `seed` (the browser's authoritative seed) wins over the album's own.
+ * Tabs that read a stale save still derive the same card for a round, because every tab uses that seed.
+ * Other fields (such as the owed `pending` marker) pass through untouched.
+ */
+export function withStarSeed(album, seed) {
+  const base = album && typeof album === 'object' ? album : newStarAlbum();
+  return { ...base, seed: validStarSeed(seed) ?? validStarSeed(base.seed) ?? randomStarSeed() };
 }
 
 export function collectedStarCount(album) {
@@ -425,6 +444,25 @@ export function collectedStarCount(album) {
 
 function pickUniform(list, roll) {
   return list[roll % list.length];
+}
+
+// cyrb53: a 53-bit hash of seed and round id. Its output modulo 12 is uniform to within 2^-49.
+function cyrb53(text) {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+}
+
+/** The card a family's seed assigns to a round: equal probability over the catalog, same answer in every tab. */
+export function starCardFor(seed, roundId) {
+  return pickUniform(STAR_CARD_IDS, cyrb53(`${seed}:${roundId}`));
 }
 
 /** Equal-probability draw across the full first-batch catalog. Inject rolls for tests. */
@@ -444,7 +482,8 @@ export function applyStarDraw(album, roundId, rolls) {
     next.last = { id: draw.id, first: draw.first, count: draw.count, roundId };
     return { album: next, draw, applied: false };
   }
-  const chosen = chooseStarCard(rolls);
+  next.seed ??= randomStarSeed();
+  const chosen = rolls?.length ? chooseStarCard(rolls) : { id: starCardFor(next.seed, roundId) };
   const previous = next.counts[chosen.id] || 0;
   const countAfter = previous + 1;
   next.counts[chosen.id] = countAfter;

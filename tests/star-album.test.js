@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   STAR_CARD_IDS, STAR_CARD_TOTAL, STAR_COLLECTION_ID, STAR_SCHEMA_VERSION,
-  applyStarDraw, chooseStarCard, newStarAlbum, normalizeStarAlbum, settleStarDraw,
+  applyStarDraw, chooseStarCard, newStarAlbum, normalizeStarAlbum, settleStarDraw, starCardFor, withStarSeed,
 } from '../dist/star-album.js';
 import { awardCompletion, newGame, newRound, readSave } from '../dist/progress.js';
 import { readFamily } from '../dist/family.js';
@@ -28,6 +28,55 @@ test('star draws are equal-probability across the full catalog', () => {
     hits.set(id, (hits.get(id) || 0) + 1);
   }
   assert.equal(hits.size, 12);
+});
+
+test('a seeded card is equal-probability across the catalog for many rounds', () => {
+  const seed = withStarSeed(newStarAlbum()).seed;
+  const hits = new Map(STAR_CARD_IDS.map(id => [id, 0]));
+  for (let index = 0; index < 12000; index += 1) {
+    const id = starCardFor(seed, `round-${index}`);
+    hits.set(id, hits.get(id) + 1);
+  }
+  assert.equal(hits.size, 12);
+  for (const count of hits.values()) assert.ok(count >= 900 && count <= 1100, `count ${count} outside 900–1100`);
+});
+
+test('the same seed and round id always give the same card, and different seeds vary it', () => {
+  const seed = 'f'.repeat(31) + '0';
+  assert.equal(starCardFor(seed, 'round-a'), starCardFor(seed, 'round-a'));
+  const cards = new Set(Array.from({ length: 40 }, (_, index) => starCardFor(`${index}`.padStart(32, '0'), 'round-a')));
+  assert.ok(cards.size > 1);
+});
+
+test('tabs holding stale copies of one save settle a round to the same card and the same album', () => {
+  const game = { constellations: withStarSeed(newStarAlbum()) };
+  const stale = { constellations: structuredClone(game.constellations) };
+  const first = settleStarDraw(game, 'round-shared');
+  const second = settleStarDraw(stale, 'round-shared');
+  assert.equal(second.id, first.id);
+  assert.equal(second.replayed, false);
+  assert.equal(second.first, true);
+  assert.deepEqual(stale.constellations, game.constellations);
+  assert.equal(stale.constellations.counts[first.id], 1);
+});
+
+test('withStarSeed keeps the owed marker and never replaces a stored seed', () => {
+  const owed = withStarSeed({ ...newStarAlbum(), pending: ['round-owed'] });
+  assert.deepEqual(owed.pending, ['round-owed']);
+  assert.match(owed.seed, /^[0-9a-f]{32}$/);
+  assert.equal(withStarSeed(owed).seed, owed.seed);
+  assert.equal(normalizeStarAlbum({ seed: 'not-a-seed' }).seed, undefined);
+  assert.equal(normalizeStarAlbum(owed).seed, owed.seed);
+});
+
+test('the browser seed replaces a stale or missing album seed, and stale tabs then draw the same card', () => {
+  const authoritative = 'c'.repeat(32);
+  assert.equal(withStarSeed({ ...newStarAlbum(), seed: 'd'.repeat(32) }, authoritative).seed, authoritative);
+  assert.equal(withStarSeed({ ...newStarAlbum(), seed: 'd'.repeat(32) }, 'bad').seed, 'd'.repeat(32));
+  const fresh = { constellations: withStarSeed(newStarAlbum(), authoritative) };
+  const seedless = { constellations: withStarSeed({ counts: {}, draws: {} }, authoritative) };
+  assert.equal(settleStarDraw(seedless, 'round-x').id, settleStarDraw(fresh, 'round-x').id);
+  assert.equal(seedless.constellations.seed, authoritative);
 });
 
 test('applyStarDraw is idempotent per round id and counts duplicates', () => {

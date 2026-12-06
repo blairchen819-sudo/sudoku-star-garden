@@ -8,7 +8,7 @@ import { FAMILY_SAVE_KEY, pinDigest, readFamily, serializeFamily } from '../dist
 import { LEVELS } from '../dist/puzzles.js';
 import { applyDraw } from '../dist/dino-album.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
-import { STAR_CARD_IDS, STAR_CARD_TOTAL, STAR_COLLECTION_ID } from '../dist/star-album.js';
+import { STAR_CARD_BY_ID, STAR_CARD_IDS, STAR_CARD_TOTAL, STAR_COLLECTION_ID, starCardFor } from '../dist/star-album.js';
 
 const require = createRequire(import.meta.url);
 const { webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -62,7 +62,7 @@ async function seedSave() {
   return serializeFamily(family);
 }
 
-async function open({ width = 834, height = 1194, save = null, fixedRoll = false } = {}) {
+async function open({ width = 834, height = 1194, save = null } = {}) {
   const context = await browser.newContext({
     viewport: { width, height }, screen: { width, height }, isMobile: true, hasTouch: true,
     deviceScaleFactor: 2, locale: 'zh-CN', reducedMotion: 'reduce',
@@ -73,16 +73,12 @@ async function open({ width = 834, height = 1194, save = null, fixedRoll = false
     requests.push(url);
     return url.startsWith(base) || url.startsWith('data:') ? route.continue() : route.abort();
   });
-  await context.addInitScript(({ key, save, fixedRoll }) => {
+  await context.addInitScript(({ key, save }) => {
     if (save && !localStorage.getItem('fixture-seeded')) {
       localStorage.setItem(key, save);
       localStorage.setItem('fixture-seeded', '1');
     }
-    if (fixedRoll) {
-      const native = crypto.getRandomValues.bind(crypto);
-      crypto.getRandomValues = array => array instanceof Uint32Array && array.length === 1 ? array.fill(0) : native(array);
-    }
-  }, { key: FAMILY_SAVE_KEY, save, fixedRoll });
+  }, { key: FAMILY_SAVE_KEY, save });
   return context;
 }
 
@@ -99,6 +95,7 @@ async function page(context, path = '') {
 }
 
 const save = tab => tab.evaluate(key => JSON.parse(localStorage.getItem(key)), FAMILY_SAVE_KEY);
+const nameOf = id => STAR_CARD_BY_ID[id].name['zh-CN'];
 const shot = (tab, name, fullPage = false) => tab.screenshot({ path: new URL(name, evidence).pathname, fullPage });
 
 async function enterSudoku(tab) {
@@ -176,13 +173,16 @@ try {
   // v11 synthetic save upgrade and a real tapped settlement.
   const seeded = await seedSave();
   const seed = JSON.parse(seeded);
-  const upgrade = await open({ save: seeded, fixedRoll: true });
+  const upgrade = await open({ save: seeded });
   const tab = await page(upgrade);
   const loaded = await save(tab);
   for (const field of ['score', 'wins', 'rewards', 'parent', 'dino', 'completed']) assert.deepEqual(loaded[field], seed[field], field);
   assert.deepEqual(loaded.protection.settings, seed.protection.settings);
-  assert.equal(loaded.constellations, undefined);
-  note('PASS v11 save upgrade · score, ledger, gifts, dino album, PIN and limits unchanged · no album until a draw');
+  // The album loads and stores only the family seed; no card is drawn until a round is finished.
+  assert.match(loaded.constellations.seed, /^[0-9a-f]{32}$/);
+  assert.deepEqual(loaded.constellations.draws, {});
+  assert.deepEqual(loaded.constellations.counts, {});
+  note('PASS v11 save upgrade · score, ledger, gifts, dino album, PIN and limits unchanged · only the family seed is stored, no draw');
 
   await enterSudoku(tab);
   const first = await puzzle(tab);
@@ -206,17 +206,19 @@ try {
   assert.equal(won.score, seed.score + points);
   assert.deepEqual(Object.keys(won.constellations.draws), [first.id]);
   assert.equal(won.constellations.collectionId, STAR_COLLECTION_ID);
-  assert.deepEqual(won.constellations.draws[first.id], { id: STAR_CARD_IDS[0], first: true, count: 1 });
+  // The card is the one the stored family seed assigns to this round.
+  const firstCard = starCardFor(won.constellations.seed, first.id);
+  assert.deepEqual(won.constellations.draws[first.id], { id: firstCard, first: true, count: 1 });
   assert.match(await tab.locator('#star-card-body').innerText(), /新发现/);
-  assert.match(await tab.locator('#status').innerText(), new RegExp(`过关啦！获得 ${points} 分。.*发现了星座卡「猎户座」`));
+  assert.match(await tab.locator('#status').innerText(), new RegExp(`过关啦！获得 ${points} 分。.*发现了星座卡「${nameOf(firstCard)}」`));
   await shot(tab, 'draw-first-ipad.png');
   await tab.locator('#star-card-close').tap();
   await tab.waitForFunction(() => document.activeElement?.classList.contains('cell'));
-  note(`PASS tapped settlement · +${points} points only · one card ${STAR_CARD_IDS[0]} · close returns to the board`);
+  note(`PASS tapped settlement · +${points} points only · one card ${firstCard} · close returns to the board`);
 
   await tab.reload();
   await tab.locator('#board[data-puzzle-id]:visible').waitFor();
-  assert.match(await tab.locator('#status').innerText(), /发现了星座卡「猎户座」/);
+  assert.match(await tab.locator('#status').innerText(), new RegExp(`发现了星座卡「${nameOf(firstCard)}」`));
   assert.equal(await tab.locator('#star-card-dialog').evaluate(node => node.open), false);
   assert.deepEqual((await save(tab)).constellations, won.constellations);
   note('PASS refresh · reads back the same card without a second draw');
@@ -239,41 +241,57 @@ try {
   for (const other of [tab, peer]) await other.locator(`#board [data-index="${finalIndex}"]`).tap();
   await Promise.all([tab, peer].map(other => other.locator('#keypad button')
     .getByText(String(second.solution[finalIndex]), { exact: true }).evaluate(node => node.click())));
-  for (const other of [tab, peer]) await other.locator('#status').getByText(/又抽到「猎户座」· 现在一共 2 张/).waitFor();
+  // The seed gives this round its card, so both tabs name the same card whichever one writes last.
   const both = await save(tab);
+  const secondDraw = both.constellations.draws[second.id];
   assert.equal(drawCount(both), 2);
   assert.equal(cardTotal(both), 2);
-  assert.deepEqual(both.constellations.draws[second.id], { id: STAR_CARD_IDS[0], first: false, count: 2 });
+  assert.deepEqual(secondDraw, { id: starCardFor(both.constellations.seed, second.id), first: secondDraw.first,
+    count: both.constellations.counts[secondDraw.id] });
   assert.equal(both.score, won.score + both.rounds[second.level].award);
+  const storedLine = secondDraw.first
+    ? `发现了星座卡「${nameOf(secondDraw.id)}」`
+    : `又抽到「${nameOf(secondDraw.id)}」· 现在一共 ${secondDraw.count} 张`;
+  // The write lock serializes the two settlements, but localStorage changes reach the other tab's process
+  // asynchronously: the second tab can still read the save without the first draw and settle the round too.
+  // One or two dialogs may open; every open dialog, both texts and the save must name the same stored card.
   const opened = await Promise.all([tab, peer].map(other => other.locator('#star-card-dialog').evaluate(node => node.open)));
-  assert.equal(opened.filter(Boolean).length, 1);
+  assert.ok([1, 2].includes(opened.filter(Boolean).length), `opened dialogs: ${opened}`);
+  assert.deepEqual((await save(peer)).constellations, both.constellations);
   for (const other of [tab, peer]) {
+    assert.match(await other.locator('#status').innerText(), new RegExp(storedLine));
     if (await other.locator('#star-card-dialog').evaluate(node => node.open)) {
-      assert.match(await other.locator('#star-card-body').innerText(), /又抽到了 · 共 2 张/);
+      const body = await other.locator('#star-card-body').innerText();
+      assert.match(body, new RegExp(nameOf(secondDraw.id)));
+      assert.match(body, secondDraw.first ? /新发现/ : new RegExp(`又抽到了 · 共 ${secondDraw.count} 张`));
       await shot(other, 'draw-duplicate-ipad.png');
       await other.locator('#star-card-close').tap();
     }
   }
+  note(`two-tab settlement opened ${opened.filter(Boolean).length} dialog(s) · both name ${secondDraw.id}`);
   await peer.reload();
   await peer.locator('#board[data-puzzle-id]:visible').waitFor();
-  assert.match(await peer.locator('#status').innerText(), /又抽到「猎户座」· 现在一共 2 张/);
+  assert.match(await peer.locator('#status').innerText(), new RegExp(storedLine));
   assert.deepEqual((await save(peer)).constellations, both.constellations);
-  note('PASS two tabs, one settlement · one duplicate draw (count 2) · both tabs and a reload read the same card');
+  note('PASS two tabs, one settlement · one card per round, counted once · both tabs and a reload read the same card');
 
-  // Album states after real draws, plus old ledger and parental lock.
+  // Album states after real draws, plus old ledger and parental lock. The checked tile is the round's card.
+  const owned = Object.keys(both.constellations.counts).length;
   await tab.locator('#star-album-open').tap();
   await tab.waitForFunction(() => document.getElementById('star-album')?.open);
-  assert.equal(await tab.locator('#star-album-grid .star-tile[data-state="owned"]').count(), 1);
-  assert.match(await tab.locator('#star-album-progress').innerText(), /1 \/ 12/);
-  assert.match(await tab.locator('#star-album-grid .star-tile[data-state="owned"]').innerText(), /2 张/);
+  assert.equal(await tab.locator('#star-album-grid .star-tile[data-state="owned"]').count(), owned);
+  assert.match(await tab.locator('#star-album-progress').innerText(), new RegExp(`${owned} / 12`));
+  const tile = tab.locator('#star-album-grid .star-tile').nth(STAR_CARD_IDS.indexOf(secondDraw.id));
+  const count = both.constellations.counts[secondDraw.id];
+  assert.match(await tile.innerText(), new RegExp(`${count} 张`));
   await shot(tab, 'album-owned-duplicate-ipad.png', true);
-  await tab.locator('#star-album-grid .star-tile[data-state="owned"]').tap();
+  await tile.tap();
   await tab.waitForFunction(() => document.getElementById('star-card-dialog')?.open);
   const detail = await tab.locator('#star-card-body').innerText();
-  assert.match(detail, /已收集 · 2 张/);
+  assert.match(detail, new RegExp(`已收集 · ${count} 张`));
   assert.match(detail, /认星星/);
-  assert.match(detail, /Orion/);
-  assert.match(detail, /神话故事/);
+  assert.match(detail, new RegExp(STAR_CARD_BY_ID[secondDraw.id].name.en));
+  assert.ok(detail.includes(STAR_CARD_BY_ID[secondDraw.id].fact['zh-CN']), 'the detail shows the card fact');
   await shot(tab, 'detail-owned-duplicate-ipad.png');
   await tab.locator('#star-card-close').tap();
   await tab.locator('#star-album-close').tap();
@@ -301,7 +319,7 @@ try {
   await small.locator('#star-album-open:visible').tap();
   await small.waitForFunction(() => document.getElementById('star-album')?.open);
   await shot(small, 'album-owned-duplicate-phone.png', true);
-  await small.locator('#star-album-grid .star-tile[data-state="owned"]').tap();
+  await small.locator('#star-album-grid .star-tile[data-state="owned"]').first().tap();
   await shot(small, 'detail-owned-duplicate-phone.png');
   await small.locator('#star-card-close').tap();
   await small.locator('#star-album-close').tap();

@@ -2,7 +2,7 @@
 
 基线为五款公开站 v11 提交 `efc7c4a15d8379261d33885d5e932b840c0f2e8d`。卡片、素材与实现取自已验收候选 `acf7ff2c249092598455489d42d6444a531afea9`，候选工作树只读。本单只在 `feat/edu-star-cards-v11-integration-1206` 做本地提交，没有推送、Sites 发布或访问权限变更。
 
-首次集成提交为 `7785c530d841d8d1f608fc60a29619f24423a24a`。独立评审在该提交上提出三项阻断，修复提交为 `2094207a06e3ddb2998a06949bf320ac830fb1bc`，见「独立评审修复」。复审确认这三项已通过，但又在待发补卡路径上提出两项新阻断，修复提交为 `cfc309fef671eaa714a652840b078f62b44e3a01`，见「复审修复」。之后先以 `--no-ff` 合并 Sites v12 源 `e03640d7f1f968ca7aeab5ee81619082afdf2034`（合并提交 `7b647c0abf28f62406b3a3ac9298b1120461d30a`，见「合并线上 v12」）。线上随后升到 Sites v13，于是又以 `--no-ff` 合并 v13 源 `8f305a6d20aa646c54e97c00f4c8a78c5e0042d4`（合并提交 `14d64fb39c80c4e37d4de135d2be9b1486851cc0`，见「合并线上 v13」）。线上再升到 Sites v14 后，以 `--no-ff` 合并 v14 源 `6240dd68cc98b863f01d49e1ce3e2f02c365adba`，见「合并线上 v14」。当前基线为 v14，公开缓存为 v7。
+首次集成提交为 `7785c530d841d8d1f608fc60a29619f24423a24a`。独立评审在该提交上提出三项阻断，修复提交为 `2094207a06e3ddb2998a06949bf320ac830fb1bc`，见「独立评审修复」。复审确认这三项已通过，但又在待发补卡路径上提出两项新阻断，修复提交为 `cfc309fef671eaa714a652840b078f62b44e3a01`，见「复审修复」。之后先以 `--no-ff` 合并 Sites v12 源 `e03640d7f1f968ca7aeab5ee81619082afdf2034`（合并提交 `7b647c0abf28f62406b3a3ac9298b1120461d30a`，见「合并线上 v12」）。线上随后升到 Sites v13，于是又以 `--no-ff` 合并 v13 源 `8f305a6d20aa646c54e97c00f4c8a78c5e0042d4`（合并提交 `14d64fb39c80c4e37d4de135d2be9b1486851cc0`，见「合并线上 v13」）。线上再升到 Sites v14 后，以 `--no-ff` 合并 v14 源 `6240dd68cc98b863f01d49e1ce3e2f02c365adba`（合并提交 `39858acfcf98c99bc94ab157f9ef8fb662c4f97e`，见「合并线上 v14」）。独立复审又在合并提交上发现两个标签同时完成同一题时会各弹一张卡，于是在其上补了一个提交：卡由浏览器 IndexedDB 中的权威种子按轮次决定，两个标签即使读到旧存档（含没有种子的旧存档）也算出同一张卡，见「双标签同时完成同一题」。当前基线为 v14，公开缓存为 v7。
 
 ## 方案
 
@@ -266,24 +266,52 @@ git diff --quiet 6240dd6 HEAD -- private supabase dist/family.js dist/progress.j
 | `new-games-resume` Chromium，串行 5 次 + 并发 2 批×3 | 11/11 | 11/11 |
 | `new-games-resume` WebKit，串行 5 次 + 并发 2 批×3 | 串行 5/5，并发 4/6（2 次 `unsafe_resume`） | 串行 4/5，并发 2/6（共 5 次 `unsafe_resume`） |
 
-结论：v14 基线同样复现，而且次数更多，所以不是本单引入的；只在 WebKit 出现，负载越高越容易出现。`unsafe_resume` 由 `lobby-host.js` 的时钟回拨判定触发：家庭时钟发现当前墙钟早于存档里的 `wallFloor`。两个测试脚本给第二个标签装的假时钟只比第一个标签晚 1 秒起步，而昆虫游戏的计时会持续推高 `wallFloor`。一旦打开第二个标签用时超过 1 秒，就会被判为时钟回拨。这是根据代码做出的推断，没有单独插桩证实。真实浏览器的多个标签共用同一个系统时钟，不会出现这种偏差。本单不修改既有五款及其测试脚本，此项记为既有不稳定。
+结论：v14 基线同样复现，而且次数更多，所以不是本单引入的。负载越高越容易出现，多数出现在 WebKit。独立复审时，Chromium 的 `public-offline` 首跑也出现过一次（`public-offline-browser.mjs:324`），同一命令重跑通过，所以并不限于 WebKit。`unsafe_resume` 由 `lobby-host.js` 的时钟回拨判定触发：家庭时钟发现当前墙钟早于存档里的 `wallFloor`。两个测试脚本给第二个标签装的假时钟只比第一个标签晚 1 秒起步，而昆虫游戏的计时会持续推高 `wallFloor`。一旦打开第二个标签用时超过 1 秒，就会被判为时钟回拨。这是根据代码做出的推断，没有单独插桩证实。真实浏览器的多个标签共用同一个系统时钟，不会出现这种偏差。本单不修改既有五款及其测试脚本，此项记为既有不稳定。
+
+### 双标签同时完成同一题
+
+**现象。** 独立复审在合并提交 `39858ac` 上并发跑 `star-cards-v11-browser-check`，两标签同盘结算的断言首跑出现两个星座弹窗（`2 !== 1`），之后 6/6 通过，`14d64fb` 也是 6/6。
+
+**根因（已核实）。** 存档写入经 `write()` 串行化（Web Locks，没有时退回 IndexedDB 事务），但 localStorage 的跨进程同步是异步的。后拿到锁的标签读到的仍可能是另一标签写入前的存档，`save()` 里 `current === rawSave` 的比较照样成立，于是两个标签都执行 `settleStarDraw`，都弹窗。原来每个标签用自己的随机数抽卡，两边抽到不同的卡时，后写入的覆盖先写入的，先写入的标签会继续显示一张不在图鉴里的卡。该缺陷自 `cfc309f` 引入跨标签回读时就存在，`14d64fb` 同样有。
+
+**修复：卡由浏览器内的权威种子决定。** 抽卡规则不变，但每个标签的卡不再来自自己的随机数：
+
+- 每轮的卡为 `starCardFor(seed, roundId)`：`cyrb53("seed:roundId")` 取模 12。种子随机（`crypto.getRandomValues` 生成 32 位十六进制）且不能由轮次 ID 推出，所以每轮仍等概率；同一种子、同一轮必得同一张卡。
+- 权威种子存在 `dist/game.js` 已有的 IndexedDB 库 `sudoku-star-garden-writes`（store `writes`，键 `star-seed`）。公开版现在无论有没有 Web Locks 都打开这个库，写锁回退与种子共用同一连接；私库壳在有 Web Locks 时不打开它，也不加载星座模块，因此从不写 `star-seed`。
+- 星座模块加载后，`ensureStarSeed` 先调 `resolveStarSeed`：在 `writes` 上开一个 readwrite 事务。已有合法种子就直接采用，绝不覆盖；没有才把存档里的种子（兼容预置种子的存档）或新随机种子写入，等事务提交后返回。IndexedDB 的 readwrite 事务在同源所有标签和进程间串行，提交后立即可见。所以即使 B 的 localStorage 返回没有种子的旧存档、B 的随机源也不同，B 拿到的仍是 A 写入的同一个种子。之后在 `write()` 内，若存档里的 `constellations.seed` 与它不同就写回。
+- 结算（`applyMove` 与 `settlePendingStars`）只在星座模块与权威种子都就绪时进行，并先用 `withStarSeed(album, starSeed)` 强制使用该种子，旧存档无种子时不会再生成新种子。种子未就绪时（极早落子）只写待发标记，不弹窗、不猜卡，种子就绪后由 `settlePendingStars` 补发，所以第一次显示的卡一定来自权威种子。
+- 两个标签即使读到旧存档，算出的卡、计数与积分都相同，覆盖写入不改变结果。同盘只加一次积分、只发一张卡；已有 `draws[roundId]` 时照旧 `replayed`。
+- 只有浏览器完全禁用 IndexedDB 时，才退回在串行写锁内读写存档里的种子；既没有 IndexedDB 又没有串行写锁时不结算（这种环境本来也无法保存）。
+- `star-seed` 只在本机浏览器的 IndexedDB 里，存档里的副本只在本地存档中；两者都不进入公开请求、play 导出、家庭同步、私库与 Supabase（`tests/star-cards-v11.test.js` 断言导出与账号同步不含种子）。
+- 先前的显示收敛补丁（`fada760`）已撤回。只把种子存在 localStorage 的版本（`801eb23`，未推送）也被本修复取代：Web Locks 只串行执行，不刷新另一进程的 localStorage 缓存，B 读到无种子旧存档时会自己生成第二个种子并覆盖 A 的。复审在两种引擎下都复现了首张卡与最终图鉴不一致。
+- `dist/star-album.js` 因此与候选不再逐字节一致（见「改动文件」与「素材 sha256 对照」）。它仍在 v7 缓存清单中；v7 尚未发布，所以缓存版本不变，若已对外发布则必须递增。
+
+**影响面。** 只发生在同一设备、同一站点开着两个标签并且几乎同一瞬间填入同一题最后一格时。存档中该轮只有一条记录，计数与积分正确；修复后两个标签显示的是同一张卡。
+
+**验收与回归。**
+
+- `star-cards-v11-regressions` 新增 `staleRace` 与 `seedlessRace`，WebKit 与 Chromium 都跑。两者都让 A/B 的 `getRandomValues` 返回不同的数，并让 B 在 A 写入前冻结存档快照，然后结算同一盘最后一格。`seedlessRace` 的冻结存档没有种子（模拟首次升级），A 重载后读回浏览器种子；B 的 `Uint8Array(16)` 随机字节经挑选，若生成新种子就会得到另一张卡。断言：两边第一次显示的弹窗与文案都是最终存档里的卡（`starCardFor(seed, roundId)`），种子未被替换；存档该轮只有一条 draw、总张数为 1、积分只加一次；两边各刷新两次不重发、不再弹窗。`seedlessRace` 在 `801eb23` 的 dist 上两种引擎都失败（A 先显示大熊座或金牛座，B 显示双子座，种子被换成全 0；`runs/v14-converge/c2-seedlessRace-801eb23-*.log`）。修复前（`39858ac`）的竞态证据是独立复审的并发日志（`/tmp/star-review.9DPjYN/stars.log`）。
+- `star-cards-v11-browser-check` 的两标签同盘结算断言：允许 1 或 2 个弹窗，但每个打开的弹窗与两边文案都必须是存档中的同一张卡，计数取存档值。注释写明跨进程 localStorage 异步这一约束。
+- 单测：同一种子与轮次必得同一张卡；12000 个轮次在 12 张上各 900–1100 次。
 
 ## 改动文件
 
 | 文件 | 改动 |
 | --- | --- |
-| `dist/game.js` | 公开版后台加载星座模块并注入样式，不阻塞启动；首次结算抽卡，保存成功后才弹卡，失败回滚；模块未就绪时写待发标记并补发（补发读取兜底、不产生未处理异常；他页补发后本页胜利文案读回同一张卡）；胜利文案附带卡名；跨标签只在星座数据变化时刷新图鉴 |
+| `dist/game.js` | 公开版后台加载星座模块并注入样式，不阻塞启动；加载后取得 IndexedDB 权威种子并写回存档（`ensureStarSeed`），种子就绪前只写待发标记；首次结算抽卡，保存成功后才弹卡，失败回滚；模块未就绪时写待发标记并补发（补发读取兜底、不产生未处理异常；他页补发后本页胜利文案读回同一张卡）；胜利文案附带卡名；跨标签只在星座数据变化时刷新图鉴（见「双标签同时完成同一题」） |
 | `dist/index.html` | 顶栏「星座」按钮；包裹后的图鉴与卡片弹窗 |
 | `dist/style.css` | 未就绪时隐藏「星座」按钮 |
 | `dist/lobby-host.js`、`dist/dino-view.js` | 顶栏按路由显示列表加入 `star-album-open` |
 | `dist/games-common.js` | `PUBLIC_STAR_ASSETS` 进入公开预取清单；合并 v12–v14 的根地址离线壳后缓存为 v7 |
 | `dist/family.js` | 未改动（理由见上文） |
-| `dist/star-album.js`、`dist/star-cards.css`、`dist/media/constellations/*`、`dist/source/D3-CELESTIAL-LICENSE.txt` | 与候选逐字节一致 |
+| `dist/star-album.js` | 与候选相比只增加种子工具（`withStarSeed`、`validStarSeed`、`randomStarSeed`、`starCardFor`、`cyrb53`）与卡的取值方式；卡的目录与其余逻辑不变（见「双标签同时完成同一题」） |
+| `dist/star-cards.css`、`dist/media/constellations/*`、`dist/source/D3-CELESTIAL-LICENSE.txt` | 与候选逐字节一致 |
 | `dist/star-view.js` | 仅 `renderGrid` 改为卡片节点建一次、原地更新（与候选的差异见上文） |
 | `tests/star-album.test.js` | 候选单测；两项旧档用例改为 v11 语义（首张卡时写入收藏） |
 | `tests/star-cards-v11.test.js` | 素材 sha256（`star-view.js` 单列 v11 值）、预取清单、私库/Edge 隔离、导出/导入/账号同步/事件契约不外传、v11 旧档升级只多星座字段、待发标记随存档保留且被抽卡消费 |
-| `scripts/star-cards-v11-browser-check.mjs` | 本单 WebKit 竖屏触控走查（见下文） |
-| `scripts/star-cards-v11-regressions.mjs` | 评审、复审与 v13 共存的 WebKit 回归（startup / pendingPeer / pendingRead / boardTools / quota / focus） |
+| `scripts/star-cards-v11-browser-check.mjs` | 本单 WebKit 竖屏触控走查（见下文）；两标签同盘结算允许 1 或 2 个弹窗，但必须都是存档里的卡 |
+| `scripts/star-cards-v11-regressions.mjs` | 评审、复审、v13 共存与双标签的回归（startup / pendingPeer / pendingRead / boardTools / quota / focus / staleRace / seedlessRace）；默认 WebKit，`STAR_ENGINE=chromium` 跑 Chromium |
+| `scripts/star-cards-upgrade-snapshot.mjs` | 升级时只允许多出存档里的种子副本这一字段，其余存档字段须逐项不变 |
 | `scripts/star-cards-upgrade-snapshot.mjs` | 同一浏览器先装线上完整 dist 并离线就绪，再换候选：接管、旧缓存退役、存档分阶段快照对比（见「合并线上 v14」） |
 | `scripts/star-cards-browser-check.mjs` | 候选脚本；改为直接进入 `#sudoku` |
 | `scripts/star-dialog.mjs` | 与候选逐字节一致 |
@@ -312,7 +340,7 @@ git diff --quiet 6240dd6 HEAD -- private supabase dist/family.js dist/progress.j
 | `dist/media/constellations/constellation-uma.webp` | `444bd99cfb05ab29c9374b9c12be6deaeaf632657b320ebd9a812015b5c70332` |
 | `dist/media/constellations/constellation-umi.webp` | `eabe2279739e038d9dfd24cca6f83a15bc97aa594803f5a925c0a7a391fb0e32` |
 | `dist/source/D3-CELESTIAL-LICENSE.txt` | `a8c79239001ad4bea243d1796b85084e1fc39309c5c5a663930a1b46320254c6` |
-| `dist/star-album.js` | `87545984623440fe2575ea5ab6c746d3c4b525ecb4dd086a720b5d143e7aa347` |
+| `dist/star-album.js` | `edd5e1ec881524d58e7b752e021a6d6bb6697e103b89412aa1f03e158a9bf96b`（候选为 `87545984…`，此处加入按种子取卡） |
 | `dist/star-view.js` | `d5903617c45005cffdc0ab5682c57e50d9f717877398d9e625be25b724726b8a` |
 | `dist/star-cards.css` | `ed21e436e4a627fe6bfd7c4527b3a8a6df622eabfdd5f9c4bb694c38cf859efa` |
 | `scripts/star-dialog.mjs` | `e2b02af7ba6192eeca6c45a971a9e6fb7fe11c02d92787d13f3e85cf84d88e9f` |
@@ -330,6 +358,7 @@ git diff --quiet 6240dd6 HEAD -- private supabase dist/family.js dist/progress.j
 - 合并 v12 后：`runs/summary-v12-merge.txt`。
 - 合并 v13 后：`runs/v13-merge/summary.txt`。
 - 合并 v14 后：`runs/v14-merge/summary.txt` 与各脚本日志，下表即这一批的结果。
+- 双标签种子补提交后：`runs/v14-converge/summary.txt`，见下表之后的说明。
 
 无头浏览器脚本用 Playwright 1.57 全局安装（WebKit 26.4，私库脚本用 Chromium），只连 loopback 源站与内存 SQLite 私库，不连 Supabase。
 
@@ -359,6 +388,8 @@ git diff --quiet 6240dd6 HEAD -- private supabase dist/family.js dist/progress.j
 | `dino-voice-rules-browser-check` | 失败：第 142 行点击 `#choose-dino` | v14 同一行失败 | 既有，未恶化 |
 | `private-fix-browser` | 失败：第 94 行 `waitForFunction` 超时 | v14 同一行失败 | 既有、不稳定（合并 v13 时一侧偶然通过），未恶化 |
 | `private-closeout-browser` | 失败：第 340 行 | v14 同一行失败 | 既有，未恶化 |
+
+**权威种子修订后的复跑**（`runs/v14-converge/summary.txt`，证据前缀 `c2-`）：`npm test` 133 项（126 通过，7 跳过，0 失败）。`star-cards-v11-regressions` 在 WebKit 与 Chromium 下八项都通过（含 `staleRace` 与 `seedlessRace`）；同一 `seedlessRace` 在只用 localStorage 种子的 `801eb23` 上两个引擎都失败（A 首先显示一张卡，旧读的 B 显示另一张并改写种子）。`star-cards-v11-browser-check` 在 WebKit 下 4 次全部通过（串行 2 次，并行 1 批×2 次；其中一次两个标签各开一个弹窗，均为存档中的同一张卡）。候选自带的 `star-cards-browser-check` 与 `board-ux-browser-check` 通过。`star-cards-upgrade-snapshot` 在 WebKit 与 Chromium 下从真实 v14 完整 dist（`git archive 6240dd6`）升到候选，通过，且除种子外存档逐项不变。`public-offline-browser` `--sites-307` 在 WebKit 与 Chromium 下各 17 项通过，含 v3、v4 worker 与 v5、v6 完整 dist 升到 v7。
 
 **公开请求边界。** 以下脚本都断言只请求同源静态资源，没有跨源、私库、账号或 Supabase 路径：`public-offline-browser`、`star-cards-v11-browser-check`、`star-cards-upgrade-snapshot`、`board-ux-browser-check`。星座字段不进入导出、私库与账号同步，由 `tests/star-cards-v11.test.js` 断言（见下文）。
 
@@ -418,7 +449,7 @@ git diff --quiet 6240dd6 HEAD -- private supabase dist/family.js dist/progress.j
 4. `private-fix-browser`：结果不稳定，多在第 94 行 `waitForFunction` 超时，偶尔在第 265 行断言失败或通过。
 5. `private-closeout-browser`：第 340 行期望迁移后的家长 PIN，实际为 `pin: null`。
 6. ~~公开离线在线上 `/index.html` 307 形态下无法就绪~~：已由 v12 修复，合并后验证通过（见「路由形态」）。
-7. 昆虫跨标签续玩在 WebKit 下偶发 `unsafe_resume`（`public-offline-browser`、`new-games-resume-browser`）：测试脚本里两个标签的假时钟只相差 1 秒，并发负载下更容易出现，v14 基线复现次数更多（见「合并线上 v14」）。
+7. 昆虫跨标签续玩偶发 `unsafe_resume`（`public-offline-browser`、`new-games-resume-browser`），多数在 WebKit 出现，Chromium 也出现过一次：测试脚本里两个标签的假时钟只相差 1 秒，并发负载下更容易出现，v14 基线复现次数更多（见「合并线上 v14」）。
 
 前 3 项是脚本过时；`browser-check` 与 `dino-browser-check` 已并入抽卡弹窗关闭钩子，脚本修好后不会被星座弹窗卡住。
 
