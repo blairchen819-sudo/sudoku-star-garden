@@ -1,7 +1,7 @@
 export const STAR_LEDGER_KEY = 'star-results';
 
 function emptyLedger() {
-  return { draws: {}, counts: {}, last: null, pending: [], intents: {}, legacyWitnesses: {} };
+  return { draws: {}, counts: {}, last: null, pending: [], intents: {}, legacyWitnesses: {}, receipts: {} };
 }
 
 // Stored in the existing version-1 object store, under a key v18 never writes.
@@ -49,19 +49,33 @@ export function registerStarIntent(previous, intent) {
   return { ledger: { ...previous, intents: { ...previous.intents, [roundId]: intent } } };
 }
 
+// A receipt survives an unrelated legacy whole-save overwrite. It certifies
+// eligibility only and never restores the score or completion list.
+export function recordStarScore(previous, receipt) {
+  const { roundId } = receipt;
+  if (Object.hasOwn(previous.draws, roundId) || previous.pending.includes(roundId) ||
+      Object.hasOwn(previous.receipts ?? {}, roundId)) return { ledger: previous };
+  return { ledger: { ...previous, receipts: { ...previous.receipts, [roundId]: receipt } } };
+}
+
 // A preview intent has to be corroborated by the saved score before becoming pending.
 // Keep the intent separate from pending until verification. Older pending arrays still load.
 export function reconcileStarIntents(previous, hasAward, canDiscard) {
   const pending = new Set(previous.pending);
   const intents = { ...previous.intents };
-  let changed = false;
+  const receipts = Object.keys(previous.receipts ?? {});
+  for (const id of receipts) {
+    if (!Object.hasOwn(previous.draws, id)) pending.add(id);
+    delete intents[id];
+  }
+  let changed = receipts.length > 0;
   for (const [id, intent] of Object.entries(intents)) {
     if (hasAward(id)) pending.add(id);
     else if (!canDiscard(intent)) continue;
     delete intents[id];
     changed = true;
   }
-  return changed ? { ...previous, pending: [...pending], intents } : previous;
+  return changed ? { ...previous, pending: [...pending], intents, receipts: {} } : previous;
 }
 
 export function updateStarLedger(previous, roundIds, makeDraw) {

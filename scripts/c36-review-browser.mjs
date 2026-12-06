@@ -159,9 +159,9 @@ async function run() {
       };
     });
     await (await prepareLastDigit(failing))();
-    await failing.waitForFunction(() => window.quotaFailures > 0 && !document.querySelector('#save-warning').hidden);
-    assert.equal((await saved(failing)).score, 0);
-    assert.equal((await saved(failing)).constellationsV2, undefined);
+    await failing.waitForFunction(key => window.quotaFailures > 0 && JSON.parse(localStorage.getItem(key)).score === 10, FAMILY_SAVE_KEY);
+    assert.deepEqual((await saved(failing)).constellationsV2, { pending: [roundId] });
+    assert.equal(await failing.locator('#save-warning').isVisible(), false);
     assert.equal((await ledger(failing))?.draws[roundId], undefined);
     await assertDialog(failing, null);
     await failing.close();
@@ -173,7 +173,7 @@ async function run() {
     assert.equal((await saved(checked)).constellationsV2, undefined);
     await assertDialog(checked, null);
     await quota.close();
-    note('PASS 5 ledger quota then close before v18: no candidate score before a valid intent; v18 finishes once');
+    note('PASS 5 ledger quota then close before v18: candidate score and local pending survive quota until v18 overwrites the fallback');
 
     const retry = await open(fixture(seedNewCard));
     const recovering = await tab(retry);
@@ -290,7 +290,7 @@ async function run() {
       window.blockProbes = true;
       window.delayedProbes = 0;
       navigator.serviceWorker.addEventListener('message', event => {
-        if (event.data !== 'public-star-v11-client' || !window.blockProbes) return;
+        if (event.data !== 'public-star-v12-client' || !window.blockProbes) return;
         window.delayedProbes++;
         const deadline = performance.now() + 875;
         while (performance.now() < deadline) { /* exceed the client handshake timeout */ }
@@ -401,6 +401,117 @@ async function run() {
     assert.equal(last.first, true);
     await metadata.close();
     note('PASS older overlapping records: Gemini count 1 across album, popup, victory text and latest draw');
+
+    // Round-3 native abort probe: keep the old Dino page visible, and finish
+    // another Sudoku while all ledger writes are still being aborted.
+    const nextId = secondId;
+    const aborting = await open(fixture(seedNewCard));
+    const oldDino = await oldTab(aborting, '#dino');
+    const scorer = await tab(aborting);
+    await scorer.evaluate(() => {
+      const original = IDBObjectStore.prototype.put;
+      window.abortStars = true;
+      window.starAborts = 0;
+      IDBObjectStore.prototype.put = function(value, key) {
+        const request = original.call(this, value, key);
+        if (key === 'star-results' && window.abortStars) {
+          window.starAborts++;
+          this.transaction.abort();
+        }
+        return request;
+      };
+    });
+    await (await prepareLastDigit(scorer))();
+    await scorer.locator('#status').getByText(/获得 10 分/).waitFor();
+    assert.deepEqual((await saved(scorer)).constellationsV2, { pending: [roundId] });
+    assert.ok(await scorer.evaluate(() => window.starAborts > 0));
+    assert.equal(await scorer.locator('#save-warning').isVisible(), false);
+    await assertDialog(scorer, null);
+    await scorer.locator('#new').tap();
+    await scorer.locator(`#board[data-puzzle-id="${nextId}"]`).waitFor();
+    for (const [cell, digit] of (await puzzle(scorer)).entries) {
+      await scorer.locator(`#board [data-index="${cell}"]`).tap();
+      await scorer.locator('#keypad button').getByText(String(digit), { exact: true }).tap();
+    }
+    await scorer.waitForFunction(key => JSON.parse(localStorage.getItem(key)).score === 20, FAMILY_SAVE_KEY);
+    assert.deepEqual((await saved(scorer)).constellationsV2, { pending: [roundId, nextId] });
+    await assertDialog(scorer, null);
+    await scorer.evaluate(() => { window.abortStars = false; });
+    await waitLedger(scorer, state => state?.pending.includes(nextId));
+    assert.deepEqual((await ledger(scorer)).draws, {});
+    await oldDino.close();
+    await waitLedger(scorer, state => state?.draws[roundId] && state.draws[nextId]);
+    const recovered = await ledger(scorer);
+    assert.deepEqual(Object.keys(recovered.draws).sort(), [roundId, nextId].sort());
+    assert.equal(recovered.draws[roundId].id, 'constellation-ari');
+    assert.equal(recovered.draws[nextId].id, starResultFor(seedNewCard, nextId));
+    assert.equal((await saved(scorer)).score, 20);
+    await scorer.reload();
+    await ready(scorer);
+    assert.deepEqual((await ledger(scorer)).draws, recovered.draws);
+    await assertDialog(scorer, null);
+    await aborting.close();
+    note('PASS F2 native abort: two scored rounds remain pending; each settles once after recovery and legacy exit');
+
+    // Round-3 crossed snapshots: a real v18 Dino action commits a frozen
+    // snapshot that predates the Sudoku completion in another window.
+    for (const mode of ['witness', 'pending', 'receipt-before-pending']) {
+      const context = await open(fixture(seedNewCard));
+      const writer = await oldTab(context, '#dino');
+      const legacyIssuer = mode === 'witness' ? await oldTab(context) : null;
+      const player = await tab(context);
+      const reader = await context.newPage();
+      await reader.goto(origin + '/state-reader');
+      await freezeSave(writer);
+      if (mode === 'receipt-before-pending') await player.evaluate(id => {
+        const original = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function(value, key) {
+          if (key === 'star-results' && value.pending.includes(id))
+            throw new DOMException('synthetic delayed pending transition', 'QuotaExceededError');
+          return original.call(this, value, key);
+        };
+      }, roundId);
+      await (await prepareLastDigit(legacyIssuer ?? player))();
+      await waitLedger(reader, state => {
+        if (mode === 'witness') return Boolean(state?.legacyWitnesses[roundId]);
+        if (mode === 'pending') return state?.pending.includes(roundId);
+        return state?.intents[roundId] && state?.receipts?.[roundId]?.scoreAfter === 10;
+      });
+      assert.equal((await saved(reader)).score, 10);
+      if (legacyIssuer) await assertDialog(legacyIssuer, 'constellation-aql');
+      await assertDialog(player, null);
+      await player.close();
+      await writer.locator('#dino-two').click();
+      await writer.locator('#dino-play:visible').waitFor();
+      const overwritten = await saved(reader);
+      assert.equal(overwritten.score, 0);
+      assert.deepEqual(overwritten.completed, []);
+      await writer.close();
+      await legacyIssuer?.close();
+      const restored = await tab(context);
+      if (!legacyIssuer) await waitLedger(reader, state => state?.draws[roundId]?.id === 'constellation-ari');
+      await restored.locator('#star-album-open').tap();
+      const expected = legacyIssuer ? 'constellation-aql' : 'constellation-ari';
+      await restored.locator(`[data-card-id="${expected}"] .star-state`).getByText(/已收集 · 1 张/).waitFor();
+      await restored.locator('#star-album-close').tap();
+      await restored.reload();
+      await ready(restored);
+      await assertDialog(restored, null);
+      const final = await saved(reader);
+      assert.equal(final.score, 0);
+      assert.deepEqual(final.completed, []);
+      assert.deepEqual(final.rewards, overwritten.rewards);
+      const authority = await ledger(reader);
+      if (legacyIssuer) {
+        assert.equal(authority.legacyWitnesses[roundId].id, expected);
+        assert.deepEqual(authority.draws, {});
+      } else {
+        assert.deepEqual(authority.draws, { [roundId]: entry(expected) });
+        assert.deepEqual(authority.receipts, {});
+      }
+      await context.close();
+      note(`PASS F1/F4 ${mode}: one card stays in the album after the stale Dino write; no score or completion is recreated`);
+    }
 
     assert.deepEqual(issues, []);
     for (const { method, query, headers } of requests) {

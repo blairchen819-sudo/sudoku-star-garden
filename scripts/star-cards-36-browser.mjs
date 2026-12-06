@@ -64,7 +64,7 @@ async function run() {
   await mkdir(evidence, { recursive: true });
   const browser = await { chromium, webkit }[engine].launch({ headless: true });
   const log = [];
-  const cacheName = `star-garden-offline-v11-star-deferred:${origin}/`;
+  const cacheName = `star-garden-offline-v12-star-deferred:${origin}/`;
   const note = text => { log.push(text); console.log(text); };
   const rarities = new Set(STAR_WEIGHTS.filter(card => card.weight === 5).map(card => card.id));
   const catalog = await loadLibrary('warmup');
@@ -384,7 +384,7 @@ async function run() {
     assert.equal((await saved(after)).constellationsV2, undefined);
     assert.match(await play.evaluate(() => navigator.serviceWorker.controller.scriptURL), /\/play\/scope-fixture-sw\.js$/);
     await offline.close();
-    note('PASS C7 v18 → v11 cache update keeps old Sudoku, queued input, Dino and family in place; new page reloads offline');
+    note('PASS C7 v18 → v12 cache update keeps old Sudoku, queued input, Dino and family in place; new page reloads offline');
 
     assert.deepEqual(issues, []);
     // Static catalog URLs are expected. Private fields, seeds, round data and request bodies are absent.

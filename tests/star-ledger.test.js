@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  reconcileStarIntents, registerStarIntent, STAR_LEDGER_KEY, starLedgerProjection, transactStarLedger, updateStarLedger,
+  reconcileStarIntents, recordStarScore, registerStarIntent, STAR_LEDGER_KEY, starLedgerProjection, transactStarLedger, updateStarLedger,
 } from '../dist/star-ledger.js';
 import { combinedStarAlbum, starDrawForRound, STAR_CARD_IDS } from '../dist/star-album.js';
 
@@ -129,4 +129,33 @@ test('recovering an intent requires a saved award and gives corroborated v18 dra
   assert.deepEqual(resolved.ledger.counts, {});
   assert.deepEqual(resolved.ledger.draws, { won: legacy });
   assert.deepEqual(combinedStarAlbum({ constellationsV2: starLedgerProjection(resolved.ledger) }).counts, { [gemini]: 1 });
+});
+
+test('score receipts keep eligibility after the local score is overwritten', async () => {
+  const database = storage();
+  const { ledger } = await transactStarLedger(database, previous => {
+    const accepted = registerStarIntent(previous, { roundId: 'scored' }).ledger;
+    const rejected = registerStarIntent(accepted, { roundId: 'unsaved' }).ledger;
+    return recordStarScore(rejected, { roundId: 'scored', scoreAfter: 10, at: 1 });
+  });
+  const reconciled = reconcileStarIntents(ledger, () => false, () => true);
+  assert.deepEqual(reconciled.pending, ['scored']);
+  assert.deepEqual(reconciled.receipts, {});
+  assert.deepEqual(reconciled.intents, {});
+  assert.deepEqual(ledger.receipts.scored, { roundId: 'scored', scoreAfter: 10, at: 1 });
+});
+
+test('an old verified witness restores exactly one card and yields to a v2 ruling', () => {
+  const old = { id: gemini, first: true, count: 1, at: 1 };
+  const witnesses = { old };
+  const overwritten = combinedStarAlbum({}, witnesses);
+  assert.deepEqual(overwritten.counts, { [gemini]: 1 });
+  assert.deepEqual(overwritten.last, { ...old, roundId: 'old' });
+  const saved = { constellations: { counts: { [gemini]: 1 }, draws: { old } } };
+  assert.deepEqual(combinedStarAlbum(saved, witnesses).counts, { [gemini]: 1 });
+  saved.constellationsV2 = { draws: { old: { id: null } } };
+  assert.deepEqual(combinedStarAlbum(saved, witnesses).counts, {});
+  assert.equal(combinedStarAlbum(saved, witnesses).last, null);
+  saved.constellationsV2.draws.old = card;
+  assert.deepEqual(combinedStarAlbum(saved, witnesses).counts, { [aries]: 1 });
 });
