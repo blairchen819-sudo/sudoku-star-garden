@@ -6,7 +6,9 @@ import {
   createEggDelivery,
   createEggObservation,
   eggDailyTimeoutAt,
+  anchorEggDaily,
   eggTrustedNow,
+  needsEggAnchor,
   setEggDevice,
   expireEggDaily,
   planEggObservation,
@@ -63,7 +65,7 @@ function eggDeviceId() {
 
 export function setupEggMemory({
   getFamily,
-  update,
+  update: writeFamily,
   now,
   privateGame,
   startMessage,
@@ -73,6 +75,11 @@ export function setupEggMemory({
   const root = get('egg-memory');
   if (!root) return null;
   setEggDevice(eggDeviceId());
+  let anchorTried = null;
+  const update = (change, options) => writeFamily((family, at, rollback) => {
+    anchorEggDaily(family, privateGame?.clockOffset?.() ?? null);
+    return change(family, at, rollback);
+  }, options);
   const ui = {
     board: get('egg-board'),
     kicker: get('egg-kicker'),
@@ -409,6 +416,28 @@ export function setupEggMemory({
     }, state);
   }
 
+  // A start the server has booked but this device could not save is reused by
+  // the next tap instead of spending the day's only start again.
+  const heldKey = privateGame ? (privateGame.savePrefix ?? '') + 'egg-held-start' : null;
+  function holdStart(id, day) {
+    try {
+      if (id && day) localStorage.setItem(heldKey, JSON.stringify({ id, day }));
+      else localStorage.removeItem(heldKey);
+    } catch { /* The server still refuses a second start for the day. */ }
+  }
+  function heldStart(family) {
+    if (!heldKey) return null;
+    let held = null;
+    try { held = JSON.parse(localStorage.getItem(heldKey) ?? 'null'); } catch { /* Dropped below. */ }
+    if (!held) return null;
+    const usable = typeof held.id === 'string' && typeof held.day === 'string' &&
+      held.day >= effectiveToday(now(), family) && !family.egg?.daily && family.egg?.last?.day !== held.day &&
+      !family.protection?.rounds?.some(row => row.round_id === held.id);
+    if (usable) return held.id;
+    holdStart(null);
+    return null;
+  }
+
   async function beginDailyChallenge() {
     await runSerialized(async () => {
       const at = now();
@@ -418,13 +447,15 @@ export function setupEggMemory({
       });
       if (privateGame) await privateGame.refreshQuota?.();
       const family = getFamily();
-      const blocked = startMessage(family, EGG_GAME, at, 'practice');
+      const held = heldStart(family);
+      const blocked = !held && startMessage(family, EGG_GAME, at, 'practice');
       if (blocked) {
         setNotice(blocked);
         return;
       }
-      const roundId = localId();
-      if (privateGame) {
+      const roundId = held ?? localId();
+      // The server answers a repeated booking of the same round without a new start.
+      if (privateGame && !(held && privateGame.canResume?.(held))) {
         const error = await privateGame.reserve(roundId, EGG_GAME, {
           mode: 'play',
           bankVersion: EGG_MEMORY_BANK_VERSION,
@@ -462,6 +493,10 @@ export function setupEggMemory({
         lastBeat = -1;
         return null;
       });
+      if (privateGame) {
+        holdStart(roundId, privateGame.roundDay?.(roundId) ?? effectiveToday(now(), getFamily()));
+        heldStart(getFamily());
+      }
       if (msg) setNotice(msg);
       else {
         localReady = false;
@@ -833,6 +868,12 @@ export function setupEggMemory({
     const family = getFamily();
     const today = effectiveToday(at, family);
 
+    const picked = family.egg?.daily;
+    if (needsEggAnchor(picked) && anchorTried !== picked.roundId) {
+      anchorTried = picked.roundId;
+      void update(() => null).then(() => render());
+      return;
+    }
     if (family.egg?.daily && family.egg.daily.day !== shanghaiDate(eggTrustedNow(family.egg.daily, at))) {
       void update((f, t) => {
         rollEggDaily(f, t);
@@ -1122,10 +1163,10 @@ export function setupEggMemory({
     }
 
     if (phase === 'home') {
-      const blocked = startMessage(family, EGG_GAME, at, 'practice');
+      const blocked = !heldStart(family) && startMessage(family, EGG_GAME, at, 'practice');
       setHeading('每日记忆挑战', '今天送蛋去哪儿？', '每天一次机会，从 3 步开始，看清路线再走一遍。');
       setAction(ui.primary, '今日挑战', () => {
-        const message = startMessage(getFamily(), EGG_GAME, now(), 'practice');
+        const message = !heldStart(getFamily()) && startMessage(getFamily(), EGG_GAME, now(), 'practice');
         if (message) {
           setNotice(message);
           return;

@@ -119,7 +119,16 @@ async function launch(status) {
     return;
   }
   const shell = document.getElementById('private-shell');
-  const send = privateApi({ token: grant.token, timeout: 5000 });
+  const api = privateApi({ token: grant.token, timeout: 5000 });
+  // Offset of the server clock from this device, from the last round start or attach.
+  let serverOffset = null;
+  async function send(path, method, body) {
+    const sentAt = Date.now();
+    const result = await api(path, method, body);
+    const serverAt = Date.parse(result?.server_now_utc ?? '');
+    if (Number.isFinite(serverAt)) serverOffset = serverAt - (sentAt + Date.now()) / 2;
+    return result;
+  }
   let revoked = false;
   let assetUnavailable = false;
   let retrying = 0;
@@ -645,6 +654,7 @@ async function launch(status) {
     roundDay: id => getRound(id)?.day ?? null,
     roundStartedAt: id => getRound(id)?.startedAt ?? null,
     serverDay: () => (!offline && limits?.shanghai_date) || null,
+    clockOffset: () => serverOffset,
     setupSudokuObservation: (await import('/sudoku-observation.js')).setupSudokuObservation,
     emit,
     renderer(localId, event) {

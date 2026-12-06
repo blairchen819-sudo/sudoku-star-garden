@@ -5,6 +5,7 @@ import {
   EGG_MEMORY_BANK_VERSION,
   EGG_OBSERVATION_CONDITION,
   EGG_OBSERVATION_DIFFICULTY,
+  anchorEggDaily,
   rollEggDaily,
   setEggDevice,
   settleEggDaily,
@@ -675,4 +676,60 @@ test('offline egg points survive another device editing an existing Sudoku board
     draft: JSON.parse(exportPlaySave(changedA, { includeOnline: true })).save }));
   assert.equal(await syncA.sync(), false);
   assert.match(syncA.notice(), /其他设备/);
+});
+
+test('a slow device taking over moves the preview and settlement onto the server clock', async t => {
+  const clock = createFixture(t, '2026-12-05T02:00:00.000Z');
+  const { store, now, advance } = clock;
+  await seedSynthetic(store, now(), { accountSync: true });
+  const parent = store.auth(store.login(roles[0]).token, 'parent');
+  const { id: profile } = store.profiles(parent)[0];
+  store.consent(parent, profile, { enabled: true });
+  const deviceA = store.auth(store.accountSession(parent, profile).token, 'game');
+  const deviceB = store.auth(store.accountSession(parent, profile).token, 'game');
+  t.after(() => setEggDevice(null));
+
+  setEggDevice('device-a-normal');
+  const readA = store.accountRead(deviceA);
+  const familyA = readFamily(JSON.stringify(readA.snapshot), false);
+  const roundId = localId();
+  const started = store.start(deviceA, { round_id: 'ui-' + roundId.replaceAll(':', '-'), game: 'egg-delivery', mode: 'play' });
+  const trustedStartAt = Date.parse(started.started_at_utc);
+  familyA.protection.rounds.push({
+    game: 'egg-delivery', mode: 'play', round_id: roundId,
+    started_shanghai_date: started.start_shanghai_date, started_at: trustedStartAt, end_reason: null,
+    plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
+  });
+  const first = startEggLevel(familyA, now(), { roundId, day: started.start_shanghai_date, trustedStartAt, length: 3 });
+  advance(previewDurationMs(3));
+  syncEggPreview(familyA, now());
+  for (let i = 1; i < first.route.cells.length; i++) walkEggStep(familyA, first.route.cells[i], now() + i * 200);
+  advance(1000);
+  startEggLevel(familyA, now(), { roundId, length: 4 });
+  const previewEnd = familyA.egg.daily.previewDeadline;
+  const synced = store.accountWrite(deviceA, {
+    operation_id: 'op-a-shown4', revision: readA.revision, snapshot: JSON.parse(serializeFamily(familyA)),
+  });
+
+  // Device B runs 30 s slow and picks the challenge up just after the preview ended.
+  setEggDevice('device-b-slow');
+  advance(previewDurationMs(4) + 100);
+  const attached = store.attach(deviceB, 'ui-' + roundId.replaceAll(':', '-'));
+  const offset = Date.parse(attached.server_now_utc) - (now() - 30_000);
+  assert.equal(offset, 30_000);
+  const familyB = readFamily(JSON.stringify(store.accountRead(deviceB).snapshot), false);
+  const bNow = () => now() - 30_000;
+  assert.equal(anchorEggDaily(familyB, offset), true);
+  assert.equal(familyB.egg.daily.anchorDevice, 'device-b-slow');
+  assert.equal(familyB.egg.daily.previewDeadline, previewEnd - 30_000);
+  assert.equal(syncEggPreview(familyB, bNow()), true);
+  assert.equal(anchorEggDaily(familyB, offset), false);
+
+  assert.equal(settleEggDaily(familyB, bNow(), 'manual_end').points, 3);
+  assert.equal(familyB.egg.last.at, now());
+  const settled = store.accountWrite(deviceB, {
+    operation_id: 'op-b-slow-settle', revision: synced.revision, snapshot: JSON.parse(serializeFamily(familyB)),
+  });
+  assert.equal(settled.duplicate, false);
+  assert.equal(monthlyProgress(store.accountRead(deviceB).snapshot.rewards, now()).earned, 3);
 });

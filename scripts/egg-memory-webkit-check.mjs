@@ -713,6 +713,41 @@ try {
       JSON.parse(syntheticGame.storage.getItem()).rewards.months['2026-12'].completions.filter(c => c.source === 'egg-delivery'));
     assert.ok(dec9Completions.some(c => c.points === 3), '30s-slow device settled 3 points on Dec 9 without settlement_expired');
 
+    // A start the server booked but the device could not save (the clock ran
+    // back meanwhile) is reused by the next tap instead of spending a new start.
+    await pageA.goto('about:blank');
+    simNow = Date.parse('2026-12-10T02:00:00.000Z');
+    await setPageTime(pageA, simNow);
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.exposeFunction('rewindClock', () => pageA.clock.setSystemTime(Date.parse('2026-12-10T01:50:00.000Z')));
+    await pageA.evaluate(() => {
+      const reserve = syntheticGame.reserve;
+      globalThis.heldReservations = [];
+      syntheticGame.reserve = async (...args) => {
+        heldReservations.push(args[0]);
+        const result = await reserve.apply(syntheticGame, args);
+        if (heldReservations.length === 1) await rewindClock();
+        return result;
+      };
+    });
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.getByText('设备时间往回调了，请家长核对时间。').waitFor();
+    assert.equal(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily), null);
+    simNow = Date.parse('2026-12-10T02:00:05.000Z');
+    await pageA.clock.setSystemTime(simNow);
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    const held = await pageA.evaluate(() => ({
+      calls: heldReservations,
+      roundId: JSON.parse(syntheticGame.storage.getItem()).egg.daily.roundId,
+    }));
+    assert.equal(held.calls.length, 1, 'the second tap reuses the booked start');
+    assert.equal(held.roundId, held.calls[0]);
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.goto('about:blank');
+
     // Verify revoked consent hides observation button!
     const { token: revokeTok } = await (await ctxA.request.post(privateUrl + '/api/login', { data: roles[0] })).json();
     await ctxA.request.put(`${privateUrl}/api/profiles/${profId}/consent`, {

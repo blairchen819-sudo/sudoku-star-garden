@@ -368,7 +368,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       CAST(COUNT(*) FILTER (WHERE event_type = 'end') > 0 AS INTEGER) AS ended FROM events WHERE profile_id = ? AND round_id = ?`,
       round.profile_id, round.round_id));
     return { ...fields, ...stream, mode: canonicalMode(round.mode), resumed, ...(yield quota(round.profile_id, round.game, day)),
-      shanghai_date: day, ...(plan ? { plan } : {}) };
+      shanghai_date: day, server_now_utc: now(), ...(plan ? { plan } : {}) };
   });
 
   const allowRound = flow(function* allowRound(session, roundId) {
@@ -413,7 +413,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
         requireThat(saved, 'round_not_found', 404);
         return { round_id: roundId, game: saved.game, mode: 'play', start_shanghai_date: saved.day,
           started_at_utc: saved.started_at_utc, deadline_utc: saved.deadline_utc,
-          resumed: true, collect: false };
+          server_now_utc: now(), resumed: true, collect: false };
       }
       requireThat(round, 'round_not_found', 404);
       const assignment = (yield get('SELECT plan FROM observation_assignments WHERE profile_id = ? AND round_id = ?',

@@ -324,6 +324,29 @@ export function setEggDevice(id) {
   eggDevice = id ?? null;
 }
 
+// A device picking up another device's unsettled challenge moves its preview,
+// walk and progress times onto its own clock, then becomes the anchor. With no
+// measured server offset this device's clock is taken as correct.
+export function needsEggAnchor(daily) {
+  return Boolean(daily && !daily.settled && (daily.anchorDevice ?? null) !== eggDevice);
+}
+
+export function anchorEggDaily(family, offset = null) {
+  const daily = family?.egg?.daily;
+  if (!needsEggAnchor(daily)) return false;
+  const anchored = Number.isFinite(daily.trustedStartedAt) && Number.isFinite(daily.localStartedAt);
+  const target = Number.isFinite(offset) ? offset : 0;
+  const delta = (anchored ? daily.trustedStartedAt - daily.localStartedAt : 0) - target;
+  for (const key of ['localStartedAt', 'previewStartAt', 'previewDeadline', 'walkDeadline', 'lastProgressAt']) {
+    if (Number.isFinite(daily[key])) daily[key] += delta;
+  }
+  if (!anchored && Number.isFinite(offset) && Number.isFinite(daily.localStartedAt)) {
+    daily.trustedStartedAt = daily.localStartedAt + offset;
+  }
+  daily.anchorDevice = eggDevice;
+  return true;
+}
+
 export function eggTrustedNow(daily, at) {
   if (daily && (daily.anchorDevice ?? null) === eggDevice &&
       Number.isFinite(daily.trustedStartedAt) && Number.isFinite(daily.localStartedAt)) {
