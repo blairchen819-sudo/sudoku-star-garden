@@ -13,10 +13,6 @@ let offset = null;
 let lastQuery;
 let busy = false;
 const policy = await privateApi()('/policy');
-if (policy.production) {
-  document.title = document.querySelector('h1').textContent = '家长私库';
-  $('delete').textContent = '删除档案';
-}
 const policyNote = document.createElement('p');
 policyNote.textContent = policy.collectionEnabled
   ? `开启后，游戏会话将记录题目、作答、时间与昆虫观察反应时。流水保留 ${policy.retentionDays} 天。撤回会停止采集，删除档案会清除现有流水。`
@@ -311,7 +307,7 @@ $('export').onclick = run(async () => {
   download(JSON.stringify(data, null, 2), 'private-events.json');
 });
 $('delete').onclick = run(async () => {
-  if (!confirm('永久删除这个档案及其流水？')) return;
+  if (!confirm(`永久删除这个${policy.production ? '' : '合成'}档案及其流水？`)) return;
   const deleted = await parent(path(), 'DELETE');
   clearProfileQueues(localStorage, profile.id, deleted);
   clearCurrentGrant();

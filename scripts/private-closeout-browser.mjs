@@ -11,6 +11,7 @@ import { readFamily, remainingStarts, FAMILY_SAVE_KEY, pinDigest } from '../dist
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const emptyPin = { pin: null, failures: 0, retryAt: 0, attempt: null };
 const day1 = '2026-12-05';
 const day2 = '2026-12-06';
 const range = '?from=' + day1 + '&to=' + day2;
@@ -80,6 +81,7 @@ try {
   }));
   await assert.rejects(api(a + '/events' + range), { status: 401 });
   await assert.rejects(parents[0](b + '/events' + range), { status: 404 });
+  await assert.rejects(parents[0](b, 'DELETE'), { status: 404 });
   await assert.rejects(parents[1](a + '/export' + range), { status: 404 });
   await assert.rejects(parents[0](a + '/game-session', 'POST'), { status: 403, message: 'consent_required' });
   evidence.denials = { anonymous: 401, alphaReadsBeta: 404, betaExportsAlpha: 404, noConsent: 403 };
@@ -206,6 +208,27 @@ try {
   assert.ok(evidence.alpha.every(row => row.shanghai_date === day1 && row.gap_before === 0));
   await back();
   await login(roles[0]);
+  assert.equal(await page.title(), '家长私库 · 本机合成');
+  await page.locator('[name=from]').fill('2026-12-03');
+  await page.locator('[name=to]').fill('2026-12-04');
+  await page.locator('[name=game]').selectOption('insect-light');
+  await page.locator('[name=bank_version]').fill('fixture-v2');
+  await page.locator('[name=schema_version]').selectOption('2');
+  await page.locator('[name=condition]').fill('condition-2');
+  await button('查询流水').click();
+  await page.waitForFunction(() => document.querySelector('#results').textContent.includes('fixture-v2'));
+  const versionFiltered = JSON.parse(await byId('results').innerText());
+  assert.equal(versionFiltered.events.length, 3);
+  assert.ok(versionFiltered.events.every(row => row.game === 'insect-light' &&
+    row.bank_version === 'fixture-v2' && row.condition === 'condition-2' && row.schema_version === 2 &&
+    row.shanghai_date === '2026-12-03' && (row.occurred_at_utc || row.received_at_utc)));
+  const filteredDownload = page.waitForEvent('download');
+  await button('下载当前页 JSON').click();
+  assert.deepEqual(JSON.parse(await readFile(await (await filteredDownload).path())), versionFiltered);
+  evidence.versionConditionExport = versionFiltered;
+  await page.locator('[name=bank_version]').fill('');
+  await page.locator('[name=schema_version]').selectOption('');
+  await page.locator('[name=condition]').fill('');
   await page.locator('[name=from]').fill(day1);
   await page.locator('[name=to]').fill(day2);
   await page.locator('[name=game]').selectOption('number-detective');
@@ -326,6 +349,16 @@ try {
   const playDownload = await downloaded;
   const buffer = await readFile(await playDownload.path());
   const original = await readPublicSave();
+  assert.deepEqual(original.parent.pin, legacy.parent.pin);
+  assert.deepEqual(JSON.parse(buffer).save.parent, emptyPin);
+  assert.ok(!buffer.includes(legacy.parent.pin.digest) && !buffer.includes(salt));
+  const lockedProjection = await page.evaluate(async ({ key, pinState }) => {
+    const { exportPlaySave } = await import('/family.js');
+    const saved = JSON.parse(localStorage.getItem(key));
+    Object.assign(saved.parent, pinState);
+    return JSON.parse(exportPlaySave(saved)).save.parent;
+  }, { key: FAMILY_SAVE_KEY, pinState: { failures: 4, retryAt: now + 60000, attempt: 'fixture-in-flight' } });
+  assert.deepEqual(lockedProjection, emptyPin);
   await context.close();
   await day();
   await page.clock.setSystemTime(original.wallFloor + 1000);
@@ -338,7 +371,8 @@ try {
   await button('发游戏会话并进入大厅').click();
   await flush();
   const transferred = await privateSave();
-  for (const field of ['rewards', 'parent', 'rounds']) assert.deepEqual(transferred[field], original[field]);
+  for (const field of ['rewards', 'rounds', 'score', 'wins', 'completed']) assert.deepEqual(transferred[field], original[field], field);
+  assert.deepEqual(transferred.parent, emptyPin);
   assert.deepEqual(transferred.dino.album, original.dino.album);
   assert.equal(transferred.dino.run.deadline, original.dino.run.deadline);
   assert.ok(transferred.protection.rounds.every(row => row.imported_play && row.mode === 'practice'));
@@ -350,7 +384,8 @@ try {
   await open('dino');
   await page.locator('#dino-cards button').nth(5).waitFor();
   assert.deepEqual(await privateRows(), beforeTransfer);
-  evidence.migration.transfer = { pin: true, rewards: true, board: true, album: true, dinoDeadline: true, observationRowsAdded: 0 };
+  evidence.migration.transfer = { pinKeptInOriginalBrowser: true, exportAndPrivatePinStateReset: true, activeLockProjectedOut: true,
+    rewardsAndRedemptions: true, board: true, album: true, dinoDeadline: true, observationRowsAdded: 0 };
   assert.deepEqual(errors, []);
   const directory = new URL(process.env.PRIVATE_CLOSEOUT_OUTPUT ?? '../output/evidence/closeout/', import.meta.url);
   await mkdir(directory, { recursive: true });

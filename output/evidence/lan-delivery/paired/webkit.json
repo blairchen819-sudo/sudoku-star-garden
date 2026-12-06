@@ -1,0 +1,401 @@
+{
+  "engine": "webkit",
+  "outageEvidence": "stopped listener only",
+  "zeroConsent": true,
+  "anonymousPublicIsolated": true,
+  "privateListenerStopped": true,
+  "allFiveStartedWithoutServerRounds": true,
+  "matchedEvents": 21,
+  "duplicateIds": [
+    "ui-56b55d2860843ca9d45eee2b45c4796e-1",
+    "ui-56b55d2860843ca9d45eee2b45c4796e-2",
+    "ui-56b55d2860843ca9d45eee2b45c4796e-3",
+    "ui-b7d171a29c6a4d2f5a641d911c60bbf3-1",
+    "ui-b7d171a29c6a4d2f5a641d911c60bbf3-2",
+    "ui-b7d171a29c6a4d2f5a641d911c60bbf3-3",
+    "ui-b7d171a29c6a4d2f5a641d911c60bbf3-4",
+    "ui-b7d171a29c6a4d2f5a641d911c60bbf3-5",
+    "ui-b7d171a29c6a4d2f5a641d911c60bbf3-6",
+    "ui-b7d171a29c6a4d2f5a641d911c60bbf3-7"
+  ],
+  "sameSaveAfterNewTabAndFullOffline": true,
+  "secondDetectiveAnswerQueued": true,
+  "sameDayLimitReached": true,
+  "openedOnNextShanghaiDayOffline": true,
+  "lostRoundId": "ui-56b55d2860843ca9d45eee2b45c4796e",
+  "wrongDayRejected": true,
+  "repeatedBindingSameGrant": true,
+  "mixedExpiry": {
+    "source": "server 409",
+    "expiredRound": "ui-f658ac6f30e3e4137720062bde80d81b",
+    "validRound": "ui-67a84b52f987ecb32f6f0f4447b6614c",
+    "validEvents": 4
+  },
+  "revoked": 403,
+  "deleted": 401,
+  "expired": 401,
+  "deviceRotation": {
+    "revokedDevice": 401,
+    "reuse": 409,
+    "otherDevice": 200
+  },
+  "games": {
+    "sudoku": {
+      "id": "ui-lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3",
+      "proof": [
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "sudoku-catalog",
+          "occurred_at_utc": "2026-12-05T15:50:02.140Z",
+          "event_type": "start",
+          "round_id": "ui-lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3",
+          "event_id": "ui-lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3-1",
+          "seq": 1,
+          "schema_version": 1
+        },
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "sudoku-catalog",
+          "occurred_at_utc": "2026-12-05T15:50:02.147Z",
+          "event_type": "present",
+          "item_id": "lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3",
+          "presentation_order": 1,
+          "round_id": "ui-lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3",
+          "event_id": "ui-lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3-2",
+          "seq": 2,
+          "schema_version": 1
+        },
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "sudoku-catalog",
+          "occurred_at_utc": "2026-12-05T15:50:02.222Z",
+          "event_type": "edit",
+          "item_id": "lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3",
+          "details": {
+            "cell": 1,
+            "digit": 1
+          },
+          "round_id": "ui-lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3",
+          "event_id": "ui-lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3-3",
+          "seq": 3,
+          "schema_version": 1
+        }
+      ]
+    },
+    "dino-ten": {
+      "id": "ui-dino-626b986c1bdaf8b51cee107800cb6441",
+      "proof": [
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "dino-v10",
+          "occurred_at_utc": "2026-12-05T15:50:02.348Z",
+          "event_type": "start",
+          "round_id": "ui-dino-626b986c1bdaf8b51cee107800cb6441",
+          "event_id": "ui-dino-626b986c1bdaf8b51cee107800cb6441-1",
+          "seq": 1,
+          "schema_version": 1
+        },
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "dino-v10",
+          "occurred_at_utc": "2026-12-05T15:50:02.349Z",
+          "event_type": "present",
+          "item_id": "t028",
+          "presentation_order": 1,
+          "details": {
+            "cards": [
+              2,
+              6,
+              1,
+              8,
+              9,
+              6
+            ],
+            "card_count": 2
+          },
+          "round_id": "ui-dino-626b986c1bdaf8b51cee107800cb6441",
+          "event_id": "ui-dino-626b986c1bdaf8b51cee107800cb6441-2",
+          "seq": 2,
+          "schema_version": 1
+        },
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "dino-v10",
+          "occurred_at_utc": "2026-12-05T15:50:02.469Z",
+          "event_type": "answer",
+          "item_id": "t028",
+          "presentation_order": 1,
+          "outcome": "correct",
+          "details": {
+            "cards": [
+              2,
+              6,
+              1,
+              8,
+              9,
+              6
+            ],
+            "card_count": 2,
+            "combination": [
+              2,
+              8
+            ],
+            "duplicate": false
+          },
+          "round_id": "ui-dino-626b986c1bdaf8b51cee107800cb6441",
+          "event_id": "ui-dino-626b986c1bdaf8b51cee107800cb6441-3",
+          "seq": 3,
+          "schema_version": 1
+        }
+      ]
+    },
+    "egg-delivery": {
+      "id": "ui-56b55d2860843ca9d45eee2b45c4796e",
+      "proof": [
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "egg-1",
+          "occurred_at_utc": "2026-12-05T15:50:02.642Z",
+          "condition": "practice-visible",
+          "difficulty": "low",
+          "item_id": "egg-36-35-34-44-45-46",
+          "presentation_order": 1,
+          "details": {
+            "route": "egg-36-35-34-44-45-46"
+          },
+          "event_type": "start",
+          "round_id": "ui-56b55d2860843ca9d45eee2b45c4796e",
+          "event_id": "ui-56b55d2860843ca9d45eee2b45c4796e-1",
+          "seq": 1,
+          "schema_version": 1
+        },
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "egg-1",
+          "occurred_at_utc": "2026-12-05T15:50:02.644Z",
+          "condition": "practice-visible",
+          "difficulty": "low",
+          "item_id": "egg-36-35-34-44-45-46",
+          "presentation_order": 1,
+          "event_type": "present",
+          "details": {
+            "route": "egg-36-35-34-44-45-46",
+            "route_length": 5,
+            "turns": 2,
+            "branches": 15
+          },
+          "round_id": "ui-56b55d2860843ca9d45eee2b45c4796e",
+          "event_id": "ui-56b55d2860843ca9d45eee2b45c4796e-2",
+          "seq": 2,
+          "schema_version": 1
+        },
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "egg-1",
+          "occurred_at_utc": "2026-12-05T15:50:02.699Z",
+          "condition": "practice-visible",
+          "difficulty": "low",
+          "item_id": "egg-36-35-34-44-45-46",
+          "presentation_order": 1,
+          "event_type": "step",
+          "outcome": "correct",
+          "response": {
+            "action": "select",
+            "choice": "up"
+          },
+          "details": {
+            "route": "egg-36-35-34-44-45-46",
+            "step": 1,
+            "expected_direction": "up",
+            "direction": "up",
+            "sequence_error": false
+          },
+          "round_id": "ui-56b55d2860843ca9d45eee2b45c4796e",
+          "event_id": "ui-56b55d2860843ca9d45eee2b45c4796e-3",
+          "seq": 3,
+          "schema_version": 1
+        }
+      ]
+    },
+    "insect-light": {
+      "id": "ui-bd5846c93df53075bb46d2ffc9585d3f",
+      "proof": [
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "insect-1",
+          "occurred_at_utc": "2026-12-05T15:50:02.900Z",
+          "condition": "practice-low-fixed",
+          "difficulty": "low",
+          "item_id": "insect-1000001111",
+          "presentation_order": 1,
+          "details": {},
+          "event_type": "start",
+          "round_id": "ui-bd5846c93df53075bb46d2ffc9585d3f",
+          "event_id": "ui-bd5846c93df53075bb46d2ffc9585d3f-1",
+          "seq": 1,
+          "schema_version": 1
+        },
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "insect-1",
+          "occurred_at_utc": "2026-12-05T15:50:02.903Z",
+          "condition": "practice-low-fixed",
+          "difficulty": "low",
+          "item_id": "insect-1000001111",
+          "presentation_order": 1,
+          "event_type": "present",
+          "details": {
+            "trial": 1,
+            "target": "go",
+            "presentation_ms": 1800,
+            "window_ms": 1800
+          },
+          "round_id": "ui-bd5846c93df53075bb46d2ffc9585d3f",
+          "event_id": "ui-bd5846c93df53075bb46d2ffc9585d3f-2",
+          "seq": 2,
+          "schema_version": 1
+        },
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "insect-1",
+          "occurred_at_utc": "2026-12-05T15:50:04.708Z",
+          "condition": "practice-low-fixed",
+          "difficulty": "low",
+          "item_id": "insect-1000001111",
+          "presentation_order": 1,
+          "event_type": "answer",
+          "outcome": "correct",
+          "response": {
+            "action": "tap"
+          },
+          "details": {
+            "trial": 1,
+            "target": "go",
+            "opportunity": true,
+            "clicked": true,
+            "presentation_ms": 1800,
+            "window_ms": 1800
+          },
+          "round_id": "ui-bd5846c93df53075bb46d2ffc9585d3f",
+          "event_id": "ui-bd5846c93df53075bb46d2ffc9585d3f-3",
+          "seq": 3,
+          "schema_version": 1
+        }
+      ]
+    },
+    "number-detective": {
+      "id": "ui-b7d171a29c6a4d2f5a641d911c60bbf3",
+      "proof": [
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "detective-1",
+          "occurred_at_utc": "2026-12-05T15:50:04.823Z",
+          "condition": "practice-low-fixed",
+          "difficulty": "low",
+          "item_id": "detective-10-quantity-1-1-7-10",
+          "presentation_order": 1,
+          "details": {},
+          "event_type": "start",
+          "round_id": "ui-b7d171a29c6a4d2f5a641d911c60bbf3",
+          "event_id": "ui-b7d171a29c6a4d2f5a641d911c60bbf3-1",
+          "seq": 1,
+          "schema_version": 1
+        },
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "detective-1",
+          "occurred_at_utc": "2026-12-05T15:50:04.825Z",
+          "condition": "practice-low-fixed",
+          "difficulty": "low",
+          "item_id": "detective-10-quantity-1-1-7-10",
+          "presentation_order": 1,
+          "event_type": "present",
+          "details": {
+            "kind": "quantity_match",
+            "min": 0,
+            "max": 10,
+            "distractors": [
+              10,
+              7
+            ],
+            "target": 1
+          },
+          "round_id": "ui-b7d171a29c6a4d2f5a641d911c60bbf3",
+          "event_id": "ui-b7d171a29c6a4d2f5a641d911c60bbf3-2",
+          "seq": 2,
+          "schema_version": 1
+        },
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "detective-1",
+          "occurred_at_utc": "2026-12-05T15:50:04.882Z",
+          "condition": "practice-low-fixed",
+          "difficulty": "low",
+          "item_id": "detective-10-quantity-1-1-7-10",
+          "presentation_order": 1,
+          "event_type": "answer",
+          "outcome": "correct",
+          "response": {
+            "action": "select",
+            "selection": 1
+          },
+          "details": {
+            "kind": "quantity_match",
+            "min": 0,
+            "max": 10,
+            "distractors": [
+              10,
+              7
+            ],
+            "target": 1,
+            "selection": 1
+          },
+          "round_id": "ui-b7d171a29c6a4d2f5a641d911c60bbf3",
+          "event_id": "ui-b7d171a29c6a4d2f5a641d911c60bbf3-3",
+          "seq": 3,
+          "schema_version": 1
+        },
+        {
+          "phase": "practice",
+          "category": "play",
+          "bank_version": "detective-1",
+          "occurred_at_utc": "2026-12-05T15:50:04.882Z",
+          "condition": "practice-low-fixed",
+          "difficulty": "low",
+          "item_id": "detective-10-comparison-smaller-0-2-3",
+          "presentation_order": 2,
+          "event_type": "present",
+          "details": {
+            "kind": "comparison",
+            "min": 0,
+            "max": 10,
+            "distractors": [
+              2,
+              3
+            ],
+            "target": 0
+          },
+          "round_id": "ui-b7d171a29c6a4d2f5a641d911c60bbf3",
+          "event_id": "ui-b7d171a29c6a4d2f5a641d911c60bbf3-4",
+          "seq": 4,
+          "schema_version": 1
+        }
+      ]
+    }
+  }
+}

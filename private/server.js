@@ -95,6 +95,10 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
   if (store.policy.accountSync && !tls && !originUrl) throw new Error('Account synchronization requires HTTPS');
   const peers = privateListener(host);
   const shell = offlineShell();
+  const portalTemplate = readFileSync(new URL('./portal.html', import.meta.url), 'utf8');
+  const portal = store.policy.production ? portalTemplate : portalTemplate
+    .replaceAll('>家长私库<', '>家长私库 · 本机合成<')
+    .replace('>删除档案<', '>删除合成档案<');
   const scheme = tls ? 'https://' : 'http://';
   const handle = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -134,7 +138,7 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
       }
       if (req.method === 'GET' && url.pathname === '/') {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.end(readFileSync(new URL('./portal.html', import.meta.url)));
+        res.end(portal);
         return;
       }
       if (req.method === 'GET' && Object.hasOwn(files, url.pathname)) {

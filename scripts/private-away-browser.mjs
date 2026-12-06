@@ -360,6 +360,12 @@ async function verify(engine) {
     await relogged(path + "/consent", "PUT", { enabled: true });
     const replacement = await relogged(path + "/paired-device", "POST", { device_secret: "a".repeat(64) });
     const paired = privateApi({ base, token: replacement.token });
+    const spare = await relogged(path + '/paired-device', 'POST', { device_secret: 'c'.repeat(64) });
+    await relogged(path + '/paired-device/' + spare.queue_scope, 'DELETE');
+    await assert.rejects(privateApi({ base, token: spare.token })('/game/check', 'POST'), { status: 401 });
+    await assert.rejects(relogged(path + '/paired-device', 'POST', { device_secret: spare.token }),
+      { status: 409, message: 'device_revoked' });
+    assert.equal((await paired('/game/check', 'POST')).authorized, true);
     dayOffset = 100 * 86400000;
     await assert.rejects(paired('/game/away-rounds', 'POST', fakeTicket), { status: 401 });
     const newParent = privateApi({ base, token: (await api('/login', 'POST', credentials)).token });
@@ -373,7 +379,8 @@ async function verify(engine) {
       sameDayLimitReached: true, openedOnNextShanghaiDayOffline: true, lostRoundId, wrongDayRejected: true, repeatedBindingSameGrant: true,
       mixedExpiry: { source: engine === "chromium" ? "legacy local deadline" : "server 409",
         expiredRound: late.round_id, validRound: newRoundId, validEvents: valid.length },
-      revoked: 403, deleted: 401, expired: 401, games: Object.fromEntries(games),
+      revoked: 403, deleted: 401, expired: 401, deviceRotation: { revokedDevice: 401, reuse: 409, otherDevice: 200 },
+      games: Object.fromEntries(games),
     }, null, 2) + '\n');
     console.log('PASS ' + engine);
   } catch (error) {

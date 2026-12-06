@@ -1,6 +1,6 @@
-# 多设备家庭档案
+# Supabase 多设备家庭档案候选
 
-公开游戏由 Sites 提供静态文件。同一网址的 `/family/` 是家长入口，`/play/` 是档案游戏。浏览器直连同一个 Supabase 项目的 Auth 和 `family` Edge Function。Supabase 内的函数完成授权、事务和校验。生产通路不需要独立 Node、家庭主机、反代或给设备安装根证书。`private/` 中的 Node HTTP 服务保留用于旧环境对照。两条通路共用事务规则、事件字典、静态游戏和浏览器队列代码。
+当前优先交付[家庭局域网 SQLite](home-private-lan.md)。本文记录此前的 Supabase 候选及其独立合成预览。该候选由 Sites 提供静态文件，`/family/` 是家长入口，`/play/` 是档案游戏。浏览器直连 Supabase Auth 和 `family` Edge Function，由函数完成授权、事务和校验。两个方案共用事务规则、事件字典、静态游戏和浏览器队列代码。
 
 家长密码登录使用 Supabase Auth。页面仅内存保存 access JWT，跳回家长页时重新登录。Auth 用户的 UUID 在私有 `family_direct.parent_accounts` 表映射至家庭。游戏页只接收 24 小时、绑定档案与同意版本的不透明授权，家长 JWT 不交给游戏页。权限校验和存档、额度、事件处理在数据库事务内执行。原始表位于非公开 schema，浏览器端只配置 publishable 或 anon key。
 

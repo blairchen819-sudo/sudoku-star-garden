@@ -56,7 +56,7 @@ PIN 仅在本机通过随机盐和 PBKDF2-HMAC-SHA-256（600,000 次迭代）验
 
 ## 验证
 
-家庭账号同步与五款游戏的合成 HTTPS 预览见[多设备家庭档案](docs/account-sync.md)。
+家庭账号同步、五款游戏的合成 HTTPS 验收以及正式配置见[家庭局域网 SQLite](docs/home-private-lan.md)。
 
 ```sh
 npm test
