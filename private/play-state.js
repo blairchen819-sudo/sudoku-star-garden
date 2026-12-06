@@ -54,7 +54,7 @@ function appended(previous, next, key, identity) {
 
 const redemptionKey = entry => entry.id || [entry.giftId, entry.at, entry.cost].join(':');
 
-export function playState({ get, run, clock, limits, profileFor, setLimit }) {
+export function playState({ get, run, clock, limits, profileFor, setLimit, commitSudoku }) {
   function rowFor(profile) {
     return get('SELECT revision, snapshot, import_hash FROM play_state WHERE profile_id = ?', profile);
   }
@@ -67,7 +67,7 @@ export function playState({ get, run, clock, limits, profileFor, setLimit }) {
     return { revision: row?.revision ?? 0, snapshot };
   });
 
-  const write = flow(function* (profile, body) {
+  const write = flow(function* (profile, body, session) {
     shape(body, {
       operation_id: id, revision: value => Number.isSafeInteger(value) && value >= 0,
       snapshot: value => Boolean(value && typeof value === 'object'),
@@ -97,7 +97,10 @@ export function playState({ get, run, clock, limits, profileFor, setLimit }) {
     const nextRounds = new Map(snapshot.protection.rounds.map(round => [round.round_id, round]));
     for (const round of nextRounds.values()) {
       const prev = priorRounds.get(round.round_id);
-      const trusted = yield get('SELECT * FROM play_rounds WHERE profile_id = ? AND round_id = ?', profile, onlineRoundId(round.round_id));
+      let trusted = yield get('SELECT * FROM play_rounds WHERE profile_id = ? AND round_id = ?', profile, onlineRoundId(round.round_id));
+      if (!trusted && !prev && round.game === 'sudoku' && commitSudoku) {
+        trusted = yield commitSudoku(session, round, prior, snapshot);
+      }
       requireThat(trusted?.game === round.game && Boolean(trusted.imported) === Boolean(round.imported_play),
         'unreserved_play_round', 409);
       requireThat(!prev?.end_reason || prev.end_reason === round.end_reason, 'round_already_ended', 409);

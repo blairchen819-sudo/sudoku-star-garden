@@ -14,6 +14,7 @@ const contentTypes = {
 };
 const files = { '/portal.js': './portal.js', '/game-link.js': './game-link.js',
   '/sudoku-observation.js': './sudoku-observation.js', '/account-sync.js': './account-sync.js' };
+const lanActions = new Set(['/client.js', '/events.js', '/portal.js', '/game-link.js']);
 const playPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const client = readFileSync(new URL('./client.js', import.meta.url));
 const eventContract = readFileSync(new URL('./events.js', import.meta.url));
@@ -87,15 +88,23 @@ export function privateListener(host = '127.0.0.1') {
   return peers;
 }
 
-export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } = {}) {
+export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin, lanParent } = {}) {
+  if (lanParent && (!tls || publicOrigin)) throw new Error('LAN parent requires direct HTTPS');
   const originUrl = publicOrigin && new URL(publicOrigin);
   if (originUrl && (originUrl.protocol !== 'https:' || originUrl.origin !== publicOrigin || host !== '127.0.0.1')) {
     throw new Error('Public HTTPS origin requires a loopback listener behind the HTTPS reverse proxy');
   }
   if (store.policy.accountSync && !tls && !originUrl) throw new Error('Account synchronization requires HTTPS');
   const peers = privateListener(host);
-  const shell = offlineShell();
-  const portalTemplate = readFileSync(new URL('./portal.html', import.meta.url), 'utf8');
+  const shell = lanParent ? null : offlineShell();
+  const selectedRoutes = lanParent ? routes.filter(([, pattern, role]) =>
+    role === 'parent' && !/game-session|account-session|paired-device/.test(pattern.source)) : routes;
+  const localPortal = readFileSync(new URL('./portal.html', import.meta.url), 'utf8');
+  const portalTemplate = lanParent ? localPortal
+    .replace(/  <p>家长同意后可配对[^\n]+\n  <a href="\/play\/">[^\n]+\n/, '')
+    .replace('<input name="username"', '<input type="email" name="username"')
+    .replace('<button>登录</button>', '<button disabled>登录</button>')
+    .replace('家长账号', '家长邮箱') : localPortal;
   const portal = store.policy.production ? portalTemplate : portalTemplate
     .replaceAll('>家长私库<', '>家长私库 · 本机合成<')
     .replace('>删除档案<', '>删除合成档案<');
@@ -110,7 +119,7 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
       const port = server.address().port;
       const authority = originUrl?.host ?? host + (port === (tls ? 443 : 80) ? '' : ':' + port);
       const origin = originUrl?.origin ?? scheme + authority;
-      const landing = store.policy.accountSync && req.method === 'GET' && req.url === '/' &&
+      const landing = !lanParent && store.policy.accountSync && req.method === 'GET' && req.url === '/' &&
         req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
       requireThat(req.socket.localAddress === host && isIPv4(req.socket.remoteAddress) &&
         peers.check(req.socket.remoteAddress) && req.headers.host === authority &&
@@ -119,12 +128,12 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
       host === '127.0.0.1' ? 'loopback_origin_required' : 'lan_origin_required', 403);
       const url = new URL(req.url, origin);
       requireThat(url.origin === origin, 'invalid_request_target');
-      if (req.method === 'GET' && url.pathname === '/play/offline-worker.js') {
+      if (req.method === 'GET' && shell && url.pathname === '/play/offline-worker.js') {
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
         res.end(shell.worker);
         return;
       }
-      if (req.method === 'GET' && shell.assets.has(url.pathname)) {
+      if (req.method === 'GET' && shell?.assets.has(url.pathname)) {
         const { type, data } = shell.assets.get(url.pathname);
         res.setHeader('Content-Type', type + '; charset=utf-8');
         res.setHeader('X-Private-Shell-Version', shell.version);
@@ -141,13 +150,13 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
         res.end(portal);
         return;
       }
-      if (req.method === 'GET' && Object.hasOwn(files, url.pathname)) {
+      if (req.method === 'GET' && Object.hasOwn(files, url.pathname) && (!lanParent || lanActions.has(url.pathname))) {
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
         res.end(readFileSync(new URL(files[url.pathname], import.meta.url)));
         return;
       }
       const asset = /^\/play\/((?:[\w-]+\/)*[\w.-]+\.(js|css|json|webp|mp3))$/.exec(url.pathname);
-      if (req.method === 'GET' && asset) {
+      if (req.method === 'GET' && asset && (!lanParent || playAssets.includes(asset[1]))) {
         const data = await new Promise((resolve, reject) => {
           readFile(new URL('../dist/' + asset[1], import.meta.url), (error, bytes) => {
             if (error?.code === 'ENOENT') resolve(null);
@@ -165,18 +174,31 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
         res.end(url.pathname === '/events.js' ? eventContract : client);
         return;
       }
-      for (const [method, pattern, role, handler] of routes) {
+      if (lanParent && req.method === 'POST' && url.pathname === '/api/login') {
+        res.end(JSON.stringify(await lanParent.login(await readBody(req, 8192))));
+        return;
+      }
+      const gameAccess = lanParent && /^\/api\/profiles\/([\w.-]+)\/game-access$/.exec(url.pathname);
+      if (gameAccess && ['GET', 'PUT'].includes(req.method)) {
+        const body = req.method === 'PUT' ? await readBody(req, 8192) : undefined;
+        res.end(JSON.stringify(await lanParent.withParent(req.headers.authorization,
+          session => lanParent.gameAccess(session, gameAccess[1], body))));
+        return;
+      }
+      for (const [method, pattern, role, handler] of selectedRoutes) {
         const match = pattern.exec(url.pathname);
         if (method !== req.method || !match) continue;
         const savePayload = url.pathname.endsWith('/play-import') || url.pathname === '/api/game/play-state';
         const body = ['POST', 'PUT'].includes(method) ? await readBody(req, savePayload ? 5_000_000 : 65536) : null;
-        await store.prune();
+        if (!lanParent) await store.prune();
         const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
         const access = store.policy.accountSync ? store.transaction : store.access;
-        const result = await access(flow(function* () {
-          const session = role ? yield store.auth(token, role) : null;
-          return yield handler(store, session, match[1], body, url.searchParams, match[2]);
-        }));
+        const work = session => handler(store, session, match[1], body, url.searchParams, match[2]);
+        const result = lanParent ? await lanParent.withParent(req.headers.authorization, work) :
+          await access(flow(function* () {
+            const session = role ? yield store.auth(token, role) : null;
+            return yield work(session);
+          }));
         if (match[2] === 'export') res.setHeader('Content-Disposition', 'attachment; filename="private-events.json"');
         res.end(JSON.stringify(result));
         return;

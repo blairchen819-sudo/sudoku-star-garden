@@ -1,0 +1,88 @@
+import { bearer } from './supabase-auth.js';
+import { RequestError, requireThat } from './events.js';
+import { routes } from './routes.js';
+
+const gameRoutes = routes.filter(([, pattern, role]) => role === 'game' && !pattern.source.includes('away-'));
+const grantPattern = /^[a-f0-9]{64}$/;
+
+async function readBody(request, max) {
+  if (!['POST', 'PUT'].includes(request.method) || !request.body) return null;
+  requireThat(request.headers.get('content-type')?.split(';')[0] === 'application/json', 'expected_json', 415);
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let raw = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel();
+      throw new RequestError(413, 'payload_too_large');
+    }
+    raw += decoder.decode(value, { stream: true });
+  }
+  try { return size ? JSON.parse(raw + decoder.decode()) : null; }
+  catch { throw new RequestError(400, 'invalid_json'); }
+}
+
+export function publicGame({ allowedOrigin, identity, usingStore, clockFor = _request => Date.now, testClock = false,
+  logError = _error => {} }) {
+  return async request => {
+    const headers = {
+      'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      'Access-Control-Allow-Origin': allowedOrigin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+      'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-sudoku-game-grant' +
+        (testClock ? ', x-sudoku-test-clock' : ''), Vary: 'Origin',
+    };
+    const reply = (value, status = 200) => Response.json(value, { status, headers });
+    try {
+      const url = new URL(request.url);
+      const path = url.pathname.replace(/^(?:\/functions\/v1)?\/family(?=\/)/, '');
+      const login = path === '/game/login' && ['POST', 'OPTIONS'].includes(request.method);
+      const route = gameRoutes.find(([method, pattern]) =>
+        (request.method === 'OPTIONS' || method === request.method) && pattern.test('/api' + path));
+      // Parent endpoints are absent even for preflight. Never authenticate or
+      // touch the data store for paths outside the public game route set.
+      requireThat(login || route, 'route_not_found', 404);
+      const origin = request.headers.get('origin');
+      requireThat(!origin || origin === allowedOrigin, 'origin_denied', 403);
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+      const clock = clockFor(request);
+      if (login) {
+        const user = await identity(bearer(request.headers.get('authorization')));
+        return reply(await usingStore(clock, async (store, sql) => {
+          const membership = await sql.get('SELECT profile_id, family_id FROM public_game_accounts WHERE user_id = ?', user);
+          requireThat(membership, 'game_account_not_authorized', 403);
+          const grant = await store.accountSession(membership, membership.profile_id);
+          await sql.run('INSERT INTO public_game_sessions (token_hash, user_id) VALUES (?, ?)', grant.queue_scope, user);
+          return grant;
+        }));
+      }
+      const grant = request.headers.get('x-sudoku-game-grant') ?? '';
+      requireThat(grantPattern.test(grant), 'unauthenticated', 401);
+      const [, pattern, , handler] = route;
+      const match = pattern.exec('/api' + path);
+      let body = await readBody(request, path === '/game/play-state' ? 5_000_000 : 65536);
+      return reply(await usingStore(clock, async (store, sql) => {
+        const session = await store.auth(grant, 'game');
+        const authorized = await sql.get(`SELECT 1 FROM public_game_sessions s
+          JOIN public_game_accounts a USING (user_id)
+          WHERE s.token_hash = ? AND a.profile_id = ? AND a.family_id = ?`,
+        session.token_hash, session.profile_id, session.family_id);
+        requireThat(session.account && authorized, 'session_revoked', 403);
+        if (path === '/game/play-state' && request.method === 'PUT') {
+          requireThat(body?.epoch === session.epoch, 'operation_epoch_mismatch', 409);
+          const { epoch, ...operation } = body;
+          body = operation;
+        }
+        return handler(store, session, match[1], body, url.searchParams, match[2]);
+      }));
+    } catch (error) {
+      if (error instanceof RequestError) return reply({ error: error.message }, error.status);
+      if (['55P03', '57014'].includes(error?.code)) return reply({ error: 'store_busy' }, 503);
+      logError(error);
+      return reply({ error: 'internal_error' }, 500);
+    }
+  };
+}

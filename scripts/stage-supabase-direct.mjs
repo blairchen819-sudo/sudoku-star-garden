@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { stageAccountSudoku } from './stage-sudoku-account.mjs';
 import { playAssets } from '../private/play-assets.js';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
 const generated = new URL('supabase/functions/_generated/', root);
-const site = new URL('output/supabase-direct/site/', root);
+const site = new URL('output/supabase-lan-parent/site/', root);
 const args = process.argv.slice(2);
-if (args.length && args[0] !== '--site') throw new Error('Usage: stage-supabase-direct.mjs [--site <public config JSON>]');
-if (args[0] === '--site' && args.length !== 2) throw new Error('Supply the path to the public config JSON');
+if (args.length && args[0] !== '--site') throw new Error('Usage: stage-supabase-direct.mjs [--site <public config JSON> [<static source directory>]]');
+if (args[0] === '--site' && ![2, 3].includes(args.length)) throw new Error('Supply the path to the public config JSON');
 
 async function copy(origin, path) {
   const dest = new URL(path, origin);
@@ -21,7 +23,7 @@ async function copy(origin, path) {
   await writeFile(dest, source);
 }
 
-for (const file of ['store-core.js', 'play-state.js', 'sql-flow.js', 'routes.js', 'events.js']) {
+for (const file of ['store-core.js', 'play-state.js', 'sql-flow.js', 'routes.js', 'events.js', 'hosted-store.js', 'edge-postgres.js', 'supabase-auth.js', 'public-game.js']) {
   await copy(generated, 'private/' + file);
 }
 for (const file of playAssets.filter(file => file.endsWith('.js'))) await copy(generated, 'dist/' + file);
@@ -29,50 +31,51 @@ for (const file of playAssets.filter(file => file.endsWith('.js'))) await copy(g
 if (args[0] === '--site') {
   const { url, key } = JSON.parse(await readFile(args[1], 'utf8'));
   const api = new URL(url);
-  const local = api.origin === 'https://127.0.0.1:54621';
+  const local = api.hostname === '127.0.0.1' && Boolean(api.port);
   if (api.protocol !== 'https:' || api.origin !== url || (!local && !/^[a-z\d-]+\.supabase\.co$/.test(api.hostname))) {
     throw new Error('Use the HTTPS project API origin');
   }
   const anonKey = typeof key === 'string' && key.split('.').length === 3 &&
     JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role === 'anon';
   if (!anonKey && !/^sb_publishable_[\w-]+$/.test(key ?? '')) throw new Error('Supply only a publishable or anon API key');
+  const dist = args[2] ? pathToFileURL(args[2].replace(/\/$/, '') + '/') : new URL('dist/', root);
+  const readDist = async file => readFile(new URL(file, dist), 'utf8');
   await mkdir(site, { recursive: true });
-  await cp(new URL('dist/', root), site, { recursive: true });
+  await cp(dist, site, { recursive: true });
   const play = new URL('play/', site);
-  const family = new URL('family/', site);
   await mkdir(play, { recursive: true });
-  await mkdir(family, { recursive: true });
 
-  const index = await read('dist/index.html');
+  const index = await readDist('index.html');
   const siteIndex = index.replace('<p id="public-offline-status"',
-    '<p class="lobby-note"><a href="/family/">家长家庭档案</a></p>\n    <p id="public-offline-status"');
+    '<p class="lobby-note"><a href="/play/">使用家庭玩法账号</a></p>\n    <p id="public-offline-status"');
   await writeFile(new URL('index.html', site), siteIndex);
+  const rootWorker = await readDist('games-common.js');
+  // Only the staged overlay changes this cache key. Keep the root URL fix and
+  // load the new root HTML when upgrading an already cached v12 installation.
+  if (!/cachePrefix \+ 'v[0-9]+:' \+ scope/.test(rootWorker)) throw new Error('Verify the public root cache version before staging');
+  await writeFile(new URL('games-common.js', site), rootWorker.replace(/cachePrefix \+ 'v([0-9]+):' \+ scope/,
+    (_, version) => "cachePrefix + 'v" + version + "-family-lan:' + scope"));
   const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; style-src \'self\'; img-src \'self\' data:; media-src \'self\'; worker-src \'self\'; connect-src ' +
     api.origin + '; base-uri \'none\'; form-action \'none\'; object-src \'none\'">';
   const playHtml = index.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy)
     .replace('./game.js', '/family-play.js')
-    .replace('<body>', '<body><p><a href="/family/">家长私库</a> <a id="paired-entry" href="/play/" hidden>设备入口</a> · <span id="private-status" role="status">正在检查游戏会话。</span></p><div id="private-shell" hidden inert>')
+    .replace('<body>', `<body><p><a href="/">公开游戏</a> · <button id="change-game-account" hidden>切换玩法账号</button>
+    <a id="paired-entry" href="/play/" hidden></a> · <span id="private-status" role="status">正在检查游戏会话。</span></p>
+    <form id="game-login" method="post" hidden>
+      <label>玩法邮箱 <input type="email" name="username" autocomplete="username" required></label>
+      <label>密码 <input type="password" name="password" autocomplete="current-password" required></label>
+      <button disabled>登录玩法账号</button>
+    </form><div id="private-shell" hidden inert>`)
     .replace('</body>', '</div></body>');
-  const portalHtml = (await read('private/portal.html'))
-    .replace('<title>', policy + '\n<meta name="referrer" content="no-referrer">\n<link rel="stylesheet" href="/style.css">\n<title>')
-    .replace(/  <p>家长同意后可配对[^\n]+\n  <a href="\/play\/">[^\n]+\n/, '')
-    .replace('<input name="username"', '<input type="email" name="username"')
-    .replace('<button>登录</button>', '<button disabled>登录</button>')
-    .replace('家长账号', '家长邮箱')
-    .replace('<h1>', '<a href="/">公开游戏</a>\n<h1>')
-    .replace('/portal.js', '/family-parent.js');
   const files = new Map([
     ['/play/', playHtml],
     ['/family-config.js', 'export default ' + JSON.stringify({ url, key }) + ';\n'],
-    ['/family-play.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./game-link.js');\n"],
-    ...await Promise.all(['client', 'events', 'game-link', 'account-sync', 'sudoku-observation']
+    ['/family-play.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./public-game-login.js');\n"],
+    ...await Promise.all(['client', 'events', 'game-link', 'account-sync', 'sudoku-observation', 'public-game-login']
       .map(async name => ['/' + name + '.js', await read('private/' + name + '.js')])),
-    ...await Promise.all(playAssets.map(async file => ['/play/' + file, await read('dist/' + file)])),
+    ...await Promise.all(playAssets.map(async file => ['/play/' + file, file === 'game.js' ? stageAccountSudoku(await readDist(file)) : await readDist(file)])),
   ]);
-  await writeFile(new URL('index.html', family), portalHtml);
-  await writeFile(new URL('portal.js', site), await read('private/portal.js'));
-  await writeFile(new URL('family-parent.js', site), "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\ntry { await import('./portal.js'); } catch { document.querySelector('#status').textContent = '暂时无法连接家庭档案，请检查网络后刷新。'; }\n");
-  await cp(new URL('dist/media/', root), new URL('media/', play), { recursive: true });
+  await cp(new URL('media/', dist), new URL('media/', play), { recursive: true });
   const hash = createHash('sha256');
   for (const [path, raw] of files) {
     hash.update(path).update('\0').update(raw).update('\0');

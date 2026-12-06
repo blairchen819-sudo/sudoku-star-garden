@@ -62,6 +62,8 @@ picker.setAttribute('aria-label', '切换家庭档案');
 $('profile').before(picker);
 picker.hidden = !policy.accountSync;
 let profiles = [];
+const accessControls = document.createElement('section');
+$('launch').after(accessControls);
 const playSettings = document.createElement('section');
 $('limits').after(playSettings);
 
@@ -179,11 +181,35 @@ function showProfile() {
     $('pair').disabled = !policy.collectionEnabled || !profile.consent;
     $('launch').disabled = !policy.accountSync && $('pair').disabled;
   }
-  if (directFamily()) $('pair').hidden = true;
+  if (directFamily() || policy.lanParent) $('pair').hidden = true;
+  $('launch').hidden = Boolean(policy.lanParent);
+  accessControls.hidden = !profile || !policy.lanParent;
+  if (policy.lanParent) {
+    $('consent').hidden = !policy.collectionEnabled;
+    $('revoke').hidden = !profile?.consent;
+  }
   filters.hidden = $('limits').hidden = importLabel.hidden = !profile;
   playSettings.hidden = !profile || !policy.accountSync;
 }
 if (policy.accountSync) $('launch').textContent = '进入家庭游戏';
+
+async function showGameAccess() {
+  accessControls.replaceChildren();
+  if (!profile) return;
+  const state = await parent(path() + '/game-access');
+  const label = document.createElement('p');
+  label.textContent = state.assigned ? (state.enabled ? '家庭玩法账号同步已开启' : '家庭玩法账号同步已关闭') : '此档案尚未绑定玩法账号';
+  accessControls.append(label);
+  if (state.assigned) {
+    const toggle = document.createElement('button');
+    toggle.textContent = state.enabled ? '关闭账号同步' : '授权此玩法账号同步';
+    toggle.onclick = run(async () => {
+      await parent(path() + '/game-access', 'PUT', { enabled: !state.enabled });
+      await showGameAccess();
+    });
+    accessControls.append(toggle);
+  }
+}
 
 async function selectProfile(id) {
   profile = profiles.find(profile => profile.id === id);
@@ -197,7 +223,8 @@ async function selectProfile(id) {
     showLimits(await parent(path() + '/limits'));
     if (policy.accountSync) showPlaySettings(await parent(path() + '/play-state'));
   }
-  if (!directFamily()) await showDevices();
+  if (policy.lanParent) await showGameAccess();
+  else if (!directFamily()) await showDevices();
 }
 picker.onchange = run(() => selectProfile(picker.value));
 $('login').onsubmit = run(async () => {
@@ -226,7 +253,8 @@ for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
     }
     profile.consent = enabled;
     showProfile();
-    if (!directFamily()) await showDevices();
+    if (policy.lanParent) await showGameAccess();
+    else if (!directFamily()) await showDevices();
   });
 }
 $('launch').onclick = run(async () => {

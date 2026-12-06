@@ -42,7 +42,7 @@ export function privateApi({ base = '', token, fetcher = globalThis.fetch, timeo
       // A browser may reject fetch or JSON parsing with a generic abort error.
       throw signal.reason ?? error;
     }
-    if (!result.ok) throw new PrivateStoreError(result.status, directLogin ? '家长登录失败，请核对账号和密码。' : payload.error);
+    if (!result.ok) throw new PrivateStoreError(result.status, directLogin ? '登录失败，请核对账号和密码。' : payload.error);
     if (directLogin) return { token: payload.access_token };
     return payload;
   };
