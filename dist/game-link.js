@@ -210,7 +210,7 @@ async function launch(status) {
       if (grant.account) {
         for (const id of new Set(events.map(event => event.round_id))) {
           try {
-            const attached = await request('/game/rounds/' + id + '/attach', 'POST');
+            const attached = await request('/game/rounds/' + id + '/attach', 'POST', {});
             if (attached.collect === false) discardRound(id);
           } catch (error) {
             if (error.status !== 404) throw error;
@@ -450,7 +450,7 @@ async function launch(status) {
     if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id)).map(async row => {
       try {
         const roundId = 'ui-' + row.round_id.replaceAll(':', '-');
-        const result = await request('/game/rounds/' + roundId + '/attach', 'POST');
+        const result = await request('/game/rounds/' + roundId + '/attach', 'POST', {});
         remember(row.round_id, result, { plan: row.plan ?? row.observation_plan, item: row.item_ids?.[0] ?? row.observation_plan?.item,
           bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : 'dino-v10' });
       } catch (error) {
