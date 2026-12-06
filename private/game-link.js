@@ -1,5 +1,5 @@
 import { dayMs, shanghaiDate } from './events.js';
-import { createGameQueue, localGrantClosed, privateApi, profilePrefix } from './client.js';
+import { clearProfileQueues, createGameQueue, directFamily, localGrantClosed, privateApi, profilePrefix } from './client.js';
 
 const eventTypes = {
   item_presented: 'present', preview_started: 'preview', preview_hidden: 'hide',
@@ -202,6 +202,11 @@ async function launch(status) {
     if ([401, 403].includes(error.status)) {
       queue.discard();
       clearGameGrant(grant);
+      if (grant.account && error.message === 'session_revoked') {
+        clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch + 1 });
+        status.textContent = '会话已撤回，旧待送改动已丢弃。请返回家长私库。';
+        return;
+      }
     }
     if (!networkFailed(error) || !grantStorage.getItem(pauseKey)) {
       status.textContent = '无法确认游戏会话。请联网后刷新，或向家长重新申请。';
@@ -240,7 +245,7 @@ async function launch(status) {
     queue.discard();
     clearGameGrant(grant);
     shell.hidden = shell.inert = true;
-    status.textContent = '会话已失效，请返回家长私库。';
+    status.textContent = grant.account ? '会话已失效，旧待送改动已丢弃。请返回家长私库。' : '会话已失效，请返回家长私库。';
   }
   let readingLimits;
   let quotaVersion = 0;
@@ -289,7 +294,8 @@ async function launch(status) {
   async function flush() {
     if (closed()) { revoke(); return; }
     try {
-      const result = grant.account && !grant.collect ? { revoked: false } : await queue.flush();
+      const skipQueue = grant.account && (!grant.collect || (directFamily() && !queue.pending()));
+      const result = skipQueue ? { revoked: false } : await queue.flush();
       if (result.revoked) {
         revoke();
         return;
@@ -390,7 +396,10 @@ async function launch(status) {
     if (!navigator.locks) throw new Error('当前浏览器无法安全同步档案。');
     const { createAccountSync } = await import('/account-sync.js');
     accountSync = createAccountSync({ request, grant, key: stableSaveKey, beforeAdopt: attachSaved,
-      changed: () => window.dispatchEvent(new Event('family-sync')) });
+      changed: () => {
+        if (accountSync.notice()) status.textContent = accountSync.notice();
+        window.dispatchEvent(new Event('family-sync'));
+      } });
     if (!offline) {
       await accountSync.sync();
       await attachSaved(JSON.parse(accountSync.storage.getItem(stableSaveKey)));
@@ -554,7 +563,9 @@ async function launch(status) {
     document.querySelector('#new-game-mode option[value="observation"]')?.remove();
     document.querySelector('#dino-variant option[value="observation"]')?.remove();
   }
-  setInterval(flush, 5000);
+  setInterval(() => {
+    if (!directFamily() || !document.hidden) void flush();
+  }, directFamily() ? 30_000 : 5000);
   void flush();
   try {
     await import('/play/game.js');

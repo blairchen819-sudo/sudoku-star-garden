@@ -1,0 +1,556 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chromium, webkit } from 'playwright';
+import { solutions } from '../dist/dino.js';
+import { monthlyProgress } from '../dist/rewards.js';
+import { apiOrigin, siteOrigin, localDatabase, localFetch, localStatus } from './supabase-direct-local.mjs';
+
+const evidence = 'output/evidence/supabase-direct/';
+const oldRevision = '2af9e285393fc36d6d34b65a676637ef4beb7fc0';
+const [, , engine] = process.argv;
+const engines = { chromium, webkit };
+assert.ok(Object.hasOwn(engines, engine), 'Choose chromium or webkit');
+await mkdir(evidence, { recursive: true });
+const storage = localStatus();
+const { ANON_KEY: key, SERVICE_ROLE_KEY: adminKey } = storage;
+const dayOne = Date.parse('2026-12-05T14:00:00Z');
+const dayMs = 86400000;
+let shanghaiTime = dayOne;
+const realStart = Date.now();
+const clock = () => shanghaiTime + Date.now() - realStart;
+const clockHeader = () => new Date(clock()).toISOString();
+const transport = await localFetch('/functions/v1/family/policy', { key });
+assert.equal(transport.status, 200);
+assert.equal(transport.body.collectionEnabled, false);
+assert.match(transport.tls, /^TLS/);
+
+async function user(profiles) {
+  const username = 'synthetic-' + randomUUID() + '@example.test';
+  const password = randomBytes(20).toString('hex');
+  const reply = await localFetch('/auth/v1/admin/users', { key: adminKey, token: adminKey, method: 'POST',
+    data: { email: username, password, email_confirm: true } });
+  assert.equal(reply.status, 200);
+  const family = randomUUID();
+  const ids = Array.from({ length: profiles }, randomUUID).sort();
+  if (ids.length) await localDatabase(storage, false, async db => {
+    await db.query("INSERT INTO family_direct.families VALUES ($1, $1, '', '')", [family]);
+    await db.query('INSERT INTO family_direct.parent_accounts VALUES ($1, $2)', [reply.body.id, family]);
+    for (const id of ids) await db.query('INSERT INTO family_direct.profiles (id,family_id) VALUES ($1,$2)', [id, family]);
+  });
+  return { username, password, ids };
+}
+const primary = await user(2);
+const foreign = await user(1);
+const unmapped = await user(0);
+async function jwt(credentials) {
+  const result = await localFetch('/auth/v1/token?grant_type=password', {
+    key, method: 'POST', data: { email: credentials.username, password: credentials.password },
+  });
+  assert.equal(result.status, 200);
+  return result.body.access_token;
+}
+const parent = await jwt(primary);
+const outsider = await jwt(foreign);
+const noFamily = await jwt(unmapped);
+const [profile, alt] = primary.ids;
+const path = '/profiles/' + profile;
+const query = path + '/events?from=2026-12-05&to=2026-12-06&limit=200';
+const api = (path, method = 'GET', data, token) => {
+  const game = token && /^[a-f0-9]{64}$/.test(token);
+  return localFetch('/functions/v1/family' + path, {
+    key, token: game ? undefined : token, method, data,
+    headers: { 'x-sudoku-test-clock': clockHeader(), ...(game && { 'x-sudoku-game-grant': token }) },
+  });
+};
+const summary = { engine, tls: transport.tls, defaultCollectionDisabled: true, oldRevision };
+const network = [];
+const browser = await engines[engine].launch({ headless: true });
+try {
+  const [one, two, other, guest] = await Promise.all(Array.from({ length: 4 }, () =>
+    browser.newContext({ acceptDownloads: true, ignoreHTTPSErrors: true })));
+  const [a, b, c, publicPage] = await Promise.all([one, two, other, guest].map(context => context.newPage()));
+  for (const [index, page] of [a, b, c, publicPage].entries()) {
+    page.setDefaultTimeout(20000);
+    await page.clock.install({ time: clock() });
+    await page.addInitScript(apiOrigin => {
+      const fetcher = window.fetch;
+      window.fetch = async (url, options) => {
+        if (String(url).startsWith(apiOrigin + '/functions/v1/family')) {
+          const headers = new Headers(options?.headers);
+          headers.set('x-sudoku-test-clock', new Date().toISOString());
+          const response = await fetcher(url, { ...options, headers });
+          const fault = window.sudokuReceiptFault;
+          if (fault && String(url).endsWith('/game/play-state') && options?.method === 'PUT' &&
+              JSON.parse(options.body).operation_id === fault.operationId) {
+            fault.receipts.push({ status: response.status, duplicate: (await response.clone().json()).duplicate });
+            if (fault.receipts.length === 1) throw new TypeError('Synthetic loss of save receipt');
+          }
+          return response;
+        }
+        return fetcher(url, options);
+      };
+    }, apiOrigin);
+    page.on('request', request => {
+      const { origin, pathname } = new URL(request.url());
+      if (!['http:', 'https:'].includes(new URL(request.url()).protocol)) return;
+      const type = request.resourceType();
+      const entry = { session: index + 1, origin, path: pathname, method: request.method(), type };
+      network.push(entry);
+      void request.response().then(async response => {
+        if (!response) return;
+        entry.status = response.status();
+        if (entry.origin === apiOrigin && entry.status >= 400) {
+          const error = (await response.json()).error;
+          if (/^[a-z_]+$/.test(error ?? '')) entry.error = error;
+        }
+      }).catch(() => {});
+    });
+  }
+  const button = (page, name) => page.getByRole('button', { name, exact: true });
+  const state = page => page.evaluate(() => JSON.parse(syntheticGame.storage.getItem()));
+  const grant = page => page.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant')));
+  const accountStatus = page => page.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+  const open = (page, name) => page.locator('#lobby a[href="#' + name + '"]').click();
+  const back = page => page.locator('#choose-lobby').click();
+  const start = page => page.locator('#new-game-options button').click();
+  const play = page => page.locator('#new-game-play');
+  const sync = page => page.evaluate(() => syntheticGame.sync());
+  const picker = page => page.getByRole('combobox', { name: '切换家庭档案' });
+  const idlePortal = page => page.locator('#parent:not([aria-busy])').waitFor();
+  const optionsFor = page => picker(page).locator('option').evaluateAll(items => items.map(item => item.value));
+  async function login(page, credentials, goto = true) {
+    if (goto) await page.goto(siteOrigin + '/family/', { waitUntil: 'domcontentloaded' });
+    await page.locator('[name=username]').fill(credentials.username);
+    await page.locator('[name=password]').fill(credentials.password);
+    await button(page, '登录').click();
+    await idlePortal(page);
+  }
+  async function enter(page) {
+    await idlePortal(page);
+    await button(page, '进入家庭游戏').click();
+    await page.locator('#private-shell').waitFor();
+    await accountStatus(page);
+  }
+  function waitSave(page, game, condition) {
+    return page.waitForFunction(({ game, condition }) => {
+      const snapshot = JSON.parse(syntheticGame.storage.getItem());
+      const round = snapshot.protection.rounds.findLast(row => row.game === game);
+      return round && (condition === 'end' ? round.end_reason === 'completed' : Boolean(round.snapshot));
+    }, { game, condition });
+  }
+  async function upload(page, raw, message) {
+    await page.locator('input[type=file]').setInputFiles({ name: 'synthetic-old.json', mimeType: 'application/json', buffer: raw });
+    await page.locator('#status').getByText(message, { exact: true }).waitFor();
+    await idlePortal(page);
+  }
+  async function download(page, name) {
+    const [file] = await Promise.all([page.waitForEvent('download'), button(page, name).click()]);
+    return readFile(await file.path());
+  }
+
+  // Load the prior published bundle on the same isolated origin, as an in-place
+  // static update would. Fixture setup injects rewards; migration uses the UI.
+  await publicPage.route(siteOrigin + '/_old/**', async route => {
+    const { pathname } = new URL(route.request().url());
+    const name = pathname.slice('/_old/'.length) || 'index.html';
+    if (!/^[\w./-]+$/.test(name)) return route.abort();
+    try {
+      const bytes = execFileSync('git', ['show', oldRevision + ':dist/' + name],
+        { maxBuffer: 10_000_000, stdio: ['ignore', 'pipe', 'ignore'] });
+      const type = name.endsWith('.js') ? 'text/javascript' : name.endsWith('.css') ? 'text/css' : 'text/html';
+      await route.fulfill({ body: bytes, contentType: type });
+    } catch { await route.fulfill({ status: 404 }); }
+  });
+  await publicPage.goto(siteOrigin + '/_old/');
+  await publicPage.locator('#board .cell:not(.fixed)').first().click();
+  await publicPage.locator('#keypad button').first().click();
+  await publicPage.evaluate(async () => {
+    const { applyDraw } = await import('/_old/dino-album.js');
+    const { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } = await import('/_old/rewards.js');
+    const save = JSON.parse(localStorage.getItem('sudoku-star-garden-v6'));
+    const at = Date.now();
+    save.score = 63;
+    save.parent.pin = { salt: 'synthetic-old-salt', digest: 'a'.repeat(64) };
+    save.dino.settings.seconds = 91;
+    save.dino.usage = { day: '2026-12-05', questions: 10, starts: 2, completes: 1 };
+    save.dino.album = applyDraw(save.dino.album, 'published-synthetic-draw', 2, [0, 0]).album;
+    recordCompletion(save.rewards, 'published-synthetic-earn', 900, at, 'sudoku');
+    for (const name of ['旧站合成兑换', '合成新礼物']) setGift(save.rewards, null, name, 100);
+    redeemGift(save.rewards, redemptionOffer(monthlyProgress(save.rewards, at), save.rewards.gifts[0]), at, 'published-redeem');
+    localStorage.setItem('sudoku-star-garden-v6', JSON.stringify(save));
+  });
+  await publicPage.goto(siteOrigin);
+  await button(publicPage, '每日限额').click();
+  const packet = await download(publicPage, '导出普通玩法存档');
+  assert.equal(JSON.parse(packet).save.parent.pin, null);
+  assert.equal(await publicPage.evaluate(() => typeof globalThis.syntheticGame), 'undefined');
+  const publicCalls = network.filter(row => row.session === 4 && row.origin === apiOrigin);
+  assert.equal(publicCalls.length, 0);
+  const anonymous = await Promise.all([
+    api('/game/play-state'), api('/game/play-state', 'PUT', {}), api(path + '/play-state'),
+  ]);
+  assert.deepEqual(anonymous.map(result => result.status), [401, 401, 401]);
+  assert.equal((await api('/profiles', 'GET', undefined, noFamily)).status, 403);
+  const apiTableChecks = [];
+  for (const token of [key, parent]) for (const method of ['GET', 'POST']) {
+    const result = await localFetch('/rest/v1/play_state?select=revision', {
+      key, token, method, data: method === 'POST' ? {} : undefined,
+      headers: { 'Accept-Profile': 'family_direct', 'Content-Profile': 'family_direct' },
+    });
+    assert.equal(result.status, 406);
+    apiTableChecks.push({ method, status: result.status, role: token === key ? 'anon' : 'authenticated' });
+  }
+  assert.equal((await api(path + '/account-session', 'POST', {}, outsider)).status, 404);
+  assert.equal((await api(path + '/play-state', 'GET', undefined, outsider)).status, 404);
+  assert.equal((await api(path, 'DELETE', undefined, outsider)).status, 404);
+  await publicPage.locator('#limits-dialog button', { hasText: '关闭' }).click();
+  await publicPage.getByRole('link', { name: '家长家庭档案' }).click();
+  await publicPage.locator('#login').waitFor();
+  await Promise.all([login(a, primary), login(b, primary), login(c, foreign)]);
+  assert.deepEqual(await optionsFor(a), primary.ids);
+  assert.deepEqual(await optionsFor(b), primary.ids);
+  assert.deepEqual(await optionsFor(c), foreign.ids);
+  await upload(a, packet, '普通玩法存档已迁入家庭档案。');
+  await upload(a, packet, '此存档已迁入。');
+  const competing = JSON.parse(packet);
+  competing.save.score++;
+  await upload(a, Buffer.from(JSON.stringify(competing)), '此档案已有进度，无法覆盖或合并。');
+  assert.equal((await api(path + '/play-state', 'GET', undefined, parent)).body.revision, 1);
+  await Promise.all([enter(a), enter(b)]);
+  assert.equal((await grant(a)).collect, false);
+  assert.notEqual((await grant(a)).token, (await grant(b)).token);
+  const imported = await state(b);
+  assert.equal(imported.score, 63);
+  assert.equal(imported.dino.settings.seconds, 91);
+  assert.equal(monthlyProgress(imported.rewards, clock()).available, 800);
+  assert.equal(Object.keys(imported.dino.album.counts).length, 1);
+  assert.equal(imported.protection.rounds.filter(row => row.game === 'dino-ten').length, 2);
+  assert.ok(Object.values(imported.rounds).some(round => round?.undo.length > 0));
+  const game = (await grant(b)).token;
+  assert.equal((await api('/game/limits', 'GET', undefined, game)).body.games['dino-ten'].remaining.total, 1);
+  for (const [endpoint, method, data] of [[query], ['/profiles'], [path + '/play-state'], [path + '/export?from=2026-12-05&to=2026-12-06'],
+    [path + '/consent', 'PUT', { enabled: true }], [path, 'DELETE']]) {
+    assert.equal((await api(endpoint, method, data, game)).status, 403);
+  }
+  assert.equal((await api('/game/play-state', 'GET', undefined, parent)).status, 403);
+  await open(b, 'sudoku');
+  await b.locator('#board .cell:not(.fixed)').first().waitFor();
+  assert.equal((await api(query, 'GET', undefined, parent)).body.events.length, 0);
+  Object.assign(summary, { independentContexts: 4, anonymous: [401, 401, 401], gameParentRoutes: 403,
+    unmappedParent: 403, foreignFamily: 404, apiTableChecks, migrated: { score: 63, balance: 800,
+      retainedRedemptions: 1, albumSpecies: 1, dinoSeconds: 91, dinoStartsRemaining: 1, resumedSudoku: true,
+      repeatRevision: 1, competingImportShown: true, pinExcluded: true } });
+
+  async function playDay(page, { finishSudoku = false } = {}) {
+    await open(page, 'sudoku');
+    const begin = page.locator('#sudoku-start');
+    await begin.or(page.locator('#board')).filter({ visible: true }).waitFor();
+    if (await begin.isVisible()) await begin.click();
+    const blank = page.locator('#board .cell:not(.fixed)');
+    try { await blank.first().waitFor(); }
+    catch (error) {
+      console.error('Sudoku start', await page.locator('#status').innerText(), await page.locator('#private-status').innerText(),
+        'start button', await begin.isVisible(), await begin.isDisabled());
+      throw error;
+    }
+    const board = await page.evaluate(async () => {
+      const { puzzleForRound } = await import('/play/progress.js');
+      const family = JSON.parse(syntheticGame.storage.getItem());
+      const puzzle = puzzleForRound(family.level, family.rounds[family.level]);
+      return puzzle.clues.flatMap((clue, index) => clue ? [] : [puzzle.solution[index]]);
+    });
+    for (const [index, digit] of (finishSudoku ? board : board.slice(0, 1)).entries()) {
+      await blank.nth(index).click();
+      await button(page, String(digit)).click();
+    }
+    if (finishSudoku) await waitSave(page, 'sudoku', 'end');
+    assert.ok(await sync(page));
+    await back(page);
+    await open(page, 'dino');
+    await page.locator('#dino-two').click();
+    await page.locator('#dino-submit').waitFor();
+    const run = (await state(page)).dino.run;
+    const cards = run.questions[0].cards;
+    const picks = [];
+    for (const value of [...solutions(cards, run.count)][0].split('+').map(Number)) {
+      const index = cards.findIndex((card, i) => card === value && !picks.includes(i));
+      picks.push(index);
+      await button(page, value + '，第 ' + (index + 1) + ' 张牌').click();
+    }
+    await page.locator('#dino-submit').click();
+    await back(page);
+    await open(page, 'egg-delivery');
+    await start(page);
+    await play(page).getByRole('button', { name: '↑ 向上' }).waitFor();
+    const egg = (await state(page)).protection.rounds.findLast(row => row.game === 'egg-delivery');
+    const direction = { up: '↑ 向上', right: '→ 向右', down: '↓ 向下', left: '← 向左' };
+    for (const step of egg.plan.route.steps) await button(page, direction[step]).click();
+    await waitSave(page, 'egg-delivery', 'end');
+    assert.ok(await sync(page));
+    await back(page);
+    await open(page, 'insect-light');
+    await start(page);
+    await button(page, '点昆虫').click();
+    await button(page, '我会等一等').click();
+    await button(page, '开始正式一局').click();
+    await play(page).locator('[data-signal="go"]').waitFor();
+    await button(page, '点昆虫').click();
+    await back(page);
+    await open(page, 'number-detective');
+    await start(page);
+    await play(page).locator('h3').waitFor();
+    const detective = (await state(page)).protection.rounds.findLast(row => row.game === 'number-detective');
+    await button(page, String(detective.plan.questions[0].answer)).click();
+    await waitSave(page, 'number-detective', 'active');
+    assert.ok(await sync(page));
+    return detective;
+  }
+
+  // Quota race and profile picker operate under real family grants.
+  const altPath = '/profiles/' + alt;
+  const altGrants = await Promise.all(Array.from({ length: 2 }, () => api(altPath + '/account-session', 'POST', {}, parent)));
+  assert.equal((await api(altPath + '/limits/sudoku', 'PUT', { daily_limit: 1, observation_limit: 0, paused: false }, parent)).status, 200);
+  const tickets = ['race-a', 'race-b'].map(round_id => ({ round_id, game: 'sudoku', mode: 'play' }));
+  const races = await Promise.all(tickets.map((ticket, index) => api('/game/rounds', 'POST', ticket, altGrants[index].body.token)));
+  assert.deepEqual(races.map(row => row.status).sort(), [200, 409]);
+  const winner = races.findIndex(row => row.status === 200);
+  assert.equal((await api('/game/rounds', 'POST', tickets[winner], altGrants[1 - winner].body.token)).body.resumed, true);
+  await login(a, primary);
+  await picker(a).selectOption(alt);
+  await enter(a);
+  assert.equal((await grant(a)).profile, alt);
+  assert.equal((await state(a)).score, 0);
+  await login(a, primary);
+  await picker(a).selectOption(profile);
+  await idlePortal(a);
+  await button(a, '同意采集').click();
+  await a.locator('#profile').getByText(/已同意/).waitFor();
+  await enter(a);
+  await login(b, primary);
+  await enter(b);
+  assert.equal((await grant(a)).collect, true);
+
+  await open(a, 'sudoku');
+  await a.locator('#modes button', { hasText: '6×6' }).click();
+  await a.locator('#sudoku-start').waitFor();
+  await back(a);
+  const detective = await playDay(a, { finishSudoku: true });
+  const earned = await state(a);
+  assert.ok(earned.score > 63);
+  await back(a);
+  assert.ok(await sync(a));
+  await sync(b);
+  assert.equal((await state(b)).score, earned.score);
+  assert.equal(monthlyProgress((await state(b)).rewards, clock()).available, monthlyProgress(earned.rewards, clock()).available);
+  await open(b, 'number-detective');
+  await b.locator('#new-game-notice').getByText('已继续上一局。', { exact: true }).waitFor();
+  assert.equal((await state(b)).protection.rounds.findLast(row => row.game === 'number-detective').round_id, detective.round_id);
+
+  const outbox = page => page.evaluate(() => Object.keys(localStorage)
+    .filter(key => key.startsWith('synthetic-profile:') && key.includes(':account:'))
+    .map(key => JSON.parse(localStorage.getItem(key))).find(record => record.pending)?.pending);
+  async function waitPending(page) {
+    await page.waitForFunction(() => Object.keys(localStorage)
+      .filter(key => key.startsWith('synthetic-profile:') && key.includes(':account:'))
+      .some(key => JSON.parse(localStorage.getItem(key))?.pending));
+    return outbox(page);
+  }
+  const operationCount = operation => localDatabase(storage, true, async db => +(await db.query(
+    'SELECT count(*) FROM family_direct.play_operations WHERE profile_id = $1 AND operation_id = $2', [profile, operation]
+  )).rows[0].count);
+
+  // Offline change is frozen in the browser, then the first server receipt is
+  // dropped. A second browser request must use the original operation ID.
+  assert.ok(await sync(b));
+  const offlineAnswer = button(b, String(detective.plan.questions[1].answer));
+  await offlineAnswer.waitFor();
+  await two.setOffline(true);
+  await offlineAnswer.click();
+  const pending = await waitPending(b);
+  assert.equal(await operationCount(pending.operation_id), 0);
+  await b.evaluate(operationId => { window.sudokuReceiptFault = { operationId, receipts: [] }; }, pending.operation_id);
+  await two.setOffline(false);
+  await b.evaluate(() => dispatchEvent(new Event('online')));
+  await b.waitForFunction(() => window.sudokuReceiptFault.receipts.length >= 1);
+  assert.equal(await operationCount(pending.operation_id), 1);
+  await b.evaluate(() => dispatchEvent(new Event('online')));
+  await sync(b).catch(() => {});
+  await b.waitForFunction(() => window.sudokuReceiptFault.receipts.length >= 2);
+  await accountStatus(b);
+  const receipts = await b.evaluate(() => window.sudokuReceiptFault.receipts);
+  assert.deepEqual(receipts, [{ status: 200, duplicate: false }, { status: 200, duplicate: true }]);
+  assert.equal(await operationCount(pending.operation_id), 1);
+  await sync(a);
+  assert.equal((await state(a)).protection.rounds.findLast(row => row.game === 'number-detective').snapshot.index, 2);
+  summary.offlineOperation = { operationId: pending.operation_id, requests: receipts.length, databaseRows: 1 };
+
+  // A completes a real edit while B branches from the same revision offline.
+  // On reconnection the remote winner becomes visible in B's board.
+  await back(b);
+  assert.ok(await sync(b));
+  await open(a, 'sudoku');
+  await a.locator('#modes button', { hasText: '9×9' }).click();
+  await a.locator('#sudoku-start').click();
+  await a.locator('#board .cell:not(.fixed)').first().waitFor();
+  assert.ok(await sync(a));
+  assert.ok(await sync(b));
+  await open(b, 'sudoku');
+  const aBlank = a.locator('#board .cell:not(.fixed)').last();
+  const bBlank = b.locator('#board .cell:not(.fixed)').last();
+  await aBlank.waitFor();
+  await bBlank.waitFor();
+  const cell = Number(await aBlank.getAttribute('data-index'));
+  const winningDigit = await a.evaluate(async index => {
+    const { puzzleForRound } = await import('/play/progress.js');
+    const family = JSON.parse(syntheticGame.storage.getItem());
+    return puzzleForRound(family.level, family.rounds[family.level]).solution[index];
+  }, cell);
+  await two.setOffline(true);
+  await bBlank.click();
+  await button(b, String(winningDigit % 9 + 1)).click();
+  const loser = await waitPending(b);
+  await aBlank.click();
+  await button(a, String(winningDigit)).click();
+  assert.ok(await sync(a));
+  const winningState = (await api('/game/play-state', 'GET', undefined, (await grant(a)).token)).body;
+  assert.ok(winningState.revision > loser.revision);
+  await two.setOffline(false);
+  await b.evaluate(() => dispatchEvent(new Event('online')));
+  await b.locator('#private-status').getByText(/待送的本机改动未生效/).waitFor();
+  assert.equal(await operationCount(loser.operation_id), 0);
+  assert.deepEqual((await state(b)).rounds, winningState.snapshot.rounds);
+  await b.locator('#private-status').scrollIntoViewIfNeeded();
+  await b.screenshot({ path: evidence + engine + '-conflict.png', fullPage: true });
+  summary.conflict = { rejectedOperationId: loser.operation_id, winningRevision: winningState.revision, uiNotice: true };
+
+  // Generate an actual observation condition through the ordinary game page.
+  await back(a);
+  await open(a, 'egg-delivery');
+  await a.locator('#new-game-mode').selectOption('observation');
+  await start(a);
+  await play(a).locator('h2').waitFor();
+  await a.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('private-synthetic-v1:')));
+  await back(a);
+
+  shanghaiTime += dayMs;
+  await Promise.all([a, b].map(page => page.clock.fastForward(dayMs)));
+  await login(a, primary);
+  await login(b, primary);
+  await enter(a);
+  await enter(b);
+  assert.equal((await api('/game/limits', 'GET', undefined, (await grant(a)).token)).body.shanghai_date, '2026-12-06');
+  await open(a, 'sudoku');
+  await a.locator('#modes button', { hasText: '9×9' }).click();
+  await a.locator('#levels [data-level=medium]').click();
+  await a.locator('#sudoku-start').waitFor();
+  await back(a);
+  await playDay(a);
+  await a.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('private-synthetic-v1:')));
+  const rows = (await api(query, 'GET', undefined, parent)).body.events;
+  const counts = Object.fromEntries(['2026-12-05', '2026-12-06'].map(day => [day, Object.fromEntries(
+    ['sudoku', 'dino-ten', 'egg-delivery', 'insect-light', 'number-detective']
+      .map(game => [game, rows.filter(row => row.shanghai_date === day && row.game === game).length]))]));
+  for (const group of Object.values(counts)) for (const count of Object.values(group)) assert.ok(count > 0, JSON.stringify(counts));
+  const readerSql = (await readFile('docs/account-event-read.sql', 'utf8'))
+    .replace('BEGIN READ ONLY;', '').replace('ROLLBACK;', '')
+    .replace("'REPLACE_WITH_AUTHORIZED_PROFILE_ID'::text", '$1::text');
+  const sqlTotal = await localDatabase(storage, true, async db => (await db.query(readerSql, [profile])).rowCount);
+  assert.equal(sqlTotal, rows.length);
+  const specimen = rows.find(row => row.mode === 'observation' && row.condition);
+  assert.ok(specimen);
+  const filtered = await localDatabase(storage, true, async db => (await db.query(
+    `SELECT e.shanghai_date, e.game, e.condition, e.bank_version, e.schema_version, e.event_id
+     FROM family_direct.events e WHERE profile_id = $1 AND shanghai_date BETWEEN $2 AND $3
+       AND game = $4 AND condition = $5 AND bank_version = $6 AND schema_version = $7 ORDER BY event_id`,
+    [profile, '2026-12-05', '2026-12-06', specimen.game, specimen.condition, specimen.bank_version, specimen.schema_version]
+  )).rows);
+  summary.observations = { dates: counts, condition: specimen.condition, bankVersion: specimen.bank_version,
+    dictionaryVersion: specimen.schema_version, readOnlySqlTotal: sqlTotal, matchingReadOnlyRows: filtered.length };
+
+  await a.locator('#gifts').click();
+  await button(a, '兑换 合成新礼物').click();
+  await button(a, '确认兑换').click();
+  await a.locator('#reward-message').getByText('已兑换「合成新礼物」！', { exact: true }).waitFor();
+  const afterGift = (await api(path + '/play-state', 'GET', undefined, parent)).body;
+  assert.ok(afterGift.snapshot.rewards.months['2026-12'].redemptions.length > 1);
+  await a.locator('#reward-close').click();
+  await back(a);
+  assert.ok(await sync(a));
+  await sync(b);
+  await open(b, 'number-detective');
+  const active = (await state(a)).protection.rounds.findLast(row => row.game === 'number-detective');
+  await b.locator('#new-game-notice').getByText('已继续上一局。', { exact: true }).waitFor();
+  assert.ok(await sync(b));
+  const revokeAnswer = button(b, String(active.plan.questions[1].answer));
+  await revokeAnswer.waitFor();
+  await two.setOffline(true);
+  await revokeAnswer.click();
+  const revokedOperation = await waitPending(b);
+  await login(a, primary);
+  const filters = a.locator('#filters');
+  for (const [name, value] of [['from', '2026-12-05'], ['to', '2026-12-06'],
+    ['condition', specimen.condition], ['bank_version', specimen.bank_version]]) await filters.locator('[name=' + name + ']').fill(value);
+  await filters.locator('[name=game]').selectOption(specimen.game);
+  await filters.locator('[name=schema_version]').selectOption(String(specimen.schema_version));
+  await button(a, '查询流水').click();
+  await idlePortal(a);
+  const browserRows = JSON.parse(await a.locator('#results').innerText()).events;
+  assert.deepEqual(browserRows.map(row => row.event_id).sort(), filtered.map(row => row.event_id));
+  const exported = JSON.parse(await download(a, '下载当前页 JSON'));
+  assert.deepEqual(exported.events, browserRows);
+  await idlePortal(a);
+  await button(a, '撤回同意').click();
+  await a.locator('#profile').getByText(/未同意/).waitFor();
+  await two.setOffline(false);
+  await b.evaluate(() => dispatchEvent(new Event('online')));
+  await b.locator('#private-status').getByText(/旧待送改动已丢弃/).waitFor();
+  assert.equal(await outbox(b), undefined);
+  assert.equal(await operationCount(revokedOperation.operation_id), 0);
+  assert.equal(await b.locator('#private-shell').isHidden(), true);
+  await b.screenshot({ path: evidence + engine + '-revoked.png' });
+  await login(b, primary);
+  await enter(b);
+  assert.equal((await grant(b)).collect, false);
+  assert.equal(monthlyProgress((await state(b)).rewards, clock()).available, monthlyProgress(afterGift.snapshot.rewards, clock()).available);
+  const deletedGrant = (await grant(b)).token;
+  a.once('dialog', dialog => dialog.accept());
+  await button(a, '删除合成档案').click();
+  await a.locator('#profile').getByText(new RegExp(alt)).waitFor();
+  assert.equal((await api('/game/play-state', 'GET', undefined, deletedGrant)).status, 401);
+  await localDatabase(storage, true, async db => {
+    for (const table of ['profiles', 'events', 'rounds', 'play_state', 'play_operations', 'play_rounds', 'sessions']) {
+      const { rowCount } = await db.query(`SELECT 1 FROM family_direct.${table} WHERE ${table === 'profiles' ? 'id' : 'profile_id'} = $1`, [profile]);
+      assert.equal(rowCount, 0, table);
+    }
+    const { rows } = await db.query(`SELECT rolname, has_schema_privilege(rolname, 'family_direct', 'USAGE, CREATE') AS access,
+      EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'family_direct' AND c.relkind = 'r' AND (
+          has_table_privilege(r.oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+          OR has_any_column_privilege(r.oid, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))) AS table_access
+      FROM pg_roles r WHERE rolname IN ('anon', 'authenticated', 'authenticator', 'service_role')`);
+    assert.equal(rows.length, 4);
+    assert.ok(rows.every(row => !row.access && !row.table_access));
+  });
+  assert.ok(network.every(row => [siteOrigin, apiOrigin].includes(row.origin)));
+  const fetches = network.filter(row => ['fetch', 'xhr'].includes(row.type));
+  const staticScripts = new Set(['/games-common.js', '/play/offline-worker.js']);
+  const familyRequests = fetches.filter(row => row.origin !== siteOrigin);
+  const staticFetches = fetches.filter(row => row.origin === siteOrigin);
+  assert.ok(staticFetches.every(row => row.method === 'GET' && staticScripts.has(row.path)));
+  assert.ok(familyRequests.length > 15);
+  assert.ok(familyRequests.every(row => row.origin === apiOrigin &&
+    /^\/(auth\/v1\/token|functions\/v1\/family\/)/.test(row.path)));
+  assert.ok(familyRequests.some(row => row.path.endsWith('/play-state') && row.method === 'PUT' && row.status === 200));
+  assert.ok(familyRequests.some(row => row.path.endsWith('/export') && row.status === 200));
+  Object.assign(summary, { quotaRace: [200, 409], switchedProfile: true, resumedDifferentDevice: true, pointsShared: true,
+    exportRows: exported.events.length, relinquishedQueuedChange: true, deletionCascades: true,
+    staticScriptFetches: [...new Set(staticFetches.map(row => row.path))],
+    familyRequestCount: familyRequests.length, familyRequestOrigins: [...new Set(familyRequests.map(row => row.origin))] });
+  console.log(JSON.stringify(summary, null, 2));
+  await writeFile(evidence + engine + '.json', JSON.stringify(summary, null, 2) + '\n');
+} finally {
+  await writeFile(evidence + engine + '-network.json', JSON.stringify(network, null, 2) + '\n');
+  await browser.close();
+}

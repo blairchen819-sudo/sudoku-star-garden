@@ -7,18 +7,33 @@ export class PrivateStoreError extends Error {
   }
 }
 
+let directConfig;
+export function configurePrivateApi(config) { directConfig = config; }
+export const directFamily = () => Boolean(directConfig);
+
 export function privateApi({ base = '', token, fetcher = globalThis.fetch, timeout } = {}) {
   return async function request(path, method = 'GET', body) {
     const headers = {};
-    if (token) headers.Authorization = 'Bearer ' + token;
+    const directLogin = directConfig && path === '/login';
+    let url = base + '/api' + path;
+    if (directConfig) {
+      headers.apikey = directConfig.key;
+      url = directConfig.url + (directLogin ? '/auth/v1/token?grant_type=password' : '/functions/v1/family' + path);
+      if (directLogin) body = { email: body.username, password: body.password };
+    }
+    if (token) {
+      if (directConfig && /^[a-f0-9]{64}$/.test(token)) headers['X-Sudoku-Game-Grant'] = token;
+      else headers.Authorization = 'Bearer ' + token;
+    }
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const result = await fetcher(base + '/api' + path, {
+    const result = await fetcher(url, {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'omit', cache: 'no-store', redirect: 'error',
       ...(timeout ? { signal: AbortSignal.timeout(timeout) } : {}),
     });
     const payload = await result.json();
-    if (!result.ok) throw new PrivateStoreError(result.status, payload.error);
+    if (!result.ok) throw new PrivateStoreError(result.status, directLogin ? '家长登录失败，请核对账号和密码。' : payload.error);
+    if (directLogin) return { token: payload.access_token };
     return payload;
   };
 }

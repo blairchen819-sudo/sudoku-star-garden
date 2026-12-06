@@ -82,13 +82,13 @@ const transferFormat = 'star-sudoku-play-save-v1';
 
 export function exportPlaySave(family, { includeOnline = false } = {}) {
   const { version, level, score, wins, hardWins, legacyHistoryIncomplete, lastLevels, rounds, queuedRounds,
-    completed, rewards, dino, parent, clockFloor, wallFloor, protection } = family;
+    completed, rewards, dino, clockFloor, wallFloor, protection } = family;
   const play = { ...dino, observationDay: null, seenWide: dino.seenWide.filter(value => practiceSignatures.has(value)),
     run: dino.run?.variant === 'observation' ? null : dino.run,
     last: dino.last?.variant === 'observation' ? null : dino.last };
   return JSON.stringify({ format: transferFormat, save: JSON.parse(serializeFamily({
     version, level, score, wins, hardWins, legacyHistoryIncomplete, lastLevels, rounds, queuedRounds,
-    completed, rewards, dino: play, parent, clockFloor, wallFloor,
+    completed, rewards, dino: play, parent: { pin: null, failures: 0, retryAt: 0, attempt: null }, clockFloor, wallFloor,
     protection: { settings: protection.settings, rounds: protection.rounds
       .filter(row => (row.mode === 'practice' || (includeOnline && row.mode === 'play')) &&
         (!row.plan || row.plan.mode === 'practice')) },

@@ -6,6 +6,8 @@ import { BlockList, isIPv4 } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { RequestError, requireThat } from './events.js';
 import { flow } from './sql-flow.js';
+import { playAssets } from './play-assets.js';
+import { routes } from './routes.js';
 
 const contentTypes = {
   js: 'text/javascript', css: 'text/css', json: 'application/json', webp: 'image/webp', mp3: 'audio/mpeg',
@@ -15,17 +17,7 @@ const files = { '/portal.js': './portal.js', '/game-link.js': './game-link.js',
 const playPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const client = readFileSync(new URL('./client.js', import.meta.url));
 const eventContract = readFileSync(new URL('./events.js', import.meta.url));
-const playAssets = [
-  'style.css', 'game.js', 'games-common.js', 'lobby-host.js', 'family.js', 'progress.js', 'puzzles.js',
-  'library.js', 'rewards.js', 'reward-view.js', 'dino.js', 'dino-view.js', 'dino-album.js',
-  'egg-delivery.js', 'egg-delivery-view.js', 'insect-light.js', 'insect-light-view.js',
-  'number-detective.js', 'number-detective-view.js',
-  ...[
-    'manifest', 'membership', 'membership6-new', 'warmup', 'easy', 'medium', 'hard', 'easy6', 'medium6', 'hard6',
-    'easy6-new', 'medium6-new', 'hard6-new', 'dino-two', 'dino-three', 'dino-wide', 'dino-two-ext', 'dino-three-ext',
-    'dino-two-observe', 'dino-three-observe', 'egg-routes', 'insect-sequences', 'detective-questions',
-  ].map(name => 'library/' + name + '.js'),
-];
+
 
 function offlineShell() {
   const dist = new URL('../dist/', import.meta.url);
@@ -54,39 +46,6 @@ function offlineShell() {
   const manifest = { version: hash.digest('hex'), paths: [...assets.keys()] };
   return { assets, version: manifest.version, worker: 'const OFFLINE_MANIFEST = ' + JSON.stringify(manifest) + ';\n' + worker };
 }
-const routes = [
-  ['POST', /^\/api\/login$/, null, (store, _, __, body) => store.login(body)],
-  ['GET', /^\/api\/profiles$/, 'parent', (store, session) => store.profiles(session)],
-  ['PUT', /^\/api\/profiles\/([\w.-]+)\/consent$/, 'parent', (store, session, id, body) => store.consent(session, id, body)],
-  ['POST', /^\/api\/profiles\/([\w.-]+)\/game-session$/, 'parent', (store, session, id) => store.gameSession(session, id)],
-  ['POST', /^\/api\/profiles\/([\w.-]+)\/account-session$/, 'parent', (store, session, id) => store.accountSession(session, id)],
-  ['GET', /^\/api\/profiles\/([\w.-]+)\/play-state$/, 'parent', (store, session, id) => store.parentPlay(session, id)],
-  ['POST', /^\/api\/profiles\/([\w.-]+)\/play-import$/, 'parent', (store, session, id, body) => store.importPlay(session, id, body)],
-  ['PUT', /^\/api\/profiles\/([\w.-]+)\/play-settings$/, 'parent', (store, session, id, body) => store.playSettings(session, id, body)],
-  ['GET', /^\/api\/game\/play-state$/, 'game', (store, session) => store.accountRead(session)],
-  ['PUT', /^\/api\/game\/play-state$/, 'game', (store, session, _, body) => store.accountWrite(session, body)],
-  ['GET', /^\/api\/profiles\/([\w.-]+)\/(events|export)$/, 'parent', (store, session, id, _, params) => store.query(session, id, params)],
-  ['DELETE', /^\/api\/profiles\/([\w.-]+)$/, 'parent', (store, session, id) => {
-    return store.deleteProfile(session, id);
-  }],
-  ['GET', /^\/api\/profiles\/([\w.-]+)\/limits$/, 'parent', (store, session, id) => store.parentLimits(session, id)],
-  ['PUT', /^\/api\/profiles\/([\w.-]+)\/limits\/([\w.-]+)$/, 'parent',
-    (store, session, id, body, _, game) => store.setLimit(session, id, game, body)],
-  ['GET', /^\/api\/profiles\/([\w.-]+)\/paired-device$/, 'parent', (store, session, id) => store.pairedDevices(session, id)],
-  ['DELETE', /^\/api\/profiles\/([\w.-]+)\/paired-device\/([a-f0-9]{64})$/, 'parent',
-    (store, session, id, _, __, scope) => store.revokeDevice(session, id, scope)],
-  ['POST', /^\/api\/profiles\/([\w.-]+)\/paired-device$/, 'parent', (store, session, id, body) => store.bindDevice(session, id, body)],
-  ['POST', /^\/api\/game\/away-slots$/, 'game', (store, session) => store.awaySlots(session)],
-  ['POST', /^\/api\/game\/away-rounds$/, 'game', (store, session, _, body) => store.redeemAway(session, body)],
-  ['GET', /^\/api\/game\/limits$/, 'game', (store, session) => store.gameLimits(session)],
-  ['POST', /^\/api\/game\/check$/, 'game', () => ({ authorized: true })],
-  ['POST', /^\/api\/game\/rounds$/, 'game', (store, session, _, body) => store.start(session, body)],
-  ['POST', /^\/api\/game\/rounds\/([\w.-]+)\/attach$/, 'game', (store, session, id) => store.attach(session, id)],
-  ['GET', /^\/api\/game\/dino-seen$/, 'game', flow(function* (store, session) { return { seen: yield store.dinoSeen(session) }; })],
-  ['POST', /^\/api\/game\/rounds\/([\w.-]+)\/dino-seen$/, 'game', (store, session, id, body) => store.claimDino(session, id, body)],
-  ['POST', /^\/api\/game\/events$/, 'game', flow(function* (store, session, _, body) { return { receipts: yield store.submit(session, body) }; })],
-];
-
 async function readBody(req, maxBytes) {
   const chunks = [];
   let size = 0;

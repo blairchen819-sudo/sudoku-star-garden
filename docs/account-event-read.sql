@@ -14,8 +14,8 @@ SELECT e.shanghai_date, r.start_shanghai_date, e.game, e.mode, e.phase, e.catego
        e.occurred_at_utc, e.received_at_utc, e.time_source,
        e.response::jsonb, e.outcome, e.hint::jsonb, e.feedback::jsonb,
        e.end_reason, e.active_ms, e.details::jsonb
-FROM family_private.events e
-JOIN family_private.rounds r USING (profile_id, round_id)
+FROM family_direct.events e
+JOIN family_direct.rounds r USING (profile_id, round_id)
 JOIN filters f ON e.profile_id = f.profile_id
 WHERE e.shanghai_date BETWEEN f.start_day AND f.end_day
   AND (f.game IS NULL OR e.game = f.game)

@@ -1,4 +1,4 @@
-import { clearProfileQueues, localGrantClosed, privateApi, profilePrefix } from './private-client.js';
+import { clearProfileQueues, directFamily, localGrantClosed, privateApi, profilePrefix } from './client.js';
 import { clearGameGrant, grantKey, pairedGrantKey } from './game-link.js';
 import { categories, shanghaiDate } from './events.js';
 import { V2_SAVE_KEY } from '/play/progress.js';
@@ -183,6 +183,7 @@ function showProfile() {
     $('pair').disabled = !policy.collectionEnabled || !profile.consent;
     $('launch').disabled = !policy.accountSync && $('pair').disabled;
   }
+  if (directFamily()) $('pair').hidden = true;
   filters.hidden = $('limits').hidden = importLabel.hidden = !profile;
   playSettings.hidden = !profile || !policy.accountSync;
 }
@@ -200,7 +201,7 @@ async function selectProfile(id) {
     showLimits(await parent(path() + '/limits'));
     if (policy.accountSync) showPlaySettings(await parent(path() + '/play-state'));
   }
-  await showDevices();
+  if (!directFamily()) await showDevices();
 }
 picker.onchange = run(() => selectProfile(picker.value));
 $('login').onsubmit = run(async () => {
@@ -229,7 +230,7 @@ for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
     }
     profile.consent = enabled;
     showProfile();
-    await showDevices();
+    if (!directFamily()) await showDevices();
   });
 }
 $('launch').onclick = run(async () => {
@@ -362,3 +363,5 @@ function showLimits(snapshot) {
     return form;
   }));
 }
+
+$('login').querySelector('button').disabled = false;

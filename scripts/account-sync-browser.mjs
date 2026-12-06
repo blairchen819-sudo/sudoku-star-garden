@@ -363,7 +363,7 @@ try {
     try {
       await connection.connect();
       const sql = await readFile(new URL('../docs/account-event-read.sql', import.meta.url), 'utf8');
-      const result = await connection.query(sql.replaceAll('family_private.', 'family_private_account.')
+      const result = await connection.query(sql.replaceAll('family_direct.', 'family_private_account.')
         .replace('REPLACE_WITH_AUTHORIZED_PROFILE_ID', profile));
       readOnlySqlCount = result.find(statement => statement.command === 'SELECT').rowCount;
       assert.equal(readOnlySqlCount, rows.length);
