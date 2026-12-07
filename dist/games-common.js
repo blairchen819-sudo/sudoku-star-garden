@@ -355,6 +355,6 @@ if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWo
     }
     const pages = await self.clients.matchAll({ type: 'window' });
     await self.registration.unregister();
-    for (const page of pages) page.navigate(page.url).catch(() => null);
+    await Promise.allSettled(pages.map(page => page.navigate(page.url)));
   })()));
 }

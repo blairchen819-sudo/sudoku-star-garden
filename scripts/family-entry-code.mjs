@@ -6,6 +6,8 @@
 //       Run the SQL in an operator session. A new code closes every grant issued under the old one.
 //   node scripts/family-entry-code.mjs --disable
 //       Print the SQL that closes the family entry and its grants.
+//   node scripts/family-entry-code.mjs --unlock
+//       Print the SQL that clears the wrong-code lock (the code and its grants stay).
 // --stdin reads the key and code lines from a pipe instead of the terminal (for scripted checks).
 import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
@@ -24,6 +26,10 @@ if (args[0] === '--new-key' && args.length === 1) {
 }
 if (args[0] === '--disable' && args.length === 1) {
   console.log('UPDATE family_direct.family_entry SET enabled = false, generation = generation + 1 WHERE singleton = 1;');
+  process.exit(0);
+}
+if (args[0] === '--unlock' && args.length === 1) {
+  console.log('UPDATE family_direct.family_entry SET failures = 0, window_start = NULL, window_failures = 0, locked_until = NULL WHERE singleton = 1;');
   process.exit(0);
 }
 const piped = args.includes('--stdin');

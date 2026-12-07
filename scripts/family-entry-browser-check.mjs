@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import playwright from 'playwright';
 import { FAMILY_SAVE_KEY, serializeFamily } from '../dist/family.js';
-import { createEntryEdge, guestSave, serveEntry, SYNTHETIC_FAMILY_CODE } from './family-entry-fixture.mjs';
+import { createEntryEdge, guestSave, serveEntry, setFamilyCode, SYNTHETIC_FAMILY_CODE } from './family-entry-fixture.mjs';
 
 const engine = process.argv[2] ?? 'chromium';
 const approved = process.argv[3] ?? process.env.FAMILY_ENTRY_APPROVED ?? '';
@@ -62,9 +62,8 @@ async function lobbyReady(page) {
     null, { timeout: 20_000 });
 }
 async function limitsShown(page) {
-  const text = await page.locator('#lobby, body').first().innerText();
-  assert.match(text, /恐龙凑十\s*今日剩余 2 次开局/);
-  assert.match(text, /昆虫红绿灯\s*家长已暂停/);
+  await page.waitForFunction(() => /恐龙凑十\s*今日剩余 2 次开局/.test(document.body.innerText) &&
+    /昆虫红绿灯\s*家长已暂停/.test(document.body.innerText), null, { timeout: 20_000 });
 }
 async function boardResumed(page) {
   await page.getByRole('heading', { name: '给星星找座位' }).waitFor({ timeout: 20_000 });
@@ -167,7 +166,11 @@ try {
     await page.goto(site + '/');
     await welcomeReady(page);
     await openKeypad(page);
-    for (let index = 1; index <= 4; index++) {
+    await page.keyboard.type('000000');
+    await page.keyboard.press('Enter');
+    await waitForError(page, /密码不正确，请再试一次。/);
+    await page.locator('#error').evaluate(node => { node.textContent = ''; });
+    for (let index = 2; index <= 4; index++) {
       await submit(page, '000000');
       await waitForError(page, /密码不正确，请再试一次。/);
       await page.locator('#error').evaluate(node => { node.textContent = ''; });
@@ -215,7 +218,16 @@ try {
     await page.reload();
     await boardResumed(page);
     await shot(page, 'iPad竖屏-密码后直达数独');
+    // A new family code closes this tab's grant; the family shell sends it back to the welcome page.
+    setFamilyCode(fixture.sql, fixture.profile.id, '908172');
     await page.goto(site + '/play/');
+    await welcomeReady(page);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('synthetic-game-grant')), null);
+    await openKeypad(page);
+    await submit(page, code);
+    await waitForError(page, /密码不正确，请再试一次。/);
+    setFamilyCode(fixture.sql, fixture.profile.id, code);
+    await submit(page, code);
     await lobbyReady(page);
     await page.locator('#change-game-account').click();
     await welcomeReady(page);

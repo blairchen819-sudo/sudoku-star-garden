@@ -23,7 +23,9 @@ export function weakFamilyCode(code) {
   if (!validFamilyCode(code)) return true;
   const digits = [...code].map(Number);
   const steps = new Set(digits.slice(1).map((digit, index) => (digit - digits[index] + 10) % 10));
-  return steps.size === 1 && [0, 1, 9].includes([...steps][0]);
+  const repeats = period => digits.every((digit, index) => index < period || digit === digits[index - period]);
+  // Runs (123456, 987654), few distinct digits (111111, 121212, 112211) and repeated blocks (123123).
+  return (steps.size === 1 && [0, 1, 9].includes([...steps][0])) || new Set(digits).size < 3 || repeats(2) || repeats(3);
 }
 
 export function familyCodeHash(code, salt, key) {

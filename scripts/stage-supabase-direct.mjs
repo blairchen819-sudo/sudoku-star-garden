@@ -76,7 +76,7 @@ if (args[0] === '--site') {
   const parentHtml = (await read('private/portal.html'))
     .replace('<title>', policy + '\n<meta name="referrer" content="no-referrer">\n<title>')
     .replace(/  <p>家长同意后可配对[^\n]+\n  <a href="\/play\/">[^\n]+\n/, '')
-    .replace('<h1>家长私库</h1>', '<h1>家长私库</h1>\n<p><a href="/play/">家庭玩法账号</a></p>')
+    .replace('<h1>家长私库</h1>', '<h1>家长私库</h1>\n<p><a href="/">家庭欢迎页</a></p>')
     .replace('家长账号 <input', '家长邮箱 <input type="email"')
     .replace('<button>登录</button>', '<button disabled>登录</button>')
     .replace('src="/portal.js"', 'src="/parent-entry.js"');

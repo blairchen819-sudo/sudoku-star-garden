@@ -304,6 +304,11 @@ async function launch(status) {
     if ([401, 403].includes(error.status)) {
       queue.discard();
       clearGameGrant(grant);
+      if (directFamily() && !grant.paired) {
+        status.textContent = '家庭密码已更换或入口已关闭，请重新输入家庭密码。';
+        location.replace('/' + location.hash);
+        return;
+      }
       if (grant.account && error.message === 'session_revoked') {
         clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch + 1 });
         status.textContent = directFamily() ? '会话已撤回，旧待送改动已丢弃。请退出家庭后重新输入家庭密码。'

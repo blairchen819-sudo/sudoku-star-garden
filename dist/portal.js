@@ -277,6 +277,11 @@ for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
   });
 }
 $('launch').onclick = run(async () => {
+  // Hosted play opens only through the family code on the welcome page.
+  if (directFamily()) {
+    location.assign('/');
+    return;
+  }
   if (policy.accountSync) {
     const previous = currentGrant();
     if (!policy.publicParent && previous?.account && previous.profile === profile.id && !localGrantClosed(localStorage, previous) &&

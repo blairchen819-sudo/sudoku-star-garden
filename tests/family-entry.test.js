@@ -31,7 +31,7 @@ test('family code length matches the welcome keypad and rejects guessable codes'
   assert.equal(Number(/const CODE_LENGTH = (\d+);/.exec(welcome)[1]), FAMILY_CODE_LENGTH);
   assert.match(readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8'), new RegExp(`输入 ${FAMILY_CODE_LENGTH} 位数字`));
   for (const code of ['274915', '000123', '908172']) assert.ok(validFamilyCode(code) && !weakFamilyCode(code), code);
-  for (const code of ['111111', '123456', '654321', '890123', '098765']) assert.ok(weakFamilyCode(code), code);
+  for (const code of ['111111', '123456', '654321', '890123', '098765', '121212', '122121', '123123']) assert.ok(weakFamilyCode(code), code);
   for (const code of ['12345', '1234567', '12345a', 123456, ' 274915']) assert.ok(!validFamilyCode(code), String(code));
   const salt = 'ab'.repeat(16);
   assert.equal(familyCodeHash('274915', salt, SYNTHETIC_ENTRY_KEY), familyCodeHash('274915', salt, SYNTHETIC_ENTRY_KEY));
@@ -164,4 +164,6 @@ test('the configuration script prints only a salted keyed hash of the code', () 
   assert.equal(run('908172\n908173\n', '--profile', 'synthetic-profile', '--stdin').status, 1);
   assert.equal(run('', '--profile', "x'; DROP TABLE x; --", '--stdin').status, 1);
   assert.match(run('', '--new-key').stdout, /^[a-f0-9]{64}\n$/);
+  assert.match(run('', '--unlock').stdout, /SET failures = 0, window_start = NULL, window_failures = 0, locked_until = NULL WHERE singleton = 1;/);
+  assert.match(run('', '--disable').stdout, /SET enabled = false, generation = generation \+ 1 WHERE singleton = 1;/);
 });

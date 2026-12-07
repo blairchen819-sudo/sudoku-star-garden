@@ -1,5 +1,5 @@
 import config from './family-config.js';
-import { clearProfileQueues } from './client.js';
+import { clearProfileQueues, localGrantClosed } from './client.js';
 import { grantKey } from './game-link.js';
 
 const CODE_LENGTH = 6;
@@ -19,7 +19,8 @@ let attempt = 0;
 function currentGrant() {
   try {
     const grant = JSON.parse(sessionStorage.getItem(grantKey) ?? 'null');
-    return grant?.account && grant.entry && Date.parse(grant.expires_at) > Date.now() + 60_000 ? grant : null;
+    return grant?.account && grant.entry && !localGrantClosed(localStorage, grant) &&
+      Date.parse(grant.expires_at) > Date.now() + 60_000 ? grant : null;
   } catch {
     return null;
   }
@@ -140,6 +141,9 @@ document.addEventListener('keydown', event => {
   } else if (event.key === 'Backspace') {
     event.preventDefault();
     erase(false);
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    void confirm();
   }
 });
 start.addEventListener('click', open);
