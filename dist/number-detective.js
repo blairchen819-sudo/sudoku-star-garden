@@ -3,6 +3,286 @@ import { detectiveBank, DETECTIVE_BANK_VERSION, DETECTIVE_SEED, DETECTIVE_TYPES 
 
 export const DETECTIVE_GAME = 'number-detective';
 
+// Normal play: ten tray levels. Observation and rounds started on the old
+// question bank keep the question engine below.
+export const TRAYS_BANK_VERSION = 'detective-trays-1';
+export const TRAYS_CONDITION = 'trays-10';
+export const TRAYS_DIFFICULTY = 'trays';
+export const TRAY_LEVELS = Object.freeze([
+  [2, 6, 2, 4, 6000], [2, 6, 2, 4, 5500], [4, 9, 2, 4, 5000], [4, 9, 2, 4, 4500],
+  [7, 13, 2, 3, 4000], [7, 13, 2, 3, 3600], [10, 17, 1, 3, 3200], [10, 17, 1, 3, 2900],
+  [14, 20, 1, 2, 2600], [14, 20, 1, 2, 2300],
+].map(([min, max, minGap, maxGap, watchMs]) => Object.freeze({ min, max, minGap, maxGap, watchMs })));
+export const TRAY_MAX_POINTS = TRAY_LEVELS.length * 2;
+export const TRAY_MAX_ATTEMPTS = 300;
+export const TRAY_PAD_MAX = 20;
+export const TRAY_KINDS = Object.freeze(['circle', 'square', 'triangle']);
+// A normal round can be continued for a day after its start, including past midnight.
+export const DETECTIVE_ROUND_MS = 86_400_000;
+export const DETECTIVE_OBSERVATION_MS = 120_000;
+
+export function isTrayPlan(plan) {
+  return plan?.bank_version === TRAYS_BANK_VERSION;
+}
+
+export function planTrays() {
+  return { mode: 'practice', difficulty: TRAYS_DIFFICULTY, condition: TRAYS_CONDITION,
+    bank_version: TRAYS_BANK_VERSION, attempts: [] };
+}
+
+export function trayItemId(level, counts) {
+  return `trays-l${level}-${counts[0]}x${counts[1]}`;
+}
+
+const trayCount = value => Number.isInteger(value) && value >= 1 && value <= TRAY_PAD_MAX;
+
+function validAttempt(attempt, level) {
+  const rule = TRAY_LEVELS[level - 1];
+  if (!rule || !attempt || typeof attempt !== 'object' || Array.isArray(attempt)) return false;
+  const keys = Object.keys(attempt).sort().join();
+  if (keys !== 'choice,counts,guess,level' || attempt.level !== level) return false;
+  const { counts, choice, guess } = attempt;
+  if (!Array.isArray(counts) || counts.length !== 2 ||
+      !counts.every(count => Number.isInteger(count) && count >= rule.min && count <= rule.max)) return false;
+  const gap = Math.abs(counts[0] - counts[1]);
+  if (gap < rule.minGap || gap > rule.maxGap) return false;
+  if (choice !== 0 && choice !== 1) return false;
+  return guess === null || (Array.isArray(guess) && guess.length === 2 && guess.every(trayCount));
+}
+
+const winnerOf = counts => counts[0] > counts[1] ? 0 : 1;
+
+// Points follow only from the finished attempts: one for each level whose
+// comparison was right, one more when both exact counts were also right.
+export function recomputeTrays(attempts) {
+  const invalid = { valid: false, points: 0, base: 0, bonus: 0, level: 1, completed: false, minDurationMs: 0 };
+  if (!Array.isArray(attempts) || attempts.length > TRAY_MAX_ATTEMPTS) return invalid;
+  let level = 1;
+  let bonus = 0;
+  let minDurationMs = 0;
+  for (const attempt of attempts) {
+    if (level > TRAY_LEVELS.length || !validAttempt(attempt, level)) return invalid;
+    minDurationMs += TRAY_LEVELS[level - 1].watchMs;
+    if (attempt.choice !== winnerOf(attempt.counts)) {
+      if (attempt.guess !== null) return invalid;
+      continue;
+    }
+    if (attempt.guess && attempt.guess[0] === attempt.counts[0] && attempt.guess[1] === attempt.counts[1]) bonus++;
+    level++;
+  }
+  const base = level - 1;
+  return { valid: true, points: base + bonus, base, bonus, level: Math.min(level, TRAY_LEVELS.length),
+    completed: level > TRAY_LEVELS.length, minDurationMs };
+}
+
+// Up to 20 objects sit on a 5 × 4 grid with a small offset, so object size
+// never changes with the count and the layout does not hint at the larger tray.
+export function trayLayout(count, random = Math.random) {
+  const cells = Array.from({ length: 20 }, (_, cell) => cell);
+  for (let index = cells.length - 1; index > 0; index--) {
+    const draw = Math.floor(random() * (index + 1));
+    [cells[index], cells[draw]] = [cells[draw], cells[index]];
+  }
+  const offset = Math.floor(random() * TRAY_KINDS.length);
+  const round = value => Math.round(value * 10) / 10;
+  return cells.slice(0, count).map((cell, index) => ({
+    x: round(10 + (cell % 5) * 20 + (random() - 0.5) * 5),
+    y: round(12.5 + Math.floor(cell / 5) * 25 + (random() - 0.5) * 6),
+    turn: Math.round((random() - 0.5) * 42),
+    kind: TRAY_KINDS[(offset + index) % TRAY_KINDS.length],
+  }));
+}
+
+export function trayPuzzle(level, previous = null, random = Math.random) {
+  const rule = TRAY_LEVELS[level - 1];
+  if (!rule) throw new RangeError('Unknown tray level');
+  const last = previous ? [Math.min(...previous), Math.max(...previous)].join() : null;
+  const pairs = [];
+  for (let low = rule.min; low <= rule.max; low++) {
+    for (let gap = rule.minGap; gap <= rule.maxGap && low + gap <= rule.max; gap++) {
+      if ([low, low + gap].join() !== last) pairs.push([low, low + gap]);
+    }
+  }
+  const counts = [...pairs[Math.floor(random() * pairs.length)]];
+  if (random() < 0.5) counts.reverse();
+  return { level, counts, watch_ms: rule.watchMs, shapes: counts.map(count => trayLayout(count, random)) };
+}
+
+const PHASES = ['ready', 'watch', 'compare', 'offer', 'numbers', 'reveal', 'done'];
+
+function validShapes(shapes, counts) {
+  return Array.isArray(shapes) && shapes.length === 2 && shapes.every((tray, side) =>
+    Array.isArray(tray) && tray.length === counts[side] && tray.every(shape => shape &&
+      Number.isFinite(shape.x) && Number.isFinite(shape.y) && Number.isFinite(shape.turn) && TRAY_KINDS.includes(shape.kind)));
+}
+
+// A saved tray round can resume only from a consistent state.
+export function validTraySnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object' || !PHASES.includes(snapshot.phase) || snapshot.phase === 'done') return false;
+  const check = recomputeTrays(snapshot.attempts);
+  if (!check.valid) return false;
+  const { phase, current, choice, guess, inputSide } = snapshot;
+  if (!(inputSide === 0 || inputSide === 1) || !Array.isArray(guess) || guess.length !== 2 ||
+      !guess.every(value => value === null || trayCount(value))) return false;
+  if (phase === 'ready') return current === null && choice === null && !check.completed;
+  const rule = TRAY_LEVELS[current?.level - 1];
+  if (!rule || current.watch_ms !== rule.watchMs ||
+      !validAttempt({ level: current.level, counts: current.counts, choice: 0, guess: null }, current.level) ||
+      !validShapes(current.shapes, current.counts)) return false;
+  if (phase !== 'reveal') {
+    if (check.completed || current.level !== check.level) return false;
+    return phase === 'watch' || phase === 'compare' ? choice === null : choice === winnerOf(current.counts);
+  }
+  // Reveal shows the attempt that was just finished.
+  const last = snapshot.attempts.at(-1);
+  return choice === null && Boolean(last) && last.level === current.level && last.counts.join() === current.counts.join();
+}
+
+export function createTrayDetective(plan, options = {}) {
+  const random = options.random ?? Math.random;
+  const session = createSession(DETECTIVE_GAME, plan, options);
+  const restored = options.snapshot && validTraySnapshot(options.snapshot) ? structuredClone(options.snapshot) : null;
+  let phase = restored?.phase ?? 'ready';
+  let attempts = restored?.attempts ?? [];
+  let current = restored?.current ?? null;
+  let choice = restored?.choice ?? null;
+  let guess = restored?.guess ?? [null, null];
+  let inputSide = restored?.inputSide ?? 0;
+  let feedback = restored?.feedback ?? null;
+  let ended = false;
+  // A reload never extends the time to look: a round saved while the trays
+  // were open resumes with both trays covered.
+  if (phase === 'watch') phase = 'compare';
+
+  const status = () => recomputeTrays(attempts);
+  const pendingBase = () => (phase === 'offer' || phase === 'numbers') && choice !== null ? 1 : 0;
+  const order = () => attempts.length + 1;
+  const fields = extra => ({
+    item_id: trayItemId(current.level, current.counts), question_type: 'tray_compare',
+    presentation_order: order(), level: current.level, counts: [...current.counts], watch_ms: current.watch_ms, ...extra,
+  });
+  function settle(final) {
+    attempts.push({ level: current.level, counts: [...current.counts], choice: final.choice, guess: final.guess });
+  }
+  function finish(reason) {
+    ended = true;
+    const check = status();
+    session.finish(reason, {
+      points: check.points, base: check.base, bonus: check.bonus, passed: check.base,
+      attempts: structuredClone(attempts), answered: attempts.length,
+    });
+  }
+
+  return {
+    get phase() { return ended ? 'done' : phase; },
+    get ended() { return ended; },
+    get level() { return current?.level ?? status().level; },
+    get points() { return status().points + pendingBase(); },
+    get attempts() { return structuredClone(attempts); },
+    get current() { return current && structuredClone(current); },
+    get choice() { return choice; },
+    get guess() { return [...guess]; },
+    get inputSide() { return inputSide; },
+    get feedback() { return feedback && structuredClone(feedback); },
+    snapshot: () => ended ? null : structuredClone({ phase, attempts, current, choice, guess, inputSide, feedback }),
+    startWatch() {
+      if (ended || phase !== 'ready') return null;
+      const level = status().level;
+      const previous = attempts.findLast(attempt => attempt.level === level)?.counts ?? null;
+      current = trayPuzzle(level, previous, random);
+      choice = null;
+      guess = [null, null];
+      inputSide = 0;
+      feedback = null;
+      phase = 'watch';
+      session.emit('item_presented', fields({ hint: 'not_applicable' }));
+      return structuredClone(current);
+    },
+    cover() {
+      if (ended || phase !== 'watch') return false;
+      phase = 'compare';
+      session.emit('preview_hidden', fields());
+      return true;
+    },
+    choose(side) {
+      if (ended || phase !== 'compare' || (side !== 0 && side !== 1)) return null;
+      const winner = winnerOf(current.counts);
+      const correct = side === winner;
+      session.emit('answer', fields({ response: side, outcome: correct ? 'correct' : 'incorrect' }));
+      if (correct) {
+        choice = side;
+        phase = 'offer';
+      } else {
+        settle({ choice: side, guess: null });
+        feedback = { winner, correct: false, chosen: side, exact: null };
+        phase = 'reveal';
+      }
+      return correct;
+    },
+    beginNumbers() {
+      if (ended || phase !== 'offer') return false;
+      phase = 'numbers';
+      inputSide = 0;
+      return true;
+    },
+    selectSide(side) {
+      if (ended || phase !== 'numbers' || (side !== 0 && side !== 1)) return false;
+      inputSide = side;
+      return true;
+    },
+    setGuess(value) {
+      if (ended || phase !== 'numbers' || !trayCount(value)) return false;
+      guess[inputSide] = value;
+      if (inputSide === 0 && guess[1] === null) inputSide = 1;
+      return true;
+    },
+    submitNumbers() {
+      if (ended || phase !== 'numbers' || guess.includes(null)) return null;
+      const exact = guess.filter((value, side) => value === current.counts[side]).length;
+      session.emit('answer', fields({ question_type: 'tray_count', guess: [...guess], exact,
+        outcome: exact === 2 ? 'correct' : 'incorrect' }));
+      settle({ choice, guess: [...guess] });
+      feedback = { winner: choice, correct: true, chosen: choice, exact };
+      choice = null;
+      phase = 'reveal';
+      return exact;
+    },
+    skipBonus() {
+      if (ended || (phase !== 'offer' && phase !== 'numbers')) return false;
+      settle({ choice, guess: null });
+      feedback = { winner: choice, correct: true, chosen: choice, exact: null };
+      choice = null;
+      phase = 'reveal';
+      return true;
+    },
+    next() {
+      if (ended || phase !== 'reveal') return false;
+      if (status().completed) {
+        finish('completed');
+        return true;
+      }
+      phase = 'ready';
+      current = null;
+      feedback = null;
+      guess = [null, null];
+      inputSide = 0;
+      return true;
+    },
+    // Ending early keeps every point already earned, including a right
+    // comparison whose optional count was not answered yet.
+    interrupt(reason = 'manual_exit') {
+      if (ended) return false;
+      if (phase === 'watch' || phase === 'compare') {
+        session.emit('item_interrupted', fields({ response: null, outcome: 'interrupted' }));
+      } else if (pendingBase()) {
+        settle({ choice, guess: null });
+      }
+      finish(reason);
+      return true;
+    },
+  };
+}
+
 export function planDetective({ mode = 'practice', difficulty = 'low', seen = [] } = {}) {
   validateSelection(mode, difficulty);
   const bank = detectiveBank(difficulty);
