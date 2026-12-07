@@ -425,8 +425,10 @@ export function setupEggMemory({
   // the next tap instead of spending the day's only start again.
   const heldKey = privateGame ? (privateGame.savePrefix ?? '') + 'egg-held-start' : null;
   let heldMemory = null;
-  function holdStart(id, day) {
-    const record = id && day ? { ...(privateGame?.epoch != null ? { epoch: privateGame.epoch } : {}), id, day } : null;
+  function holdStart(id, day, confirmed = false) {
+    const record = id && day
+      ? { ...(privateGame?.epoch != null ? { epoch: privateGame.epoch } : {}), id, day, confirmed: Boolean(confirmed) }
+      : null;
     heldMemory = record;
     for (const store of [localStorage, sessionStorage]) {
       try {
@@ -444,13 +446,33 @@ export function setupEggMemory({
     }
     return heldMemory;
   }
+  function serverCalendarDay(at, family) {
+    const remoteDay = privateGame?.serverDay?.();
+    if (remoteDay) return remoteDay;
+    const offset = currentOffset();
+    if (Number.isFinite(offset)) return shanghaiDate(at + offset);
+    return effectiveToday(at, family);
+  }
   function heldStart(family) {
     if (!heldKey) return null;
     const held = readHeldRecord();
     if (!held) return null;
+    const at = now();
+    const localToday = effectiveToday(at, family);
+    const serverToday = serverCalendarDay(at, family);
     const epochMatch = privateGame?.epoch == null || held.epoch == null || held.epoch === privateGame.epoch;
-    const usable = epochMatch && typeof held.id === 'string' && typeof held.day === 'string' &&
-      held.day >= effectiveToday(now(), family) && !family.egg?.daily && family.egg?.last?.day !== held.day &&
+    const localHeld = Boolean(typeof held.id === 'string' && privateGame?.hasReservation?.(held.id));
+    const targetDay = localHeld ? localToday : serverToday;
+    // An unconfirmed pre-midnight tap whose request reached the server just after
+    // midnight still recovers today's single challenge when today's quota is 0.
+    const midnightSpan = !localHeld && !held.confirmed && typeof held.day === 'string' &&
+      Date.parse(`${serverToday}T00:00:00+08:00`) - Date.parse(`${held.day}T00:00:00+08:00`) === 86_400_000 &&
+      !remainingStarts(family, EGG_GAME, at, 'practice');
+    const dayUsable = typeof held.day === 'string' && (held.day >= targetDay || midnightSpan);
+    const notSettled = family.egg?.last?.day !== targetDay &&
+      (midnightSpan || family.egg?.last?.day !== held.day);
+    const usable = epochMatch && typeof held.id === 'string' && dayUsable &&
+      !family.egg?.daily && notSettled &&
       !family.protection?.rounds?.some(row => row.round_id === held.id);
     if (usable) return held.id;
     holdStart(null);
@@ -482,9 +504,10 @@ export function setupEggMemory({
         return;
       }
       const roundId = held ?? localId();
+      const bookingDay = privateGame?.offline?.() ? effectiveToday(at, family) : serverCalendarDay(at, family);
       // The ID is kept before booking so a lost receipt or a reload before the
       // first save asks the server for the same start again.
-      if (privateGame && !held) holdStart(roundId, effectiveToday(at, family));
+      if (privateGame && !held) holdStart(roundId, bookingDay, false);
       // Only skip reserve when an unconsumed start reservation is still held;
       // otherwise re-acquire the reservation idempotently from the server or slot.
       if (privateGame && !(held && privateGame.hasReservation?.(held))) {
@@ -536,7 +559,8 @@ export function setupEggMemory({
         return null;
       });
       if (privateGame) {
-        holdStart(roundId, privateGame.roundDay?.(roundId) ?? effectiveToday(now(), getFamily()));
+        const reservedDay = privateGame.roundDay?.(roundId);
+        holdStart(roundId, reservedDay ?? bookingDay, Boolean(reservedDay));
         heldStart(getFamily());
       }
       if (msg) setNotice(msg);

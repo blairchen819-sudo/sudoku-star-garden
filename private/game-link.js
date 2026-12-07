@@ -89,6 +89,14 @@ const syncStatus = '正在同步家庭档案…';
 const retryDelays = [350, 1000];
 const retryableSyncRequest = path => ['/game/limits', '/game/play-state', '/game/check', '/game/events', '/game/rounds'].includes(path) ||
   /^\/game\/rounds\/[^/]+\/attach$/.test(path);
+const definiteStartRefusals = new Set([
+  'daily_limit', 'round_conflict', 'round_revoked',
+  'invalid_input', 'invalid_field', 'missing_observation_signature',
+  'observation_unavailable', 'observation_seen',
+  'unauthenticated', 'wrong_role', 'account_sync_disabled',
+  'collection_disabled', 'consent_revoked', 'consent_required', 'session_revoked',
+  'game_paused',
+]);
 
 async function prepareOfflineShell() {
   const workers = navigator.serviceWorker;
@@ -670,7 +678,9 @@ async function launch(status) {
         if (offline) return '私库离线 · 今日离家额度不足，或此模式需要联网。';
         refusedStarts.delete(localId);
         const result = await request('/game/rounds', 'POST', ticket).catch(error => {
-          if (error.status != null) refusedStarts.set(localId, error.message);
+          if (error.status >= 400 && error.status < 500 && definiteStartRefusals.has(error.message)) {
+            refusedStarts.set(localId, error.message);
+          }
           throw error;
         });
         if (result.provisional && directFamily() && game === 'sudoku') {

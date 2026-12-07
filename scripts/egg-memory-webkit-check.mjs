@@ -962,10 +962,28 @@ try {
       const realFetch = window.fetch.bind(window);
       window.fetch = async (input, init) => {
         const url = typeof input === 'string' ? input : input.url;
-        if (globalThis.dropRoundReceipts > 0 && init?.method === 'POST' && /\/api\/game\/rounds$/.test(url)) {
-          globalThis.dropRoundReceipts--;
-          await realFetch(input, init);
-          throw new TypeError('Load failed');
+        if (init?.method === 'POST' && /\/api\/game\/rounds$/.test(url)) {
+          if (globalThis.dropRoundReceipts > 0) {
+            globalThis.dropRoundReceipts--;
+            await realFetch(input, init);
+            throw new TypeError('Load failed');
+          }
+          const fault = globalThis.roundFetchFault;
+          if (fault) {
+            globalThis.roundFetchFault = null;
+            if (fault === 'refuse409') {
+              return new Response(JSON.stringify({ error: 'daily_limit' }), {
+                status: 409, headers: { 'Content-Type': 'application/json' },
+              });
+            }
+            if (fault === 'gateway502') {
+              const upstream = await realFetch(input, init);
+              if (!upstream.ok) throw new Error('booking failed upstream');
+              return new Response(JSON.stringify({ error: 'bad_gateway' }), {
+                status: 502, headers: { 'Content-Type': 'application/json' },
+              });
+            }
+          }
         }
         return realFetch(input, init);
       };
@@ -1093,6 +1111,78 @@ try {
     await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
     assert.equal(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.roundId),
       heldForPause.id, 'after the parent resumes, the held booking is played');
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.goto('about:blank');
+
+    // Cross-midnight slow device (server at 00:00:05 Dec 17, device 30s behind at 23:59:35 Dec 16)
+    // loses the start receipt, then reaches Dec 17 and reloads: the held ID is stamped with the
+    // server's Shanghai day and recovers the booked Dec 17 challenge.
+    simNow = Date.parse('2026-12-16T16:00:05.000Z');
+    await pageA.clock.setSystemTime(simNow - 30_000);
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.evaluate(() => { globalThis.dropRoundReceipts = 1; });
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.getByText('私库暂时无法开局，请联网后再试。').waitFor();
+    const midnightLost = await pageA.evaluate(() => ({
+      held: JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'egg-held-start')),
+      available: syntheticGame.quota('egg-delivery', 'play').available,
+    }));
+    assert.equal(midnightLost.held?.day, '2026-12-17', 'pre-request held start uses the server Shanghai day');
+    assert.equal(midnightLost.available, 0);
+    await pageA.clock.setSystemTime(simNow);
+    await reloadKeepingClock(pageA);
+    await pageA.locator('#private-shell:not([hidden])').waitFor();
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).waitFor();
+    assert.equal(await pageA.locator('#egg-primary').isEnabled(), true, 'server booking survives the slow device crossing midnight');
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    assert.equal(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.roundId),
+      midnightLost.held.id, 'cross-midnight lost receipt recovers the same challenge');
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.goto('about:blank');
+
+    // A definitive 409 daily_limit clears the held ID, whereas an indeterminate 502 gateway
+    // response after the server booked the round keeps the held ID across reload and recovers it.
+    simNow = Date.parse('2026-12-18T02:00:00.000Z');
+    await setPageTime(pageA, simNow);
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.evaluate(() => { globalThis.roundFetchFault = 'refuse409'; });
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.getByText('私库今天的开局次数已用完。').waitFor();
+    const afterDefinite409 = await pageA.evaluate(() => ({
+      held: JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'egg-held-start')),
+      available: syntheticGame.quota('egg-delivery', 'play').available,
+    }));
+    assert.equal(afterDefinite409.held, null, 'explicit 409 daily_limit releases the held round ID');
+    assert.equal(afterDefinite409.available, 1);
+
+    await pageA.evaluate(() => { globalThis.roundFetchFault = 'gateway502'; });
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.getByText('私库暂时无法开局，请联网后再试。').waitFor();
+    const afterGateway502 = await pageA.evaluate(() => ({
+      held: JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'egg-held-start')),
+      available: syntheticGame.quota('egg-delivery', 'play').available,
+    }));
+    assert.ok(afterGateway502.held?.id, 'indeterminate 502 gateway error preserves the held round ID');
+    assert.equal(afterGateway502.available, 0);
+    await reloadKeepingClock(pageA);
+    await pageA.locator('#private-shell:not([hidden])').waitFor();
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).waitFor();
+    assert.equal(await pageA.locator('#egg-primary').isEnabled(), true, 'challenge remains recoverable after 502 gateway error and reload');
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    assert.equal(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.roundId),
+      afterGateway502.held.id, '502 gateway error and reload recover the same challenge');
     await pageA.evaluate(() => syntheticGame.sync());
     await pageA.goto('about:blank');
 
