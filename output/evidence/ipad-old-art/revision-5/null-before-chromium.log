@@ -1,0 +1,31 @@
+(node:59353) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+v21 family controller and caches: {"controller":"http://127.0.0.1:53453/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53453/","star-garden-private-shell:65d5cc2436095a8df80f562c1be0387dd4f02971f34e613692f6f2e4cdaae849"]}
+v21 root controller and caches: {"controller":"http://127.0.0.1:53453/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53453/","star-garden-private-shell:65d5cc2436095a8df80f562c1be0387dd4f02971f34e613692f6f2e4cdaae849"]}
+v21 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+controller and candidate cache observed 1796612070521 {"controller":"http://127.0.0.1:53453/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53453/","star-garden-private-shell:01f781d5302fdf83613056d0704984c3127b08bceadf939d1a269dff7f941bba"]}
+one ordinary refresh plus worker handoff: [
+  '/play/#sudoku',
+  '/play/?shell=01f781d5302fdf83613056d0704984c3127b08bceadf939d1a269dff7f941bba#sudoku',
+  '/play/#sudoku'
+]
+candidate family controller and caches: {"controller":"http://127.0.0.1:53453/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53453/","star-garden-private-shell:01f781d5302fdf83613056d0704984c3127b08bceadf939d1a269dff7f941bba"]}
+candidate Orion uses public SHA-256 after one normal reload; v21 grant and operational save preserved
+403 JSON null changed local state: [{"grant":false,"save":false,"album":true,"backup":false},{"grant":true,"save":false,"album":true,"backup":false}]
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: 403 JSON null must preserve both grants and byte-identical save, ledger, backup and marker
+    at file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/family-star-cards-ipad-browser.mjs:600:12 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+
+Node.js v22.23.1

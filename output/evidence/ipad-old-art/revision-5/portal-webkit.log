@@ -1,0 +1,31 @@
+(node:59953) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+webkit iPad Mini portrait { width: 768, height: 1024 }
+account write 1796612098114 1 true false
+v21 family controller and caches: {"controller":"http://127.0.0.1:53942/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53942/","star-garden-private-shell:bdc835718432649a15a2ab04357a0e3db25bfffde69c93d3c3e4b84a2fa3a5e6"]}
+v21 root controller and caches: {"controller":"http://127.0.0.1:53942/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53942/","star-garden-private-shell:bdc835718432649a15a2ab04357a0e3db25bfffde69c93d3c3e4b84a2fa3a5e6"]}
+v21 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+remote ahead before ordinary refresh: 2
+network 1796612098716 GET /parent/
+network 1796612098720 GET /parent-entry.js
+network 1796612098731 GET /play/offline-worker.js
+family worker 1796612098736 installing
+network 1796612098738 GET /play/media/constellations/credits.html
+normal portal saved 12 cards, repeats, seed and pending before entering family; controller: {"controller":"http://127.0.0.1:53942/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53942/","star-garden-private-shell:bdc835718432649a15a2ab04357a0e3db25bfffde69c93d3c3e4b84a2fa3a5e6","star-garden-private-shell:bedda32f228657fd67db85656c527b95b14bb2c3b60d791603bc8e586ecee97f"]}
+network 1796612098756 GET /functions/v1/family/game/play-state
+v21 sibling replaced the account cache after portal backup, before worker activation
+family worker 1796612098795 installed
+family worker 1796612098795 activating
+family worker 1796612098796 activated
+network 1796612098828 GET /functions/v1/family/game/play-state
+network 1796612098832 GET /functions/v1/family/game/play-state
+network 1796612098910 GET /functions/v1/family/game/play-state
+network 1796612098914 GET /functions/v1/family/game/play-state
+controller and candidate cache observed 1796612099004 {"controller":"http://127.0.0.1:53942/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53942/","star-garden-private-shell:bedda32f228657fd67db85656c527b95b14bb2c3b60d791603bc8e586ecee97f"]}
+upgrade retention readback 1796612099140 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"controller":"http://127.0.0.1:53942/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53942/","star-garden-private-shell:bedda32f228657fd67db85656c527b95b14bb2c3b60d791603bc8e586ecee97f"]}
+network 1796612099328 GET /functions/v1/family/game/play-state
+network 1796612099332 GET /functions/v1/family/game/play-state
+portal: same URL, no new sign-in, old pending settled once and backup consumed once
+network 1796612099542 GET /play/offline-worker.js
+offline: root cache has no parent HTML, so a cold portal cannot run the backup

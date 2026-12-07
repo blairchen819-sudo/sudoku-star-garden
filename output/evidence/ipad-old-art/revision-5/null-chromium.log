@@ -1,0 +1,16 @@
+(node:59610) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+v21 family controller and caches: {"controller":"http://127.0.0.1:53775/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53775/","star-garden-private-shell:b44a3b4de3ab460b4bcfad80e2adca1cb0ecacbbf219346b0a4ea4324adddc31"]}
+v21 root controller and caches: {"controller":"http://127.0.0.1:53775/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53775/","star-garden-private-shell:b44a3b4de3ab460b4bcfad80e2adca1cb0ecacbbf219346b0a4ea4324adddc31"]}
+v21 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+controller and candidate cache observed 1796612089476 {"controller":"http://127.0.0.1:53775/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53775/","star-garden-private-shell:b4d2455b8f9a2c82304fce93dfc8a61780aaf4b936894f30d23be4f1d9f2a7de"]}
+one ordinary refresh plus worker handoff: [
+  '/play/#sudoku',
+  '/play/?shell=b4d2455b8f9a2c82304fce93dfc8a61780aaf4b936894f30d23be4f1d9f2a7de#sudoku',
+  '/play/#sudoku'
+]
+candidate family controller and caches: {"controller":"http://127.0.0.1:53775/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:53775/","star-garden-private-shell:b4d2455b8f9a2c82304fce93dfc8a61780aaf4b936894f30d23be4f1d9f2a7de"]}
+candidate Orion uses public SHA-256 after one normal reload; v21 grant and operational save preserved
+403 JSON null during reconnect sync: 12 cards and original seed retained in both tabs; grants, shared save, ledger, backup and marker byte-identical

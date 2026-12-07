@@ -2,6 +2,16 @@
 
 W2-261206-19B4E082。比对基线 `28c1b5b575f2dac72b63bb46fb7cde520e1b2934`，即 Sites v20 和协调者确认的 family Edge v10。所有浏览器请求限于合成环境的 127.0.0.1 回环入口。分支 `feat/edu-star-cards-ipad-1206` 只在本工作树提交。
 
+## 修订 5 · JSON `null` 与 v21 对齐
+
+从 `9dd13805675cbe3c027fef000d97a07fa05e25df` 继续。私有 API 先保留 directLogin 的 HTTP 状态及固定文案，其余非 2xx 响应恢复直接读取 `payload.error`。401、403、500 正文为 JSON `null` 时，WebKit 和 Chromium 的原生 `TypeError` 类型、文案和无状态形态均与各自的 v21 基准相同。directLogin 收到同一正文时仍返回原 401 登录错误。原 22 项加这 4 项共 26 项每引擎通过，两种 409 仍采用权威存档。 [WebKit](revision-5/api-webkit.log) · [Chromium](revision-5/api-chromium.log)
+
+双标签重连同步下，修订 4 的 403 JSON `null` 让接收标签退出并删除共享存档和备份。修复后，两标签各自保留会话、12 张旧卡和原种子，账本、共享存档、备份及 epoch 标记逐字节相同，两张已打开的卡面保持可见。合法 JSON 403 `session_revoked` 仍关闭两张标签并清除旧账本、共享存档与备份。 [修前 WebKit](revision-5/null-before-webkit.log) · [修前 Chromium](revision-5/null-before-chromium.log) · [修后 WebKit](revision-5/null-webkit.log) · [修后 Chromium](revision-5/null-chromium.log) · [合法撤权 WebKit](revision-5/family-webkit.log) · [合法撤权 Chromium](revision-5/family-chromium.log)
+
+常规家庭、在线门户和门户故障矩阵双引擎通过。完整 npm test 与 v21 的 199 项逐项一致，192 通过、7 默认跳过、0 失败。产品差分仅为 Sites 私有 API 客户端和家庭 Worker 的 99 项精确清单版本。Edge 对照 v21 的 37 个模块零差异，Deno 检查通过，Supabase、private、迁移及生成目录无差异。未推送或发布。 [门户 WebKit](revision-5/portal-webkit.log) · [门户 Chromium](revision-5/portal-chromium.log) · [门户故障 WebKit](revision-5/portal-fallback-webkit.log) · [门户故障 Chromium](revision-5/portal-fallback-chromium.log) · [TAP 对照](revision-5/npm-v21-comparison.log) · [Edge](revision-5/edge.log) · [保护范围](revision-5/protected-diff.log) · [清单](revision-5/manifest.log)
+
+**风险**。远端修订较新时直接刷新旧 `/play/` 的丢档竞态仍是发布 BLOCKER，沿用修订 4 双引擎证据。 [WebKit](revision-4/race-webkit.log) · [Chromium](revision-4/race-chromium.log)
+
 ## 修订 4 · 私有 API 错误兼容
 
 从 `04b2a369d6a9483de8039bfaf364e557da5fffc7` 继续。错误行为和 Edge 对照均以 v21 `22456caa6f9c716a9c6bed8a24d8c24c53e0fec5` 为基准。浏览器用例在无头 iPad Mini 竖屏上使用 127.0.0.1 和合成档。

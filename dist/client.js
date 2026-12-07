@@ -44,10 +44,11 @@ export function privateApi({ base = '', token, fetcher = globalThis.fetch, timeo
       throw signal.reason ?? error;
     }
     if (!result.ok) {
-      const code = payload?.error;
+      if (directLogin) throw new PrivateStoreError(result.status, '登录失败，请核对账号和密码。');
+      const code = payload.error;
       const type = result.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
       const apiCode = type === 'application/json' && typeof code === 'string' && code.length > 0 ? code : undefined;
-      throw new PrivateStoreError(result.status, directLogin ? '登录失败，请核对账号和密码。' : code, apiCode);
+      throw new PrivateStoreError(result.status, code, apiCode);
     }
     if (directLogin) return { token: payload.access_token };
     return payload;

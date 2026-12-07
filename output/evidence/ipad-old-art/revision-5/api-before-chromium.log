@@ -1,0 +1,54 @@
+chromium json401 matches v21 {"name":"Error","status":401,"message":"unauthenticated","typed":true,"apiCode":"unauthenticated"}
+chromium plainJson401 matches v21 {"name":"Error","status":401,"message":"unauthenticated","typed":true,"apiCode":null}
+chromium gateway401 matches v21 {"name":"Error","status":401,"message":"","typed":true,"apiCode":null}
+chromium gateway401Message matches v21 {"name":"Error","status":401,"message":"","typed":true,"apiCode":null}
+chromium json403 matches v21 {"name":"Error","status":403,"message":"origin_denied","typed":true,"apiCode":"origin_denied"}
+chromium gateway403 matches v21 {"name":"Error","status":403,"message":"","typed":true,"apiCode":null}
+chromium gateway403Code matches v21 {"name":"Error","status":403,"message":"","typed":true,"apiCode":null}
+chromium json409 matches v21 {"name":"Error","status":409,"message":"save_conflict","typed":true,"apiCode":"save_conflict"}
+chromium plainJson409 matches v21 {"name":"Error","status":409,"message":"save_conflict","typed":true,"apiCode":null}
+chromium rateLimit matches v21 {"name":"Error","status":429,"message":"login_limited","typed":true,"apiCode":"login_limited"}
+chromium dailyLimit matches v21 {"name":"Error","status":409,"message":"daily_limit","typed":true,"apiCode":"daily_limit"}
+chromium json500 matches v21 {"name":"Error","status":500,"message":"internal_error","typed":true,"apiCode":"internal_error"}
+chromium plain502 matches v21 {"name":"SyntaxError","status":null,"message":"Unexpected token 'B', \"Bad Gateway\" is not valid JSON","typed":false,"apiCode":null}
+chromium gateway503 matches v21 {"name":"Error","status":503,"message":"","typed":true,"apiCode":null}
+chromium slow401 matches v21 {"name":"Error","status":401,"message":"Unauthorized","typed":true,"apiCode":null}
+chromium slow403 matches v21 {"name":"Error","status":403,"message":"session_revoked","typed":true,"apiCode":null}
+chromium slowWithoutReason matches v21 {"name":"Error","status":503,"message":"http_error","typed":true,"apiCode":null}
+chromium jsonRevoked matches v21 {"name":"Error","status":403,"message":"session_revoked","typed":true,"apiCode":"session_revoked"}
+chromium plainJsonRevoked matches v21 {"name":"Error","status":403,"message":"session_revoked","typed":true,"apiCode":null}
+chromium malformedRevoked matches v21 {"name":"SyntaxError","status":null,"message":"Expected property name or '}' in JSON at position 1 (line 1 column 2)","typed":false,"apiCode":null}
+chromium emptyError matches v21 {"name":"Error","status":403,"message":"","typed":true,"apiCode":null}
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: null401
++ actual - expected
+
+  {
++   message: '',
++   name: 'Error',
++   status: 401,
++   typed: true
+-   message: "Cannot read properties of null (reading 'error')",
+-   name: 'TypeError',
+-   status: null,
+-   typed: false
+  }
+
+    at file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/family-private-api-errors.mjs:132:12 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: { name: 'Error', status: 401, message: '', typed: true },
+  expected: {
+    name: 'TypeError',
+    status: null,
+    message: "Cannot read properties of null (reading 'error')",
+    typed: false
+  },
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.1

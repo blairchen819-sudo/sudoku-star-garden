@@ -35,12 +35,16 @@ const faults = {
   plainJsonRevoked: [403, text, { error: 'session_revoked' }],
   malformedRevoked: [403, json, '{'],
   emptyError: [403, json, { error: '' }],
+  null401: [401, json, null],
+  null403: [403, json, null],
+  null500: [500, json, null],
 };
 
 const authority = JSON.parse(exportPlaySave(readFamily(null, true), { includeOnline: true })).save;
 const server = createServer(async (request, response) => {
   const { pathname: path } = new URL(request.url, 'http://127.0.0.1');
   if (path === '/fixture') return response.writeHead(200, { 'Content-Type': 'text/html' }).end('<title>API fixture</title>');
+  if (path === '/null-auth/auth/v1/token') return response.writeHead(401, { 'Content-Type': json }).end('null');
   if (path === '/auth/v1/token') {
     return response.writeHead(401, { 'Content-Type': json })
       .end(JSON.stringify({ error_code: 'invalid_credentials', message: 'Invalid credentials' }));
@@ -114,6 +118,8 @@ try {
     }
     configurePrivateApi({ url: location.origin, key: 'synthetic-probe' });
     errors.directLogin = await shape(() => privateApi()('/login', 'POST', { username: 'fixture', password: 'fixture' }));
+    configurePrivateApi({ url: location.origin + '/null-auth', key: 'synthetic-probe' });
+    errors.directLoginNull = await shape(() => privateApi()('/login', 'POST', { username: 'fixture', password: 'fixture' }));
     return { errors, conflicts };
   }, { names: Object.keys(faults), prefix, authority });
 
@@ -128,7 +134,10 @@ try {
     const expectedCode = delayReason === undefined && type.startsWith(json) && typeof value?.error === 'string' && value.error
       ? value.error : null;
     assert.equal(apiCode, expectedCode, name);
-    if (['plain502', 'malformedRevoked'].includes(name)) {
+    if (value === null) {
+      assert.equal(shape.name, 'TypeError');
+      assert.equal(shape.status, null);
+    } else if (['plain502', 'malformedRevoked'].includes(name)) {
       assert.equal(shape.name, 'SyntaxError');
       assert.equal(shape.status, null);
     } else {
@@ -138,6 +147,7 @@ try {
     console.log(engine, name, 'matches v21', JSON.stringify(actual));
   }
   assert.equal(after.errors.slowWithoutReason.message, 'http_error');
+  assert.deepEqual(after.errors.directLoginNull, after.errors.directLogin);
   assert.deepEqual(after.conflicts, before.conflicts);
   for (const [name, conflict] of Object.entries(after.conflicts)) {
     assert.deepEqual(conflict.seen, ['PUT', 'GET']);

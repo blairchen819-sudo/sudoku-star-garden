@@ -27,10 +27,11 @@ const publicLink = process.argv.includes('--public-link');
 const equalProbe = process.argv.includes('--equal');
 const revokeResponseProbe = process.argv.includes('--revocation-response');
 const reloginProbe = process.argv.includes('--api-relogin');
+const nullResponseProbe = process.argv.includes('--null-response');
 const tracing = upgradeRace || bookmark || publicLink || portalEntry || equalProbe;
 const base = '22456caa6f9c716a9c6bed8a24d8c24c53e0fec5';
 const directory = await mkdtemp(join(tmpdir(), 'family-stars-ipad-'));
-const evidence = 'output/evidence/ipad-old-art/revision-4/' + (portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : upgradeRace ? 'race-' : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : revokeResponseProbe ? 'revocation-response-' : reloginProbe ? 'api-relogin-' : '') + engine;
+const evidence = 'output/evidence/ipad-old-art/revision-5/' + (portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : upgradeRace ? 'race-' : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : revokeResponseProbe ? 'revocation-response-' : reloginProbe ? 'api-relogin-' : nullResponseProbe ? 'null-response-' : '') + engine;
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
   json: 'application/json', txt: 'text/plain', mp3: 'audio/mpeg', svg: 'image/svg+xml' };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -567,6 +568,46 @@ run: try {
   assert.equal(initialLedger.seed, familySeed);
   assert.equal(initialLedger.base.counts[collectedBefore], 3);
   assert.equal(initialLedger.ledger.draws[oldPending].rule, 'legacy');
+  if (nullResponseProbe) {
+    await dismissedDraw(peer);
+    await startAlbum(peer);
+    for (const tab of [family, peer]) {
+      assert.equal(await tiles(tab).filter({ hasText: '未解锁' }).count(), 24);
+      await tiles(tab).first().tap();
+      await tab.locator('#star-card-dialog[open]').waitFor();
+    }
+    assert.ok(await family.evaluate(() => syntheticGame.sync()));
+    const marker = 'synthetic-profile:' + profile + ':revocation';
+    const backup = { epoch: JSON.parse(grant).epoch, legacy: oldFamily.constellations };
+    await family.evaluate(({ key, backup }) => localStorage.setItem(key, JSON.stringify(backup)), { key: backupKey, backup });
+    const snapshot = tab => tab.evaluate(keys => ({
+      grant: sessionStorage.getItem('synthetic-game-grant'),
+      records: keys.map(key => localStorage.getItem(key)),
+    }), [stableSaveKey, albumKey, backupKey, marker]);
+    const before = await Promise.all([family, peer].map(snapshot));
+    assert.ok(before.every(state => state.grant === grant && state.records.slice(0, 3).every(Boolean)));
+    nextReloginResponse = { status: 403, type: 'application/json', value: null };
+    await family.evaluate(() => window.dispatchEvent(new Event('online')));
+    await family.waitForFunction(() => document.getElementById('private-shell').hidden ||
+      document.getElementById('private-status').textContent.includes('私库同步失败'));
+    const after = await Promise.all([family, peer].map(snapshot));
+    const retained = JSON.stringify(after) === JSON.stringify(before);
+    if (!retained) {
+      console.log('403 JSON null changed local state:', JSON.stringify(after.map(state => ({
+        grant: Boolean(state.grant), save: Boolean(state.records[0]), album: Boolean(state.records[1]), backup: Boolean(state.records[2]),
+      }))));
+    }
+    assert.ok(retained, '403 JSON null must preserve both grants and byte-identical save, ledger, backup and marker');
+    for (const tab of [family, peer]) {
+      assert.equal(await tab.locator('#private-shell:not([hidden]) #star-card-dialog[open]').count(), 1);
+      assert.equal(await tiles(tab).count(), 36);
+      assert.equal(await tiles(tab).filter({ hasText: '未解锁' }).count(), 24);
+      assert.equal((await ledger(tab)).seed, familySeed);
+    }
+    assert.deepEqual(await db(root), dbBefore);
+    console.log('403 JSON null during reconnect sync: 12 cards and original seed retained in both tabs; grants, shared save, ledger, backup and marker byte-identical');
+    break run;
+  }
   await waitForAlbumArt(family);
   await shot(family, 'family-album-front');
   await tiles(family).first().tap();
@@ -719,11 +760,12 @@ run: try {
   await tiles(peer).first().tap();
   await peer.locator('#star-card-dialog[open]').waitFor();
   const beforeRevoke = await store.parentPlay(parent, profile);
+  const { epoch } = JSON.parse(grant);
+  const backup = { epoch, legacy: { seed: familySeed, counts: { [collectedBefore]: 3 } } };
+  await family.evaluate(({ key, backup }) => localStorage.setItem(key, JSON.stringify(backup)), { key: backupKey, backup });
+  assert.deepEqual(await read(peer, backupKey), backup);
   if (revokeResponseProbe) {
-    const { epoch, profile } = JSON.parse(grant);
     const marker = 'synthetic-profile:' + profile + ':revocation';
-    const backup = { epoch, legacy: { seed: familySeed, counts: { [collectedBefore]: 3 } } };
-    await family.evaluate(({ key, backup }) => localStorage.setItem(key, JSON.stringify(backup)), { key: backupKey, backup });
     const originalMarker = await read(family, marker);
     const originalAccount = await read(family, stableSaveKey);
     const faultModes = ['timeout', 'malformed', 'plain'];
@@ -754,13 +796,15 @@ run: try {
     await tab.locator('#private-shell').waitFor({ state: 'hidden' });
     assert.equal(await tab.locator('#star-card-dialog[open], #star-album[open]').count(), 0);
     assert.equal(await ledger(tab), null);
+    assert.equal(await read(tab, stableSaveKey), null);
+    assert.equal(await read(tab, backupKey), null);
     await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
   }
   assert.equal(deniedPlayReads, 1);
   assert.equal(await ledger(family), null);
   assert.deepEqual(await store.parentPlay(parent, profile), beforeRevoke);
   assert.deepEqual(await db(root), currentDb);
-  console.log('one remote 403 session_revoked closes both open tabs and blocks the old epoch from recreating stars');
+  console.log('one remote 403 session_revoked closes both open tabs, clears shared save and backup, and blocks the old epoch from recreating stars');
   await context.close();
 
   for (const mode of ['invalid-credits', 'invalid-library']) {
