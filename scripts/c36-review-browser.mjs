@@ -16,7 +16,7 @@ const evidence = new URL('../output/evidence/star-cards-36/', import.meta.url);
 const current = new URL('../dist/', import.meta.url);
 const v18 = new URL('../node_modules/.star-v18/dist/', import.meta.url);
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
-  mp3: 'audio/mpeg', txt: 'text/plain' };
+  mp3: 'audio/mpeg', svg: 'image/svg+xml', txt: 'text/plain' };
 const requests = [];
 const issues = [];
 let version = 'current';

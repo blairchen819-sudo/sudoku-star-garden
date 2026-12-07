@@ -1,8 +1,9 @@
-import { createSession, DAILY_LIMIT, prepareOfflineGames, shanghaiDate } from './games-common.js';
+import { createSession, DAILY_LIMIT, prepareOfflineGames, shanghaiDate, shanghaiDayEnd, shanghaiDayEndForDate } from './games-common.js';
 import { GAME_NAMES, beginPinAttempt, exportPlaySave, gameSetting, localId, pinDigest, remainingStarts,
   reserveStart, validPin, verifyPinAttempt } from './family.js';
 import { planEgg } from './egg-delivery.js';
-import { planInsect } from './insect-light.js';
+import { insectSettledAt, insectSignature, planInsect, recomputeInsectLevels, settleExpiredInsect } from './insect-light.js';
+import { INSECT_BANK_VERSION } from './library/insect-sequences.js';
 import { planDetective } from './number-detective.js';
 import { mountEggDelivery } from './egg-delivery-view.js';
 import { mountInsectLight } from './insect-light-view.js';
@@ -18,6 +19,7 @@ const newGames = {
   'number-detective': { plan: planDetective, mount: mountNumberDetective, items: plan => plan.questions.map(item => item.id) },
 };
 const NEW_ROUND_MS = 120_000;
+const OBSERVATION_ROUND_MS = 300_000;
 const PRACTICE_COMPLETION_POINTS = 10;
 const saveError = '存档暂时无法保存，请稍后再试。';
 
@@ -26,6 +28,57 @@ export function startMessage(family, game, now, mode) {
   if (globalThis.syntheticGame?.offline() && !remainingStarts(family, game, now, mode)) return '请联网后开新局。';
   if (!remainingStarts(family, game, now, mode)) return '今天的开局次数已用完。';
   return null;
+}
+
+function insectSeenList(family, level, mode) {
+  if (mode === 'observation') {
+    return family.protection.rounds
+      .filter(row => row.game === 'insect-light' && row.mode === 'observation')
+      .flatMap(row => (row.item_ids ?? []).map(item_id => ({ item_id })));
+  }
+  const key = String(level);
+  const direct = (family.protection.insectSeen?.[key] ?? []).map(signature => ({ signature }));
+  const fromRounds = family.protection.rounds
+    .filter(row => row.game === 'insect-light' && row.mode !== 'observation')
+    .flatMap(row => {
+      const prefix = `insect-l${level}-`;
+      const ids = (row.item_ids ?? []).filter(id => id.startsWith(prefix) || (level === 1 && /^insect-[GR]+$/.test(id)));
+      return ids.map(item_id => ({ item_id }));
+    });
+  return [...direct, ...fromRounds];
+}
+
+// An old-bank challenge whose deadline is the day end was reserved by the
+// current server, which only settles level records: restart it as level 1.
+function upgradeLegacyInsect(family, round) {
+  if (round.game !== 'insect-light' || round.mode === 'observation' || round.end_reason ||
+    !round.plan || round.plan.bank_version === INSECT_BANK_VERSION || !round.started_shanghai_date ||
+    round.deadline !== shanghaiDayEndForDate(round.started_shanghai_date)) return;
+  const plan = planInsect({ mode: 'practice', level: 1, seen: insectSeenList(family, 1, 'practice') });
+  if (!plan) return;
+  round.plan = plan;
+  round.item_ids = [plan.sequence.id];
+  delete round.snapshot;
+  recordInsectSeen(family, 1, plan.sequence);
+}
+
+function recordInsectSeen(family, level, sequence) {
+  const sig = insectSignature(sequence);
+  if (!sig) return;
+  const key = String(level);
+  const seen = (family.protection.insectSeen ??= {});
+  const list = (seen[key] ??= []);
+  if (!list.includes(sig)) list.push(sig);
+}
+
+function finishedInsectToday(family, at) {
+  const today = shanghaiDate(at);
+  const row = family.protection.rounds.findLast(item =>
+    item.game === 'insect-light' && item.mode !== 'observation' &&
+    item.started_shanghai_date === today && item.end_reason);
+  if (!row) return null;
+  const passed = Number.isInteger(row.summary?.points) ? row.summary.points : (row.plan?.passed ?? 0);
+  return { passed, note: row.plan?.note ?? null };
 }
 
 export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendSudoku, syncLegacy, syncSudoku, privateGame }) {
@@ -38,9 +91,28 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   let route;
   let current;
   let revision = 0;
+  let settlingExpired = false;
   const owner = localId();
   if (!privateGame) prepareOfflineGames();
   const savedRound = id => getFamily().protection.rounds.find(row => row.round_id === id);
+
+  function settleExpiredIfNeeded() {
+    const family = getFamily();
+    const at = now();
+    const resumableOnRoute = route === 'insect-light' ? openRound(family, 'insect-light')?.round_id : null;
+    const hasExpired = family.protection.rounds.some(row =>
+      row.game === 'insect-light' && row.mode !== 'observation' &&
+      row.round_id !== current?.id && row.round_id !== resumableOnRoute &&
+      !row.end_reason && row.deadline && at >= row.deadline);
+    if (!hasExpired || settlingExpired) return;
+    settlingExpired = true;
+    void update((target, time) => {
+      settleExpiredInsect(target, time, { excludeRoundId: current?.id ?? resumableOnRoute });
+      return null;
+    }).finally(() => {
+      settlingExpired = false;
+    });
+  }
 
   function quota(game) {
     return gameSetting(getFamily(), game).paused ? '家长已暂停'
@@ -49,6 +121,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   }
 
   function refresh() {
+    settleExpiredIfNeeded();
     for (const node of quotas) node.textContent = quota(node.dataset.quota);
     const oldGame = route === 'dino' ? 'dino-ten' : route === 'sudoku' ? 'sudoku' : null;
     get('protective-quota').hidden = !oldGame;
@@ -64,15 +137,37 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       }
     }
     if (Object.hasOwn(newGames, route)) {
-      const error = startMessage(getFamily(), route, now(), mode.value);
-      const remaining = remainingStarts(getFamily(), route, now(), mode.value);
-      const label = error || `当前模式今日剩余 ${remaining} 次开局。`;
-      if (newQuota.textContent !== label) newQuota.textContent = label;
-      form.querySelector('button').disabled = Boolean(current || error);
+      if (route === 'insect-light') {
+        const family = getFamily();
+        const at = now();
+        const done = finishedInsectToday(family, at);
+        const error = startMessage(family, route, at, 'practice');
+        const label = gameSetting(family, route).paused ? '这款游戏已由家长暂停。'
+          : done ? '今天的挑战已结算，明天再来。'
+          : (error || `今日挑战剩余 ${remainingStarts(family, route, at, 'practice')} 次。`);
+        if (newQuota.textContent !== label) newQuota.textContent = label;
+        if (current && !current.id) current.controller?.setTodayDone?.(done);
+      } else {
+        const error = startMessage(getFamily(), route, now(), mode.value);
+        const remaining = remainingStarts(getFamily(), route, now(), mode.value);
+        const label = error || `当前模式今日剩余 ${remaining} 次开局。`;
+        if (newQuota.textContent !== label) newQuota.textContent = label;
+        form.querySelector('button').disabled = Boolean(current || error);
+      }
     }
     if (!current?.id || current.writing) return;
     const round = savedRound(current.id);
     if (!round || round.resume_owner !== owner || round.end_reason) {
+      if (route === 'insect-light') {
+        const done = round?.mode !== 'observation' ? finishedInsectToday(getFamily(), now()) : null;
+        if (round?.end_reason && done) {
+          current.controller?.dispose();
+          current = undefined;
+          mountInsectIdle();
+          notice.textContent = '这局已在另一个页面结束。';
+          return;
+        }
+      }
       detach();
       notice.textContent = '这局已在另一个页面继续或结束。';
     } else if (gameSetting(getFamily(), route).paused || now() >= round.deadline) {
@@ -104,6 +199,8 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     get('sudoku').hidden = route !== 'sudoku';
     get('dino').hidden = route !== 'dino';
     get('new-game').hidden = !Object.hasOwn(newGames, route);
+    get('new-game').dataset.game = Object.hasOwn(newGames, route) ? route : '';
+    form.hidden = route === 'insect-light';
     get('choose-lobby').hidden = route === 'lobby';
     for (const id of ['sudoku-total', 'collection', 'star-album-open', 'library']) get(id).hidden = route !== 'sudoku';
     if (Object.hasOwn(newGames, route)) get('new-game-title').textContent = GAME_NAMES[route];
@@ -140,6 +237,13 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     refresh();
   }
 
+  function emitActiveEvent(active, roundId, event) {
+    if (!active.writing.imported_play && privateGame?.canResume(roundId)) {
+          active.pending.push(active.clock ? timeRendererEvent(active.clock, event) : event);
+        }
+    if (event.event_type === 'round_end') active.writing.end_reason = event.end_reason;
+  }
+
   function mount(active, round, terminalReason) {
     const { game, plan, round_id: roundId } = round;
     active.id = roundId;
@@ -148,23 +252,46 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       snapshot: round.snapshot,
       run: active.run,
       onEvent(event) {
-        if (!active.writing.imported_play && privateGame?.canResume(roundId)) {
-          active.pending.push(active.clock ? timeRendererEvent(active.clock, event) : event);
-        }
-        if (event.event_type === 'round_end') active.writing.end_reason = event.end_reason;
+        emitActiveEvent(active, active.id ?? roundId, event);
       },
       onFinish(summary) {
         notice.textContent = '';
-        const points = summary.award_eligible ? PRACTICE_COMPLETION_POINTS : 0;
-        if (points) recordCompletion(active.family.rewards, roundId, points, active.at, game);
+        const currentId = active.id ?? roundId;
+        const isInsect = game === 'insect-light';
+        const points = isInsect ? (summary.points ?? 0)
+          : (summary.award_eligible ? PRACTICE_COMPLETION_POINTS : 0);
+        const settledAt = isInsect
+          ? insectSettledAt(active.writing, active.at)
+          : summary.end_reason === 'timeout' && active.writing?.deadline
+            ? Math.min(active.at, active.writing.deadline - 1)
+            : active.at;
+        if (points) recordCompletion(active.family.rewards, currentId, points, settledAt, game);
         active.writing.summary = { points };
-        if (points) play.querySelector('[role="status"]').textContent = `本局完成，获得 ${points} 分。`;
+        if (isInsect && active.writing.plan) {
+          active.writing.plan.passed = summary.passed ?? points;
+          if (Number.isInteger(summary.level)) active.writing.plan.level = summary.level;
+          if (Array.isArray(summary.levels)) active.writing.plan.levels = structuredClone(summary.levels);
+        }
+        if (points) {
+          const statusNode = play.querySelector('[role="status"]');
+          if (statusNode) statusNode.textContent = `本局完成，获得 ${points} 分。`;
+        }
       },
     };
+    if (game === 'insect-light') {
+      options.trained = Boolean(getFamily().protection.insectTrained);
+      options.todayDone = finishedInsectToday(getFamily(), now());
+      options.onTrained = () => update(family => {
+        family.protection.insectTrained = true;
+        return null;
+      });
+      options.advanceLevel = nextLevel => advanceInsectLevel(active, active.id, nextLevel);
+      options.startRound = selectedMode => startInsectFromShell(selectedMode);
+    }
     active.controller?.dispose();
     active.controller = newGames[game].mount(play, plan, game === 'insect-light'
-      ? { ...options, reservation: { plan, roundId } } : options);
-    if (terminalReason) active.controller.interrupt(terminalReason);
+      ? { ...options, reservation: { plan, roundId, snapshot: round.snapshot, terminalReason } } : options);
+    if (terminalReason && game !== 'insect-light') active.controller.interrupt(terminalReason);
   }
 
   function transact(active, change) {
@@ -181,6 +308,15 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
           const snapshot = active.controller?.snapshot();
           if (snapshot) {
             active.writing.snapshot = snapshot;
+            if (active.writing.game === 'insect-light' && active.writing.plan && Number.isInteger(snapshot.passed)) {
+              active.writing.plan.passed = snapshot.passed;
+              if (Number.isInteger(snapshot.level) && snapshot.level >= (active.writing.plan.level ?? 1)) {
+                active.writing.plan.level = snapshot.level;
+              }
+              if (Array.isArray(snapshot.levels)) {
+                active.writing.plan.levels = structuredClone(snapshot.levels);
+              }
+            }
           } else if (active.writing) {
             delete active.writing.snapshot;
           }
@@ -198,7 +334,14 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         return;
       }
       for (const event of pending) privateGame?.renderer(event.round_id, event);
-      if (active.id && savedRound(active.id)?.end_reason) closeController(active);
+      if (active.id && savedRound(active.id)?.end_reason) {
+        if (active.game === 'insect-light') {
+          active.id = null;
+          refresh();
+        } else {
+          closeController(active);
+        }
+      }
       if (current === active) refresh();
     });
   }
@@ -214,8 +357,13 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       active.writing = round;
       const reason = endReason(family, round, at, rollback);
       if (reason) {
-        active.controller.interrupt(reason);
-        notice.textContent = reason === 'timeout' ? '本局已超时。' : '本局已中断。';
+        if (round.game === 'insect-light' && reason === 'parent_pause') {
+          active.controller.interrupt('parent_pause');
+          notice.textContent = '这款游戏已由家长暂停。';
+        } else {
+          active.controller.interrupt(reason);
+          notice.textContent = reason === 'timeout' ? '本局已超时。' : '本局已中断。';
+        }
       }
       else if (hidden || !document.hidden) action();
       return null;
@@ -235,7 +383,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
 
   function validSnapshot(round) {
     const { plan, snapshot } = round;
-    if (!snapshot) return false;
+    if (!snapshot) return round.game === 'insect-light' && round.mode !== 'observation' && Boolean(plan?.sequence);
     if (round.game === 'egg-delivery') {
       const { step, errors, reviews, hints, phase, readyAt } = snapshot;
       return [step, errors, reviews, hints].every(count) && step < plan.route?.length &&
@@ -247,30 +395,56 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       return [index, correct, hints, draft].every(count) && correct <= index &&
         index < plan.questions?.length;
     }
-    const { index, active, totals, nextAt } = snapshot;
-    return count(index) && index < plan.sequence?.goals?.length && Number.isFinite(nextAt) &&
+    const { index, active, totals, nextAt, phase, level, passed } = snapshot;
+    const phaseOk = phase === undefined || ['run', 'paused', 'passed', 'done'].includes(phase);
+    const levelOk = level === undefined || (Number.isInteger(level) && level >= 1);
+    const passedOk = passed === undefined || count(passed);
+    return count(index) && levelOk && passedOk && phaseOk &&
+      index <= (plan.sequence?.goals?.length ?? 0) && Number.isFinite(nextAt) &&
       totals && ['go_opportunities', 'omissions', 'stop_opportunities', 'commissions'].every(key => count(totals[key])) &&
-      (active === null || (active?.trial === index + 1 &&
+      (active === null || (Number.isInteger(active?.trial) && active.trial >= 1 &&
         active.target === plan.sequence.goals[index]));
   }
 
   function attach(active, round, family, at, rollback) {
+    upgradeLegacyInsect(family, round);
     const valid = validSnapshot(round);
     const reason = endReason(family, round, at, rollback)
       ?? (valid ? null : 'unsafe_resume');
-    mode.value = round.plan.mode;
-    get('new-game-difficulty').value = round.plan.difficulty;
+    if (round.game !== 'insect-light') {
+      mode.value = round.plan.mode;
+      get('new-game-difficulty').value = round.plan.difficulty;
+    }
     round.resume_owner = owner;
     active.writing = round;
     if (!valid) {
-      const session = createSession(round.game, round.plan, {
-        roundId: round.round_id, now,
-        onEvent: event => { if (!round.imported_play && privateGame?.canResume(round.round_id)) active.pending.push(event); },
-        onFinish: () => { round.summary = { points: 0 }; },
-      });
-      session.finish(reason);
-      round.end_reason = reason;
-      active.id = round.round_id;
+      if (round.game === 'insect-light' && reason === 'timeout' && round.mode !== 'observation') {
+        settleExpiredInsect(family, at, {
+          onEvent: event => {
+            if (event.round_id === round.round_id && !round.imported_play && privateGame?.canResume(round.round_id)) {
+              active.pending.push(event);
+            }
+          },
+        });
+        active.id = round.round_id;
+      } else {
+        const verifiedPassed = round.game === 'insect-light' && round.mode !== 'observation' && reason === 'parent_pause'
+          ? recomputeInsectLevels(round.plan?.levels).passed
+          : 0;
+        const session = createSession(round.game, round.plan, {
+          roundId: round.round_id, now,
+          onEvent: event => { if (!round.imported_play && privateGame?.canResume(round.round_id)) active.pending.push(event); },
+          onFinish: () => {
+            if (verifiedPassed > 0) {
+              recordCompletion(family.rewards, round.round_id, verifiedPassed, insectSettledAt(round, at), 'insect-light');
+            }
+            round.summary = { points: verifiedPassed };
+          },
+        });
+        session.finish(reason);
+        round.end_reason = reason;
+        active.id = round.round_id;
+      }
     } else {
       mount(active, round, reason);
     }
@@ -279,20 +453,166 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       : round.end_reason ? '上一局最后一个信号已中断。' : '已继续上一局。';
   }
 
+  async function startInsectFromShell(selectedMode = 'practice') {
+    if (!current || route !== 'insect-light') return { error: '已离开这款游戏。' };
+    const active = current;
+    const token = revision;
+    const roundId = localId();
+    const game = 'insect-light';
+    let duration = OBSERVATION_ROUND_MS;
+
+    function choosePlan(family, at, rollback) {
+      settleExpiredInsect(family, at, { excludeRoundId: openRound(family, game)?.round_id });
+      if (token !== revision || document.hidden) return '已离开这款游戏。';
+      if (rollback) return '设备时间往回调了，请家长核对时间。';
+      if (selectedMode !== 'observation' && finishedInsectToday(family, at)) return '今天的挑战已经完成，明天再来。';
+      const error = startMessage(family, game, at, selectedMode);
+      if (error) return error;
+      duration = selectedMode === 'observation' ? OBSERVATION_ROUND_MS : Math.max(1000, shanghaiDayEnd(at) - at);
+      return planInsect({ mode: selectedMode, level: 1, seen: insectSeenList(family, 1, selectedMode) }) ?? '这一档的题目暂时用完了。';
+    }
+
+    let privatePlan;
+    if (privateGame) {
+      privatePlan = await update(choosePlan, { checkpoint: false });
+      const error = typeof privatePlan === 'string' ? privatePlan : await privateGame.reserve(roundId, game, {
+        plan: privatePlan, item: privatePlan.sequence.id, duration,
+        mode: selectedMode === 'observation' ? 'observation' : 'play',
+        difficulty: privatePlan.difficulty,
+      });
+      if (error) return { error };
+    }
+
+    let mountedReservation = null;
+    await transact(active, (family, at, rollback) => {
+      const existing = openRound(family, game);
+      settleExpiredInsect(family, at, { excludeRoundId: existing?.round_id });
+      if (document.hidden) return '已离开这款游戏。';
+      if (existing) {
+        attach(active, existing, family, at, rollback);
+        return null;
+      }
+      const plan = privatePlan ?? choosePlan(family, at, rollback);
+      if (typeof plan === 'string') return plan;
+      const deadline = privateGame?.deadline(roundId)
+        ?? (selectedMode === 'observation' ? at + OBSERVATION_ROUND_MS : shanghaiDayEnd(at));
+      const round = reserveStart(family, game, selectedMode, at, roundId, {
+        difficulty: plan.difficulty, condition: plan.condition, plan,
+        item_ids: [plan.sequence.id], deadline, resume_owner: owner,
+      });
+      if (!round) return '本局未能保留，请重新开始。';
+      if (selectedMode !== 'observation') recordInsectSeen(family, 1, plan.sequence);
+      active.id = roundId;
+      active.writing = round;
+      mountedReservation = { plan, roundId, snapshot: round.snapshot };
+      return null;
+    });
+    if (privateGame && active.id !== roundId) privateGame.interrupt(roundId, 'page_hidden');
+    if (!mountedReservation) return { error: notice.textContent || '暂时不能开始，请再试一次。' };
+    return mountedReservation;
+  }
+
+  async function advanceInsectLevel(active, roundId, nextLevel) {
+    let outcome = null;
+    await transact(active, (family, at, rollback) => {
+      const round = family.protection.rounds.find(row => row.round_id === roundId);
+      if (!round || round.resume_owner !== owner || round.end_reason) return null;
+      const reason = endReason(family, round, at, rollback);
+      if (reason) {
+        outcome = { interrupted: reason };
+        return null;
+      }
+      const nextPlan = planInsect({
+        mode: 'practice',
+        level: nextLevel,
+        seen: insectSeenList(family, nextLevel, 'practice'),
+      });
+      if (!nextPlan) {
+        outcome = { exhausted: true };
+        return null;
+      }
+      active.writing = round;
+      round.plan = { ...nextPlan, passed: round.plan.passed, levels: structuredClone(round.plan.levels ?? []) };
+      round.condition = nextPlan.condition;
+      round.item_ids = [...(round.item_ids ?? []), nextPlan.sequence.id];
+      recordInsectSeen(family, nextLevel, nextPlan.sequence);
+      outcome = { plan: structuredClone(round.plan) };
+      return null;
+    });
+    return outcome ?? { interrupted: 'manual_exit' };
+  }
+
+  function mountInsectIdle() {
+    if (route !== 'insect-light' || current) return;
+    const active = setupActive('insect-light');
+    active.controller = mountInsectLight(play, {
+      trained: Boolean(getFamily().protection.insectTrained),
+      todayDone: finishedInsectToday(getFamily(), now()),
+      run: active.run,
+      now,
+      onTrained: () => update(family => {
+        family.protection.insectTrained = true;
+        return null;
+      }),
+      startRound: selectedMode => startInsectFromShell(selectedMode),
+      advanceLevel: nextLevel => advanceInsectLevel(active, active.id, nextLevel),
+      onEvent(event) {
+        if (active.writing) emitActiveEvent(active, active.id, event);
+      },
+      onFinish(summary) {
+        notice.textContent = '';
+        if (!active.writing) return;
+        const points = summary.points ?? 0;
+        const settledAt = insectSettledAt(active.writing, active.at);
+        if (points) recordCompletion(active.family.rewards, active.id, points, settledAt, 'insect-light');
+        active.writing.summary = { points };
+        if (active.writing.plan) {
+          active.writing.plan.passed = summary.passed ?? points;
+          if (Number.isInteger(summary.level)) active.writing.plan.level = summary.level;
+          if (Array.isArray(summary.levels)) active.writing.plan.levels = structuredClone(summary.levels);
+        }
+        const statusNode = play.querySelector('[role="status"]');
+        if (points && statusNode) statusNode.textContent = `本局完成，获得 ${points} 分。`;
+      },
+    });
+  }
+
   async function recover() {
-    if (current || document.hidden || !openRound(getFamily(), route)) return;
+    if (current || document.hidden) return;
+    if (route === 'insect-light' && !openRound(getFamily(), 'insect-light')) {
+      await update((family, at) => {
+        settleExpiredInsect(family, at);
+        return null;
+      });
+      if (!openRound(getFamily(), 'insect-light')) {
+        mountInsectIdle();
+        return;
+      }
+    }
+    if (!openRound(getFamily(), route)) return;
     const active = setupActive(route);
     await transact(active, (family, at, rollback) => {
       const round = openRound(family, active.game);
+      if (active.game === 'insect-light') {
+        settleExpiredInsect(family, at, { excludeRoundId: round?.round_id });
+      }
       if (round && !document.hidden) attach(active, round, family, at, rollback);
       return null;
     });
-    if (!active.id) closeController(active);
+    if (!active.id) {
+      if (route === 'insect-light') {
+        active.controller?.dispose();
+        current = undefined;
+        mountInsectIdle();
+      } else {
+        closeController(active);
+      }
+    }
   }
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (current || !Object.hasOwn(newGames, route)) return;
+    if (current || !Object.hasOwn(newGames, route) || route === 'insect-light') return;
     const game = route;
     const token = ++revision;
     const roundId = localId();
@@ -321,7 +641,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         if (error) {
           if (current === active) {
             notice.textContent = error;
-            if (game !== 'insect-light') closeController(active);
+            closeController(active);
           }
           return;
         }
@@ -349,14 +669,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       if (privateGame && active.id !== roundId) privateGame.interrupt(roundId, 'page_hidden');
     }
 
-    if (game === 'insect-light') {
-      active.controller = mountInsectLight(play, start);
-      play.querySelector('.edu-game > button:last-child').addEventListener('click', () => {
-        if (!active.id && current === active) closeController(active);
-      });
-    } else {
-      await start();
-    }
+    await start();
   });
 
   setupLimitSettings({ getFamily, update, refresh: () => { syncLegacy(); refresh(); } });

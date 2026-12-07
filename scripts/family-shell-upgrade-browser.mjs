@@ -39,7 +39,7 @@ try {
   assert.match(await readFile(join(work, 'new', 'play/index.html'), 'utf8'), new RegExp(marker));
 
   let side = 'old';
-  const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg' };
+  const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg', svg: 'image/svg+xml' };
   server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname;
     const file = path.endsWith('/') ? path + 'index.html' : path;

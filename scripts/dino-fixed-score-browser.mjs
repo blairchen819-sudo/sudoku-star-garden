@@ -21,7 +21,7 @@ const evidence = new URL(`../output/evidence/dino-fixed-score/public-${engine}/`
 await mkdir(evidence, { recursive: true });
 const START = Date.parse('2026-12-06T08:00:00Z');
 const Q = 20_000;
-const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg', json: 'application/json', txt: 'text/plain' };
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg', svg: 'image/svg+xml', json: 'application/json', txt: 'text/plain' };
 const problems = [];
 const notes = [];
 const passes = [];
@@ -334,7 +334,7 @@ if (oldDist) {
   const started = Date.now();
   await until(async () => {
     const names = await cacheNames(installed);
-    return names.length === 1 && names[0].startsWith('star-garden-offline-v16-dino-fixed-score:');
+    return names.length === 1 && names[0].startsWith('star-garden-offline-v17-insect-light:');
   }, 'v16 activation');
   const activation = ((Date.now() - started) / 1000).toFixed(1);
   const after = await cacheNames(installed);

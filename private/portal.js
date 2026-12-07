@@ -393,7 +393,7 @@ function showLimits(snapshot) {
     button.textContent = '保存';
     const balance = document.createElement('output');
     function show(value, day) {
-      balance.textContent = ` ${day} 上海日 · ${value.paused ? '已暂停 · ' : ''}剩余 ${value.remaining.total} 次（观察 ${value.remaining.observation}）`;
+      balance.textContent = ` ${day} 上海日 · ${value.paused ? '已暂停 · ' : ''}剩余 ${value.remaining.total} 次（${game === 'insect-light' ? `挑战 ${value.remaining.play ?? value.remaining.total} · ` : ''}观察 ${value.remaining.observation}）`;
     }
     show(state, snapshot.shanghai_date);
     form.append(button, balance);

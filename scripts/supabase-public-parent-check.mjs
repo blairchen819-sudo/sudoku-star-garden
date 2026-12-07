@@ -322,7 +322,7 @@ check: try {
     const url = new URL(req.url, 'https://localhost');
     const path = url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname;
     if (path === '/index.html' && req.url === '/index.html') return res.writeHead(307, { Location: '/' }).end();
-    const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg' };
+    const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg', svg: 'image/svg+xml', txt: 'text/plain' };
     try {
       assert.match(path, /^\/[\w./-]+$/);
       const raw = await readFile(new URL(path.slice(1), serverRoot));

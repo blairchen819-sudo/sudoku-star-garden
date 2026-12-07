@@ -154,12 +154,19 @@ async function verify(engine) {
     await lobby();
 
     await open('insect-light');
-    await start();
-    await button('点昆虫').click();
-    await button('我会等一等').click();
-    await button('开始正式一局').click();
-    await play().locator('[data-signal="go"]').waitFor();
-    await button('点昆虫').click();
+    await button('今日挑战').click();
+    if (await button('开始练习').isVisible()) {
+      await button('开始练习').click();
+      await play().locator('.insect-target[data-signal="go"][data-live]').waitFor();
+      await play().locator('.insect-target').click();
+      await button('练习等一等').click();
+      await play().locator('.insect-target[data-signal="stop"][data-live]').waitFor();
+      await button('回到今日挑战').click();
+      await button('今日挑战').click();
+    }
+    await button('开始').click();
+    await play().locator('.insect-target[data-signal="go"][data-live]').waitFor();
+    await play().locator('.insect-target').click();
     await record('insect-light', 'answer');
     await lobby();
 

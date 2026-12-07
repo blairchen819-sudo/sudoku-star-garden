@@ -50,6 +50,7 @@ test('restoring an interrupted insect window keeps recorded taps and continues t
   game = createInsectLight(plan, log.options(game));
   game.suspend('page_reentry');
   assert.equal(game.present(), null);
+  assert.equal(game.resume(), true);
   log.advance(plan.gap_ms);
   game.present();
   game.tap();

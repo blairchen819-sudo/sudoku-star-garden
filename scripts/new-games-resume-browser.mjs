@@ -13,7 +13,7 @@ const server = createServer(async (req, res) => {
   try {
     if (!/^[\w./-]+$/.test(path) || path.includes('..')) throw new Error('Invalid path');
     const body = await readFile(new URL('../dist/' + path, import.meta.url));
-    const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg' };
+    const types = { js: 'text/javascript', html: 'text/html', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg', svg: 'image/svg+xml', txt: 'text/plain' };
     res.writeHead(200, { 'Content-Type': types[path.split('.').at(-1)] ?? 'application/octet-stream' });
     res.end(body);
   } catch {
@@ -57,7 +57,7 @@ try {
 
     await page.goto(base + '#' + game);
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-    await page.selectOption('#new-game-mode', 'observation');
+    if (game !== 'insect-light') await page.selectOption('#new-game-mode', 'observation');
     if (game === 'egg-delivery') {
       // The matched second observation is the route with a limited preview.
       const prior = await page.evaluate(async () => {
@@ -76,25 +76,28 @@ try {
       await page.reload();
       await page.selectOption('#new-game-mode', 'observation');
     }
-    await startGame(page);
     if (game === 'insect-light') {
-      await named(page, '点昆虫').click();
-      await named(page, '我会等一等').click();
-      await named(page, '开始正式一局').click();
+      await named(page, '家长观察').click();
+      await named(page, '进入观察').click();
+      await named(page, '开始').click();
+      await play(page).locator('.insect-target[data-live]').waitFor();
       await wait(page, 'trial', 1);
-      await named(page, '点昆虫').click();
+      await play(page).locator('.insect-target').click();
       assert.equal((await current(page)).snapshot.active.tapped, undefined);
-    } else if (game === 'egg-delivery') {
-      await wait(page, 'step', 0);
-      assert.equal((await current(page)).plan.condition, 'preview-hidden');
-      await page.clock.fastForward(6100);
-      await play(page).getByText('路线卡已收起。').waitFor();
-      await named(page, moves[(await current(page)).plan.route.steps[0]]).click();
-      await wait(page, 'step', 1);
     } else {
-      await wait(page, 'question', 0);
-      await named(page, String((await current(page)).plan.questions[0].answer)).click();
-      await wait(page, 'question', 1);
+      await startGame(page);
+      if (game === 'egg-delivery') {
+        await wait(page, 'step', 0);
+        assert.equal((await current(page)).plan.condition, 'preview-hidden');
+        await page.clock.fastForward(6100);
+        await play(page).getByText('路线卡已收起。').waitFor();
+        await named(page, moves[(await current(page)).plan.route.steps[0]]).click();
+        await wait(page, 'step', 1);
+      } else {
+        await wait(page, 'question', 0);
+        await named(page, String((await current(page)).plan.questions[0].answer)).click();
+        await wait(page, 'question', 1);
+      }
     }
     const original = await current(page);
     const before = (await rows(page)).length;
@@ -117,8 +120,8 @@ try {
     await page.reload();
     await verify(page);
     if (game === 'insect-light') {
+      await named(page, '继续').click();
       await wait(page, 'trial', 2);
-
     }
 
     // WebKit's emulated offline mode blocks the navigation before its service worker.
@@ -140,9 +143,9 @@ try {
       console.error(game, await notice(tab).textContent(), (await current(tab))?.end_reason);
       throw error;
     }
-    await page.locator('#new-game-play .edu-game').waitFor({ state: 'detached' });
+    await page.locator('#new-game-play .edu-game, #new-game-play .insect-shell').waitFor({ state: 'detached' });
     if (engine === 'webkit') await tab.locator('#choose-lobby').click();
-    await tab.clock.fastForward(121000);
+    await tab.clock.fastForward(game === 'insect-light' ? 301000 : 121000);
     if (engine === 'webkit') await tab.locator(`#lobby a[href="#${game}"]`).click();
     await wait(tab, 'end', 'timeout');
     const ended = await current(tab);
