@@ -48,6 +48,10 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     const copy = cachedSnapshot(localStorage.getItem(copyKey));
     return copy?.epoch === grant.epoch ? copy : undefined;
   }
+  function clearPrivateCopy(copyKey) {
+    const epoch = cachedSnapshot(localStorage.getItem(copyKey))?.epoch;
+    if (!Number.isSafeInteger(epoch) || epoch <= grant.epoch) localStorage.removeItem(copyKey);
+  }
   const put = record => { if (active()) localStorage.setItem(key, JSON.stringify(record)); };
   const storage = {
     getItem: () => read().local,
@@ -98,7 +102,7 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
 
   function clearStars(ids) {
     if (!active()) return;
-    if (privateCopy(backupKey)) localStorage.removeItem(backupKey);
+    clearPrivateCopy(backupKey);
     const record = read();
     const confirmed = { ...record.starConfirmed };
     if (!ids.some(id => Object.hasOwn(confirmed, id))) return;
@@ -182,10 +186,7 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   function clear() {
     stopped = true;
     if (read() !== empty) localStorage.removeItem(key);
-    for (const copyKey of [albumKey, backupKey]) {
-      const epoch = cachedSnapshot(localStorage.getItem(copyKey))?.epoch;
-      if (!Number.isSafeInteger(epoch) || epoch <= grant.epoch) localStorage.removeItem(copyKey);
-    }
+    for (const copyKey of [albumKey, backupKey]) clearPrivateCopy(copyKey);
   }
   return { storage, sync, clear, readStars, clearStars, notice: () => notice, pending: () => hasUpdates(read()) };
 }

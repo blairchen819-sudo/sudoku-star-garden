@@ -1,0 +1,24 @@
+(node:16714) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+webkit iPad Mini portrait { width: 768, height: 1024 }
+account write 1796610600424 1 true false
+v21 family controller and caches: {"controller":"http://127.0.0.1:49202/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:49202/","star-garden-private-shell:2a60dc866f6b7a696d83a0fe725fb118d8f5be1ca90f9551731d51f1237a153a"]}
+v21 root controller and caches: {"controller":"http://127.0.0.1:49202/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:49202/","star-garden-private-shell:2a60dc866f6b7a696d83a0fe725fb118d8f5be1ca90f9551731d51f1237a153a"]}
+v21 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+remote revision equals cached account: 1
+network 1796610600984 GET /functions/v1/family/game/play-state
+network 1796610600990 GET /functions/v1/family/game/play-state
+network 1796610601825 GET /play/offline-worker.js
+family worker 1796610601830 installing
+network 1796610601833 GET /play/media/constellations/credits.html
+family worker 1796610603671 installed
+family worker 1796610603671 activating
+family worker 1796610603672 activated
+controller and candidate cache observed 1796610603700 {"controller":"http://127.0.0.1:49202/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:49202/","star-garden-private-shell:124129310782016fe772466c4bd1b1ecfda14c3adda81fb12d6581a486a3451e"]}
+network 1796610603703 GET /functions/v1/family/game/play-state
+network 1796610603712 GET /functions/v1/family/game/play-state
+network 1796610603721 GET /functions/v1/family/game/play-state
+network 1796610603732 GET /functions/v1/family/game/play-state
+upgrade retention readback 1796610603894 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"controller":"http://127.0.0.1:49202/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:49202/","star-garden-private-shell:124129310782016fe772466c4bd1b1ecfda14c3adda81fb12d6581a486a3451e"]}
+PASS: direct ordinary refresh with equal revisions preserves old stars and the in-flight board

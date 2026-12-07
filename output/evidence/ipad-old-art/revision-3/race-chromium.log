@@ -1,0 +1,25 @@
+(node:16538) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796610596925 1 true false
+v21 family controller and caches: {"controller":"http://127.0.0.1:65520/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:65520/","star-garden-private-shell:953b89e2dc0dd0a845a178fd1a5d7dc4f55faab171465619673ea0e3e2d539ee"]}
+v21 root controller and caches: {"controller":"http://127.0.0.1:65520/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:65520/","star-garden-private-shell:953b89e2dc0dd0a845a178fd1a5d7dc4f55faab171465619673ea0e3e2d539ee"]}
+v21 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+remote ahead before ordinary refresh: 2
+network 1796610597354 GET /functions/v1/family/game/play-state
+account write 1796610597355 2 false false
+network 1796610597359 GET /functions/v1/family/game/play-state
+network 1796610598964 GET /play/offline-worker.js
+family worker 1796610598967 installing
+network 1796610598968 GET /play/media/constellations/credits.html
+family worker 1796610600877 installed
+family worker 1796610600884 activating
+family worker 1796610601893 activated
+controller and candidate cache observed 1796610601932 {"controller":"http://127.0.0.1:65520/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:65520/","star-garden-private-shell:8bb8e17d0235454ced7708b7d5beeb2ff2fcc5b9d2ddf018f6e8581ff2929471"]}
+network 1796610601937 GET /functions/v1/family/game/play-state
+network 1796610601943 GET /functions/v1/family/game/play-state
+network 1796610601959 GET /functions/v1/family/game/play-state
+network 1796610601972 GET /functions/v1/family/game/play-state
+upgrade retention readback 1796610602119 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":0,"repeats":0,"seed":false,"pending":false,"inFlight":true,"loginRequests":1},"controller":"http://127.0.0.1:65520/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:65520/","star-garden-private-shell:8bb8e17d0235454ced7708b7d5beeb2ff2fcc5b9d2ddf018f6e8581ff2929471"]}
+BLOCKED: direct /play/ with a newer server revision loses unarchived local stars

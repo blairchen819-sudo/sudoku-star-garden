@@ -1,0 +1,23 @@
+(node:15654) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+v21 family controller and caches: {"controller":"http://127.0.0.1:65328/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:65328/","star-garden-private-shell:adec32533c671d42a7af6a419f802f6469fcc32c92830ca86660dc332da1a464"]}
+v21 root controller and caches: {"controller":"http://127.0.0.1:65328/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:65328/","star-garden-private-shell:adec32533c671d42a7af6a419f802f6469fcc32c92830ca86660dc332da1a464"]}
+v21 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+controller and candidate cache observed 1796610589708 {"controller":"http://127.0.0.1:65328/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:65328/","star-garden-private-shell:d8c7d54e3f6bcb3085e024e9375c4932237afd44a28aa2b966d394a1d672f0d7"]}
+one ordinary refresh plus worker handoff: [
+  '/play/#sudoku',
+  '/play/?shell=d8c7d54e3f6bcb3085e024e9375c4932237afd44a28aa2b966d394a1d672f0d7#sudoku',
+  '/play/#sudoku'
+]
+candidate family controller and caches: {"controller":"http://127.0.0.1:65328/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:65328/","star-garden-private-shell:d8c7d54e3f6bcb3085e024e9375c4932237afd44a28aa2b966d394a1d672f0d7"]}
+candidate Orion uses public SHA-256 after one normal reload; v21 grant and operational save preserved
+family: 12 old IDs and repeat counts, 24 locked, bilingual flip, legacy pending and offline 307 credits verified
+candidate root controller and caches: {"controller":"http://127.0.0.1:65328/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:65328/","star-garden-private-shell:d8c7d54e3f6bcb3085e024e9375c4932237afd44a28aa2b966d394a1d672f0d7"]}
+family: wrong/incomplete boards gave nothing; accepted rare, no-card and repeated rare; lost receipt and peer reload deduplicated
+family: server rejection rolled back the score and issued no card
+shared origin: the same roundId produced different scoped results; root seed/save and family seed/ledger stayed independent
+timeout · status line 403 session_revoked · original epoch, two open cards, album and backup retained · 5368 ms
+malformed · status line 403 session_revoked · original epoch, two open cards, album and backup retained · 2 ms
+plain · status line 403 session_revoked · original epoch, two open cards, album and backup retained · 4 ms

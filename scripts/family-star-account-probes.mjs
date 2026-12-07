@@ -108,6 +108,12 @@ try {
     localStorage.setItem(a, JSON.stringify({ epoch: newGrant.epoch, revision: 7, local: JSON.stringify(saved) }));
     backupFamilyStars(localStorage);
     const staysConsumed = localStorage.getItem(backup) === null;
+    const cleanup = [3, 4, 5, null].map(epoch => {
+      const raw = JSON.stringify({ ...archived, epoch });
+      localStorage.setItem(backup, raw);
+      resumed.clearStars([]);
+      return localStorage.getItem(backup) === (epoch === 5 ? raw : null);
+    });
     localStorage.setItem(backup, JSON.stringify(archived));
     clearProfileQueues(localStorage, newGrant.profile, { epoch: newGrant.epoch + 1 });
     const revokedBackup = localStorage.getItem(backup) === null;
@@ -115,7 +121,7 @@ try {
       beforeRepair, recovered, local, snapshot, calls, notices, adopt, rendered, newEpoch: newAlbum.epoch,
       discardedSeed: newAlbum.seed !== previousSeed, oldClosePreservesNew, epochCleared, oldClosed, newOpen,
       revokeCleared, unversionedCleared, unversionedRevokeCleared, siblingUntouched,
-      archived, keptPending, pending, backupConsumed, staysConsumed, revokedBackup,
+      archived, keptPending, pending, backupConsumed, staysConsumed, revokedBackup, cleanup,
     };
   });
   assert.deepEqual(outcome.beforeRepair, { legacy: undefined, confirmed: {}, pending: {} });
@@ -132,6 +138,8 @@ try {
   assert.equal(outcome.archived.epoch, 4);
   assert.deepEqual(outcome.keptPending, [outcome.pending]);
   for (const field of ['backupConsumed', 'staysConsumed', 'revokedBackup']) assert.equal(outcome[field], true, field);
+  assert.deepEqual(outcome.cleanup, [true, true, true, true]);
+  console.log(engine + ': clearStars removes stale, equal or invalid epoch backups and keeps the newer epoch');
   console.log(engine + ': only same-epoch legacy card fields archived, pending survives one-time consumption, revoke purges backup');
   console.log(engine + ': malformed inner JSON recovered at the same remote revision without a write');
   console.log(engine + ': new epoch hides old cards and seed, epoch change and revocation remove the copy, other profile untouched');

@@ -1,0 +1,78 @@
+TAP version 13
+# (node:11977) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: insect-light server limits, away slots, cross-device observation deduplication and event stream
+ok 1 - insect-light server limits, away slots, cross-device observation deduplication and event stream
+  ---
+  duration_ms: 82.464875
+  type: 'test'
+  ...
+# Subtest: insect-light play-state recomputes points from level records, cross-midnight timeout, parent_pause and forgeries
+ok 2 - insect-light play-state recomputes points from level records, cross-midnight timeout, parent_pause and forgeries
+  ---
+  duration_ms: 112.590208
+  type: 'test'
+  ...
+# Subtest: insect-light observation pool falls back to reproducible unseen sequences after 128 and checks each window
+ok 3 - insect-light observation pool falls back to reproducible unseen sequences after 128 and checks each window
+  ---
+  duration_ms: 176.317042
+  type: 'test'
+  ...
+# Subtest: insect-light rounds reserved by the previous server keep their 10-point completion; new rounds cannot claim it
+ok 4 - insect-light rounds reserved by the previous server keep their 10-point completion; new rounds cannot claim it
+  ---
+  duration_ms: 231.094709
+  type: 'test'
+  ...
+# Subtest: level bank covers 64+ distinct non-periodic sequences per level and refills deterministically
+ok 5 - level bank covers 64+ distinct non-periodic sequences per level and refills deterministically
+  ---
+  duration_ms: 20.437125
+  type: 'test'
+  ...
+# Subtest: observation bank provides 128 disjoint 24-trial (18G/6R) sequences
+ok 6 - observation bank provides 128 disjoint 24-trial (18G/6R) sequences
+  ---
+  duration_ms: 0.585458
+  type: 'test'
+  ...
+# Subtest: level 1 passes at >= 8/9 green with 0 red false alarms; level 6 failure scores 5; speed gives no bonus
+ok 7 - level 1 passes at >= 8/9 green with 0 red false alarms; level 6 failure scores 5; speed gives no bonus
+  ---
+  duration_ms: 2.483084
+  type: 'test'
+  ...
+# Subtest: timing loss and interruption exclude invalid trials from denominators and replay the slot
+ok 8 - timing loss and interruption exclude invalid trials from denominators and replay the slot
+  ---
+  duration_ms: 0.555125
+  type: 'test'
+  ...
+# Subtest: settleExpiredInsect credits passed levels onto the starting Shanghai day across midnight
+ok 9 - settleExpiredInsect credits passed levels onto the starting Shanghai day across midnight
+  ---
+  duration_ms: 0.665625
+  type: 'test'
+  ...
+# Subtest: settlement time stays inside the starting day, observation rows survive global settle, legacy rounds resume without points
+ok 10 - settlement time stays inside the starting day, observation rows survive global settle, legacy rounds resume without points
+  ---
+  duration_ms: 0.179333
+  type: 'test'
+  ...
+# Subtest: observation sequences keep coming unseen and reproducible after the 128-entry bank
+ok 11 - observation sequences keep coming unseen and reproducible after the 128-entry bank
+  ---
+  duration_ms: 13.881625
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 756.4465

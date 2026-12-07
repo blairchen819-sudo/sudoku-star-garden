@@ -127,7 +127,7 @@ async function launch(status) {
   async function sendWhileAuthorized(path, method, body) {
     try { return await send(path, method, body); }
     catch (error) {
-      if (grant.account && error.status === 403 && error.message === 'session_revoked') {
+      if (grant.account && error.status === 403 && error.apiCode === 'session_revoked') {
         clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch + 1 });
         revoke();
       }

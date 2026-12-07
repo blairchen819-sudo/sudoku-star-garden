@@ -2,6 +2,25 @@
 
 W2-261206-19B4E082。比对基线 `28c1b5b575f2dac72b63bb46fb7cde520e1b2934`，即 Sites v20 和协调者确认的 family Edge v10。所有浏览器请求限于合成环境的 127.0.0.1 回环入口。分支 `feat/edu-star-cards-ipad-1206` 只在本工作树提交。
 
+## 修订 3 · 独立复验修复
+
+本轮从 0ff9a50383a06669f34960d29a9313065fc934a1 继续，保持 v21／family Edge v11 基准 22456caa6f9c716a9c6bed8a24d8c24c53e0fec5。四项新增缺陷已用合成档复验。原直接入口阻断仍在。
+
+| 缺陷 | 修复与证据 |
+| --- | --- |
+| P2 门户失去家庭入口 | 两门户的原生链接可见并保留 /play/。脚本具备时，只拦截普通点击，备份和 Worker 更新等待最多 5 秒。portal.js 独立加载。两引擎逐一测试禁用 JS、模拟浏览器忽略模块、入口 404、client.js 404、依赖未返回、Worker 挂起和无 Worker API。所有用例均实点到 /play/。模块失效时登录按 v21 保持默认禁用。Worker 挂起时登录先可用，点击在约 5 秒跳转。健康门户保档路径继续通过。 [WebKit](revision-3/portal-fallback-webkit.log) · [Chromium](revision-3/portal-fallback-chromium.log) · [健康门户 WebKit](revision-3/portal-webkit.log) · [健康门户 Chromium](revision-3/portal-chromium.log) |
+| P2 误撤权 | 只从成功解析的 JSON 错误响应提取 API 错误码，跨标签清理要求 HTTP 403 和该字段为 session_revoked。HTTP 状态短语不参与。双引擎模拟同名 403 状态行，分别使用正文读超时、截断 JSON、text/plain（即使内容写作 JSON）。原 epoch、两份打开中的卡面、账号快照、图鉴及备份都在。明确且有效的 JSON 403 仍关闭两标签并清理。 [异常 WebKit](revision-3/revocation-response-webkit.log) · [异常 Chromium](revision-3/revocation-response-chromium.log) · [合法撤权 WebKit](revision-3/family-webkit.log) · [合法撤权 Chromium](revision-3/family-chromium.log) |
+| P3 旧 epoch 备份残留 | clearStars 与 clear 共用备份清理判据。探针验证低、同和无效 epoch 删除，高 epoch 逐字节保留。 [WebKit](revision-3/account-webkit.log) · [Chromium](revision-3/account-chromium.log) |
+| P3 WebKit 夹具 | 同伴打开图鉴前，如果已弹出牌，先通过可见关闭按钮关闭。WebKit 常规用例连续三次完整通过，产品代码没有改动抽卡显示。 [第一次](revision-3/family-webkit.log) · [第二次](revision-3/family-webkit-repeat-2.log) · [第三次](revision-3/family-webkit-repeat-3.log) |
+
+### 回归与边界
+
+家庭脚本全部模式及账户探针在两套引擎运行。普通门户和无公开 Worker 的父母门户均保留旧档。直接刷新、书签式导航、公开首页直达的高远端修订用例继续预期读回旧册丢失，结论是 BLOCKER。等修订控制组仍保留 12 张、重复数 3、旧种子、待抽和在途盘。只有门户准备脚本已跑完且旧数据当时仍在，才有保档路径。脚本失败或用户在它执行前点击时，原生链接依然会按原方式跳转。 [直接刷新 WebKit](revision-3/race-webkit.log) · [直接刷新 Chromium](revision-3/race-chromium.log) · [相等控制 WebKit](revision-3/equal-webkit.log) · [相等控制 Chromium](revision-3/equal-chromium.log)
+
+星座四文件 33 个用例、昆虫单测 11 个、公开星座含 Sites 307、v11 全量和 seedAbort、恐龙固定计分双引擎通过。昆虫浏览器矩阵首次在家长暂停后的按钮状态切换超时，隔离复跑两引擎通过，期间没有改动昆虫产品或夹具。完整 npm test 与 v21 每项相同，199 项中 192 通过、7 默认跳过、0 失败。Edge 实际加载的 37 模块逐文件相同，Deno check 通过，迁移和完整 _generated 目录零差异。Sites 家庭精确清单仍为 99 项，本次版本 ed5e5968fb7aae1fb6a0101ed564a2b7c2ae10436073597bb3b1fa429f966cde。公开根入口和游戏逐字节一致。未推送或发布。 [TAP 对照](revision-3/npm-v21-comparison.log) · [昆虫矩阵复跑](revision-3/insect-browser.log) · [首次超时](revision-3/insect-browser-initial.log) · [Edge](revision-3/edge.log) · [生成目录](revision-3/generated-diff.log) · [清单](revision-3/manifest.log)
+
+**风险**。真实 iPad 的直接入口仍可能在候选 Worker 接管前失去仅存本机的旧册。实际设备入口和缓存仍待核验。
+
 ## 修订 2 · v21／family Edge v11
 
 **家长门户的普通入口保档和双标签撤权均通过双引擎。直接打开或刷新 /play/ 仍有阻断。** 本次对照为 22456caa6f9c716a9c6bed8a24d8c24c53e0fec5。先以合并提交 2943d7a4026097e2404dea06dfb77fd88ecbd11b 并入 v21，保留 a5a0ff1ba79a483a2a92e029ef672b7ab3e7bc8e 与前两轮证据。所有浏览器均为 127.0.0.1 合成档，无头 iPad Mini 768 × 1024。

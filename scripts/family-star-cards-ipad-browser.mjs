@@ -25,10 +25,11 @@ const parentFirst = process.argv.includes('--parent-first');
 const bookmark = process.argv.includes('--bookmark');
 const publicLink = process.argv.includes('--public-link');
 const equalProbe = process.argv.includes('--equal');
+const revokeResponseProbe = process.argv.includes('--revocation-response');
 const tracing = upgradeRace || bookmark || publicLink || portalEntry || equalProbe;
 const base = '22456caa6f9c716a9c6bed8a24d8c24c53e0fec5';
 const directory = await mkdtemp(join(tmpdir(), 'family-stars-ipad-'));
-const evidence = 'output/evidence/ipad-old-art/revision-2/' + (portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : upgradeRace ? 'race-' : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : '') + engine;
+const evidence = 'output/evidence/ipad-old-art/revision-3/' + (portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : upgradeRace ? 'race-' : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : revokeResponseProbe ? 'revocation-response-' : '') + engine;
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
   json: 'application/json', txt: 'text/plain', mp3: 'audio/mpeg', svg: 'image/svg+xml' };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -96,6 +97,8 @@ let refuseRound;
 let loseReceipt;
 let denyNextPlayRead = false;
 let deniedPlayReads = 0;
+let nextErrorResponse;
+const handledErrorResponses = [];
 let allowPrecache;
 const precacheGate = new Promise(resolve => { allowPrecache = resolve; });
 const writes = [];
@@ -133,6 +136,19 @@ const server = createServer(async (request, response) => {
         return json(response, { access_token: login.token });
       }
       const tail = path.slice('/functions/v1/family'.length);
+      if (nextErrorResponse && tail === '/game/play-state' && request.method === 'GET') {
+        const fault = nextErrorResponse;
+        nextErrorResponse = undefined;
+        handledErrorResponses.push(fault);
+        response.writeHead(403, 'session_revoked', { 'Content-Type': fault === 'plain' ? 'text/plain' : 'application/json' });
+        if (fault === 'timeout') {
+          response.write('{');
+          const timer = setTimeout(() => response.end('"error":"session_revoked"}'), 6500);
+          response.once('close', () => clearTimeout(timer));
+          return;
+        }
+        return response.end(fault === 'malformed' ? '{' : '{"error":"session_revoked"}');
+      }
       if (denyNextPlayRead && tail === '/game/play-state' && request.method === 'GET') {
         denyNextPlayRead = false;
         deniedPlayReads++;
@@ -574,7 +590,8 @@ run: try {
     await page.locator('#board[data-puzzle-id="' + id + '"]').waitFor();
   }
   async function dismissedDraw(page) {
-    if (await page.locator('#star-card-dialog').evaluate(node => node.open)) await page.locator('#star-card-close').tap();
+    const close = page.locator('#star-card-dialog[open] #star-card-close');
+    if (await close.isVisible()) await close.tap();
   }
 
   const first = await entries(family, true);
@@ -660,10 +677,40 @@ run: try {
   await startAlbum(family);
   await tiles(family).first().tap();
   await family.locator('#star-card-dialog[open]').waitFor();
+  await dismissedDraw(peer);
   await startAlbum(peer);
   await tiles(peer).first().tap();
   await peer.locator('#star-card-dialog[open]').waitFor();
   const beforeRevoke = await store.parentPlay(parent, profile);
+  if (revokeResponseProbe) {
+    const { epoch, profile } = JSON.parse(grant);
+    const marker = 'synthetic-profile:' + profile + ':revocation';
+    const backup = { epoch, legacy: { seed: familySeed, counts: { [collectedBefore]: 3 } } };
+    await family.evaluate(({ key, backup }) => localStorage.setItem(key, JSON.stringify(backup)), { key: backupKey, backup });
+    const originalMarker = await read(family, marker);
+    const originalAccount = await read(family, stableSaveKey);
+    const faultModes = ['timeout', 'malformed', 'plain'];
+    for (const fault of faultModes) {
+      nextErrorResponse = fault;
+      const start = Date.now();
+      await family.evaluate(() => syntheticGame.refreshQuota());
+      const elapsed = Date.now() - start;
+      assert.equal(handledErrorResponses.at(-1), fault);
+      if (fault === 'timeout') assert.ok(elapsed >= 4900, 'body remained incomplete past the actual request timeout');
+      for (const tab of [family, peer]) {
+        assert.equal(await read(tab, marker), originalMarker);
+        assert.deepEqual(await ledger(tab), settled);
+        assert.deepEqual(await read(tab, backupKey), backup);
+        assert.deepEqual(await read(tab, stableSaveKey), originalAccount);
+        assert.equal(await tab.locator('#private-shell:not([hidden]) #star-card-dialog[open]').count(), 1);
+      }
+      console.log(fault + ' · status line 403 session_revoked · original epoch, two open cards, album and backup retained · ' + elapsed + ' ms');
+    }
+    assert.deepEqual(handledErrorResponses, faultModes);
+    assert.deepEqual(await store.parentPlay(parent, profile), beforeRevoke);
+    assert.deepEqual(await db(root), currentDb);
+    break run;
+  }
   denyNextPlayRead = true;
   await family.evaluate(() => window.dispatchEvent(new Event('focus')));
   for (const tab of [family, peer]) {
