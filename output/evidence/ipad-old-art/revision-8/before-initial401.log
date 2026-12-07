@@ -1,0 +1,82 @@
+(node:13957) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+webkit iPad Mini portrait { width: 768, height: 1024 }
+account write 1796618733661 1 true false egg 2 observation 1
+account write 1796618734439 1 true false egg 2 observation 1
+v22 family controller and caches: {"controller":"http://127.0.0.1:50581/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:50581/","star-garden-private-shell:dcfd598e5640b607bb3b631faac9023c69c1f7f741b116e72c38ab0807343dce"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:50581/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:50581/","star-garden-private-shell:dcfd598e5640b607bb3b631faac9023c69c1f7f741b116e72c38ab0807343dce"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796532346072,"presented":["5x5-open:0:0-5-6-1:↓→↑"],"cleared":[[0,5,6,1]]},"seen":["5x5-open:6:6-7-12-17:→↓↓","5x5-open:0:0-5-6-1:↓→↑"],"observation":["egg-obs-07"]}
+remote ahead before ordinary refresh: 2
+navigation 1796618735190 /play/#sudoku
+network 1796618735215 GET /functions/v1/family/game/play-state
+play-state 1796618735215 GET legacy 503 shell_upgrade_required
+network 1796618735918 GET /play/offline-worker.js
+network 1796618735924 GET /play/media/constellations/credits.html
+family worker 1796618735922 installing
+family worker 1796618737776 installed
+family worker 1796618737776 activating
+family worker 1796618737777 activated
+navigation 1796618737781 /play/?shell=054df6281d93210997020bc4e27431cca8f6bfa71a043998b1b1e1df70a68d6a#sudoku
+navigation 1796618737787 /play/#sudoku
+legacy star backup 1796618737803
+controller and candidate cache observed 1796618737804 {"controller":"http://127.0.0.1:50581/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:50581/","star-garden-private-shell:054df6281d93210997020bc4e27431cca8f6bfa71a043998b1b1e1df70a68d6a"]}
+network 1796618737804 GET /functions/v1/family/game/play-state
+first candidate GET received synthetic 401 before adoption 1796618737804
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
++ undefined
+- {
+-   counts: {
+-     'constellation-aql': 1,
+-     'constellation-cas': 1,
+-     'constellation-cru': 1,
+-     'constellation-cyg': 1,
+-     'constellation-gem': 1,
+-     'constellation-leo': 1,
+-     'constellation-lyr': 1,
+-     'constellation-ori': 3,
+-     'constellation-sco': 1,
+-     'constellation-tau': 1,
+-     'constellation-uma': 1,
+-     'constellation-umi': 1
+-   },
+-   pending: [
+-     'v1-easy-0'
+-   ],
+-   seed: '00000000000000000000000000006449'
+- }
+
+    at file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/family-star-cards-ipad-browser.mjs:717:12 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: undefined,
+  expected: {
+    seed: '00000000000000000000000000006449',
+    counts: {
+      'constellation-ori': 3,
+      'constellation-cas': 1,
+      'constellation-cru': 1,
+      'constellation-uma': 1,
+      'constellation-umi': 1,
+      'constellation-cyg': 1,
+      'constellation-lyr': 1,
+      'constellation-aql': 1,
+      'constellation-sco': 1,
+      'constellation-tau': 1,
+      'constellation-gem': 1,
+      'constellation-leo': 1
+    },
+    pending: [ 'v1-easy-0' ]
+  },
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.1

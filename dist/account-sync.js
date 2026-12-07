@@ -53,6 +53,11 @@ function ledgerEntries(rewards) {
   return Object.values(rewards?.months ?? {}).flatMap(record => record.completions ?? []);
 }
 
+function withMissingAuthority(legacy, authority) {
+  return { ...authority, ...legacy,
+    protection: { ...authority.protection, ...legacy.protection } };
+}
+
 function projectSave(raw) {
   const snapshot = JSON.parse(exportPlaySave(readFamily(raw, false), { includeOnline: true })).save;
   // Clock checks and observation-only changes stay local.
@@ -138,9 +143,10 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     },
   };
   function starState(record, local = cachedSnapshot(record.local)) {
-    return { legacy: local?.constellations ?? record.starHistory ?? privateCopy(backupKey)?.legacy ??
-      privateCopy(albumKey)?.base, confirmed: record.starConfirmed ?? {},
-      pending: record.starPending ?? {} };
+    const backup = privateCopy(backupKey);
+    return { legacy: local?.constellations ?? record.starHistory ?? backup?.legacy ??
+      privateCopy(albumKey)?.base, confirmed: record.starConfirmed ?? backup?.confirmed ?? {},
+      pending: record.starPending ?? backup?.pending ?? {} };
   }
 
   function confirmStars(current, snapshot, discard = false) {
@@ -170,12 +176,21 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
 
   function clearStars(ids) {
     if (!active()) return;
-    clearPrivateCopy(backupKey);
     const record = read();
-    const confirmed = { ...record.starConfirmed };
-    if (!ids.some(id => Object.hasOwn(confirmed, id))) return;
-    for (const id of ids) delete confirmed[id];
-    put({ ...record, starConfirmed: confirmed });
+    const backup = privateCopy(backupKey);
+    const savedProgress = backup?.confirmed || backup?.pending;
+    if (savedProgress && record === empty) return;
+    if (savedProgress || ids.some(id => Object.hasOwn(record.starConfirmed ?? {}, id))) {
+      const { confirmed, pending } = starState(record);
+      const remaining = { ...confirmed };
+      const waiting = { ...pending };
+      for (const id of ids) {
+        delete remaining[id];
+        delete waiting[id];
+      }
+      put({ ...record, starConfirmed: remaining, starPending: waiting });
+    }
+    clearPrivateCopy(backupKey);
   }
 
   let pulling;
@@ -254,10 +269,13 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
             remote.revision === record.pending.revision && remote.snapshot.egg &&
             !Object.hasOwn(record.pending.snapshot, 'egg')) {
           const legacy = record.pending.snapshot;
-          const snapshot = eggOver(remote.snapshot, legacy);
+          const snapshot = eggOver(remote.snapshot, withMissingAuthority(legacy, remote.snapshot));
           snapshot.clockFloor = legacy.clockFloor;
           snapshot.wallFloor = legacy.wallFloor;
-          put({ ...read(), pending: { operation_id: localId(), revision: remote.revision, snapshot } });
+          const latest = read();
+          const raw = cachedSnapshot(latest.local);
+          const local = raw ? JSON.stringify(withMissingAuthority(raw, remote.snapshot)) : latest.local;
+          put({ ...latest, local, pending: { operation_id: localId(), revision: remote.revision, snapshot } });
         } else if (error.message === 'save_conflict' && record.base &&
             equalJson(withoutEgg(record.pending.snapshot), withoutEgg(record.base)) &&
             !equalJson(withoutEgg(record.pending.snapshot), withoutEgg(remote.snapshot))) {
@@ -279,8 +297,25 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   }
   function clear() {
     stopped = true;
-    if (read() !== empty) localStorage.removeItem(key);
-    for (const copyKey of [albumKey, backupKey]) clearPrivateCopy(copyKey);
+    const record = read();
+    const authorizationEnded = localGrantClosed(localStorage, grant);
+    if (authorizationEnded) {
+      for (const copyKey of [albumKey, backupKey]) clearPrivateCopy(copyKey);
+    } else if (record !== empty) {
+      try {
+        backupFamilyStars(localStorage, key, grant.epoch);
+        if (Object.keys(record.starPending ?? {}).length || Object.keys(record.starConfirmed ?? {}).length) {
+          const backup = cachedSnapshot(localStorage.getItem(backupKey));
+          if (!(backup?.epoch > grant.epoch)) {
+            const current = backup?.epoch === grant.epoch ? backup : {};
+            localStorage.setItem(backupKey, JSON.stringify({ ...current, epoch: grant.epoch,
+              pending: { ...current.pending, ...record.starPending },
+              confirmed: { ...current.confirmed, ...record.starConfirmed } }));
+          }
+        }
+      } catch { return; } // Keep the account record when its star backup cannot be written.
+    }
+    if (record !== empty) localStorage.removeItem(key);
   }
   return { storage, sync, clear, readStars, clearStars, notice: () => notice, pending: () => hasUpdates(read()) };
 }

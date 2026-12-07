@@ -1,0 +1,37 @@
+(node:16124) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796618854807 1 true false egg 2 observation 0
+account write 1796618859068 1 true false egg 2 observation 0
+v20 family controller and caches: {"controller":"http://127.0.0.1:51686/play/offline-worker.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:51686/","star-garden-private-shell:76e99e4b2aad3d112adbbfcd67816a1bcad02c8097ab560f483b26a9e71935c5"]}
+v20 root controller and caches: {"controller":"http://127.0.0.1:51686/games-common.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:51686/","star-garden-private-shell:76e99e4b2aad3d112adbbfcd67816a1bcad02c8097ab560f483b26a9e71935c5"]}
+v20 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796532466035,"presented":["5x5-open:16:16-11-6-5:↑↑←"],"cleared":[[16,11,6,5]]},"seen":["5x5-open:15:15-20-21-22:↓→→","5x5-open:16:16-11-6-5:↑↑←"],"observation":[]}
+remote ahead before ordinary refresh: 2
+navigation 1796618860889 /play/#sudoku
+network 1796618860917 GET /functions/v1/family/game/play-state
+play-state 1796618860918 GET legacy 503 shell_upgrade_required
+network 1796618862454 GET /play/offline-worker.js
+family worker 1796618862478 installing
+network 1796618862482 GET /play/media/constellations/credits.html
+family worker 1796618865066 installed
+family worker 1796618865070 activating
+family worker 1796618866078 activated
+navigation 1796618866100 /play/?shell=26973dc346afac11e576e950c08b66a3d0bf571ff085887c8c2d1068eb9b23a9#sudoku
+navigation 1796618866101 /play/#sudoku
+legacy star backup 1796618866125
+controller and candidate cache observed 1796618866142 {"controller":"http://127.0.0.1:51686/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:51686/","star-garden-private-shell:26973dc346afac11e576e950c08b66a3d0bf571ff085887c8c2d1068eb9b23a9"]}
+network 1796618866157 GET /functions/v1/family/game/play-state
+play-state 1796618866164 GET ready 200 2
+account write 1796618866167 2 false true egg 2 observation 0
+network 1796618866171 GET /functions/v1/family/game/play-state
+play-state 1796618866174 GET ready 200 2
+account write 1796618866200 2 false true egg 2 observation 0
+network 1796618866234 GET /functions/v1/family/game/play-state
+play-state 1796618866243 GET ready 200 2
+network 1796618866261 GET /functions/v1/family/game/play-state
+play-state 1796618866266 GET ready 200 2
+upgrade retention readback 1796618866788 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796532466035,"presented":["5x5-open:16:16-11-6-5:↑↑←"],"cleared":[[16,11,6,5]]},"seen":["5x5-open:15:15-20-21-22:↓→→","5x5-open:16:16-11-6-5:↑↑←"],"observation":[]},"controller":"http://127.0.0.1:51686/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:51686/","star-garden-private-shell:26973dc346afac11e576e950c08b66a3d0bf571ff085887c8c2d1068eb9b23a9"]}
+handoff navigations ["/play/#sudoku","/play/?shell=26973dc346afac11e576e950c08b66a3d0bf571ff085887c8c2d1068eb9b23a9#sudoku","/play/#sudoku"] held/readiness/backup timestamps {"heldReads":[1796618860918],"readinessReads":[1796618866159,1796618866171,1796618866234,1796618866261],"archiveWrites":[1796618866125]}
+PASS controlled handoff refresh all cards and progress preserved; authoritative settings applied

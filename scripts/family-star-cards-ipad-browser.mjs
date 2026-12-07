@@ -24,6 +24,8 @@ import { stageLocalSite } from './local-staged-site.mjs';
 
 const engine = process.argv[2] ?? 'webkit';
 const holdProbe = process.argv.find(arg => arg.startsWith('--hold='))?.slice(7);
+const migratedExpiry = process.argv.includes('--migrated-expiry');
+const profileClose = process.argv.find(arg => arg.startsWith('--profile-close='))?.slice(16);
 const homescreen = holdProbe === 'homescreen';
 const bareEntry = ['refresh-lobby', 'bookmark-lobby', 'homescreen'].includes(holdProbe);
 const upgradeRace = process.argv.includes('--race') || Boolean(holdProbe);
@@ -36,14 +38,17 @@ const revokeResponseProbe = process.argv.includes('--revocation-response');
 const reloginProbe = process.argv.includes('--api-relogin');
 const nullResponseProbe = process.argv.includes('--null-response');
 const tracing = upgradeRace || bookmark || publicLink || portalEntry || equalProbe;
-const oldRelease = process.argv.includes('--v21') ? 'v21' : 'v22';
+const oldRelease = process.argv.includes('--v20') ? 'v20' : process.argv.includes('--v21') ? 'v21' : 'v22';
 const baselineOnly = process.argv.includes('--baseline-only');
 if (baselineOnly) assert.ok(oldRelease === 'v22' && (upgradeRace || equalProbe) && !portalEntry && !bookmark && !publicLink);
-const base = oldRelease === 'v21' ? '22456caa6f9c716a9c6bed8a24d8c24c53e0fec5' : 'c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2';
-const rootCache = oldRelease === 'v21' ? 'v17-insect-light:' : 'v18-egg-insect:';
+const { base, rootCache } = {
+  v20: { base: '28c1b5b575f2dac72b63bb46fb7cde520e1b2934', rootCache: 'v16-dino-fixed-score:' },
+  v21: { base: '22456caa6f9c716a9c6bed8a24d8c24c53e0fec5', rootCache: 'v17-insect-light:' },
+  v22: { base: 'c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2', rootCache: 'v18-egg-insect:' },
+}[oldRelease];
 const directory = await mkdtemp(join(tmpdir(), 'family-stars-ipad-'));
-const evidence = 'output/evidence/ipad-old-art/revision-7/' + oldRelease + (baselineOnly ? '-only-' : '-') +
-  (holdProbe ? 'hold-' + holdProbe + '-' : portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : upgradeRace ? 'race-' : revokeResponseProbe ? 'revocation-response-' : reloginProbe ? 'api-relogin-' : nullResponseProbe ? 'null-response-' : '') + engine;
+const evidence = 'output/evidence/ipad-old-art/revision-8/' + oldRelease + (baselineOnly ? '-only-' : '-') +
+  (holdProbe ? 'hold-' + holdProbe + '-' : migratedExpiry ? 'migrated-expiry-' : profileClose ? profileClose + '-' : portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : upgradeRace ? 'race-' : revokeResponseProbe ? 'revocation-response-' : reloginProbe ? 'api-relogin-' : nullResponseProbe ? 'null-response-' : '') + engine;
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
   json: 'application/json', txt: 'text/plain', mp3: 'audio/mpeg', svg: 'image/svg+xml' };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -75,8 +80,10 @@ const initial = (seed, count) => {
   return family;
 };
 const oldFamily = initial(familySeed, 3);
+const insectHistory = { insectTrained: true, insectSeen: { 1: ['GGRGG'] } };
 if (holdProbe === 'offline') {
   assert.ok(reserveStart(oldFamily, 'sudoku', 'practice', Date.now(), oldFamily.rounds.warmup.id, { level: 'warmup' }));
+  Object.assign(oldFamily.protection, insectHistory);
 }
 const oldPublic = initial(publicSeed, 6);
 const observedEgg = 'egg-obs-07';
@@ -100,7 +107,8 @@ const oldPending = oldFamily.rounds.easy.id;
 const collectedBefore = STAR_CARD_IDS[0];
 
 const auditDatabase = ['draft', 'conflict', 'offline'].includes(holdProbe) ? join(directory, 'synthetic-play.sqlite') : null;
-const store = openStore(auditDatabase ?? ':memory:', Date.now, { accountSync: true, atomicSudoku: true });
+let serverTime = Date.now;
+const store = openStore(auditDatabase ?? ':memory:', () => serverTime(), { accountSync: true, atomicSudoku: true });
 const credential = { username: 'synth-ipad', password: 'LoopbackFixtureOnly' };
 const { profile } = await store.access(() => store.createFamily(credential.username, credential.password));
 const parent = await store.access(flow(function* () {
@@ -127,6 +135,7 @@ let legacyHold = false;
 let gate;
 let releasedGate;
 let apiFault = 0;
+let rejectFirstReady = holdProbe === 'initial-401';
 const responses = [];
 const heldReads = [];
 const readinessReads = [];
@@ -236,6 +245,11 @@ const server = createServer(async (request, response) => {
       if (holdProbe && tail === '/game/play-state') {
         const ready = url.searchParams.get('stars') === 'v2';
         if (observeNavigation && ready && request.method === 'GET') readinessReads.push(Date.now());
+        if (ready && request.method === 'GET' && rejectFirstReady) {
+          rejectFirstReady = false;
+          console.log('first candidate GET received synthetic 401 before adoption', Date.now());
+          return json(response, { error: 'unauthenticated' }, 401);
+        }
         if (ready && apiFault > 0 && apiFault < 3) {
           if (apiFault++ === 1) {
             console.log('injected no-header timeout', Date.now());
@@ -314,8 +328,10 @@ run: try {
       logError: error => { throw error; },
     };
     gate = publicGame({ ...gateway, legacyStarHold: () => legacyHold });
-    const { publicGame: previous } = await import(pathToFileURL(join(older, 'private/public-game.js')));
-    releasedGate = previous(gateway);
+    if (['old-edge', 'rollback'].includes(holdProbe)) {
+      const { publicGame: previous } = await import(pathToFileURL(join(older, 'private/public-game.js')));
+      releasedGate = previous(gateway);
+    }
   }
   const api = { url: origin, key: 'sb_publishable_loopback_fixture' };
   await stageLocalSite(join(directory, 'old'), { ...api, source: join(older, 'dist') });
@@ -385,6 +401,11 @@ run: try {
   const getFamily = async page => JSON.parse((await read(page, stableSaveKey)).local);
   const eggProgress = ({ egg }) => ({ last: egg?.last, seen: egg?.seen?.['3'] ?? [], observation: egg?.obsSeen ?? [] });
   const waitFamily = page => page.locator('#private-shell:not([hidden]) #board[data-puzzle-id]').waitFor();
+  const signIn = async page => {
+    await page.locator('[name=username]').fill(credential.username + '@example.test');
+    await page.locator('[name=password]').fill(credential.password);
+    await page.locator('#game-login button').click();
+  };
   const waitBoard = page => page.locator('#board[data-puzzle-id]').waitFor();
   const startAlbum = page => page.locator('#star-album-open[data-ready]').tap();
   const closeAlbum = page => page.locator('#star-album-close').tap();
@@ -443,9 +464,7 @@ run: try {
   const entryPath = bareEntry ? '/play/' : '/play/#sudoku';
   const waitEntry = page => page.locator('#private-shell:not([hidden])').waitFor();
   await family.goto(origin + entryPath);
-  await family.locator('[name=username]').fill(credential.username + '@example.test');
-  await family.locator('[name=password]').fill(credential.password);
-  await family.locator('#game-login button').click();
+  await signIn(family);
   await waitEntry(family);
   const oldVersion = await version('old');
   await waitForCache(family, '/play/offline-worker.js', oldVersion);
@@ -513,6 +532,7 @@ run: try {
   if (holdProbe) {
     legacyHold = holdProbe !== 'old-edge';
     apiFault = holdProbe === 'retry' ? 1 : 0;
+    if (holdProbe === 'initial-401') await peer.close();
     if (holdProbe === 'cold') {
       const cold = await openContext();
       const page = await cold.newPage();
@@ -691,6 +711,25 @@ run: try {
   }
   const handoff = await waitForCache(family, '/play/offline-worker.js', newVersion, oldVersion);
   console.log('controller and candidate cache observed', Date.now(), JSON.stringify(handoff));
+  if (holdProbe === 'initial-401') {
+    await family.locator('#private-status').getByText(/会话已失效/).waitFor();
+    assert.equal(await read(family, stableSaveKey), null);
+    const saved = await read(family, backupKey);
+    assert.deepEqual(saved?.legacy, before.constellations);
+    assert.equal(await ledger(family), null);
+    await family.reload();
+    await signIn(family);
+    await waitFamily(family);
+    await healthy(family, oldPending, starCardFor(familySeed, oldPending));
+    const restored = await ledger(family);
+    assert.deepEqual(restored.base.counts, before.constellations.counts);
+    assert.equal(restored.seed, familySeed);
+    assert.equal(JSON.parse(await family.evaluate(() => sessionStorage.getItem('synthetic-game-grant'))).epoch, saved.epoch);
+    assert.deepEqual((await getFamily(family)).rounds.warmup, before.rounds.warmup);
+    assert.equal(loginRequests, 2);
+    console.log('PASS initial 401: archive survived clear and same-epoch sign-in restored the 12 old cards and original seed');
+    break run;
+  }
   if (publicLink && !holdProbe) {
     await family.locator('#private-shell:not([hidden])').waitFor();
     if (new URL(family.url()).hash !== '#sudoku') await family.locator('#lobby a[href="#sudoku"]').tap();
@@ -749,12 +788,26 @@ run: try {
         assert.deepEqual(actual[field], before[field], field);
       }
       const remote = await store.parentPlay(parent, profile);
+      if (holdProbe === 'offline') {
+        for (const key of Object.keys(insectHistory)) {
+          assert.deepEqual(remote.snapshot.protection[key], insectHistory[key], 'authority ' + key);
+          assert.deepEqual(actual.protection[key], insectHistory[key], 'device ' + key);
+        }
+        assert.deepEqual(eggProgress(remote.snapshot), { ...eggProgress(before), observation: [] });
+      }
       if (auditDatabase) {
         const sqlite = new DatabaseSync(auditDatabase, { readOnly: true });
         try {
           const { snapshot } = sqlite.prepare('SELECT snapshot FROM play_state WHERE profile_id = ?').get(profile);
           assert.doesNotMatch(snapshot, /constellation|starRound|starPending|starConfirmed|starHistory|star-seed/i);
           assert.ok(!snapshot.includes(familySeed) && !snapshot.includes(publicSeed));
+          if (holdProbe === 'offline') {
+            const { protection, egg } = JSON.parse(snapshot);
+            for (const key of Object.keys(insectHistory)) assert.deepEqual(protection[key], insectHistory[key], 'SQLite ' + key);
+            assert.deepEqual(eggProgress({ egg }), { ...eggProgress(before), observation: [] });
+            assert.deepEqual(JSON.parse(snapshot).rounds.warmup, actual.rounds.warmup);
+            console.log('SQLite and device preserved insect training, route memory, both egg days and the new pencil mark');
+          }
         } finally { sqlite.close(); }
         console.log('raw synthetic SQLite play_state snapshot contains no album, seed or backup fields');
       }
@@ -853,6 +906,45 @@ run: try {
   assert.equal(await browserAssetHash(family, pin), rootArt);
   console.log('candidate family controller and caches:', JSON.stringify(await cached(family)));
   console.log('candidate Orion uses public SHA-256 after one normal reload; ' + oldRelease + ' grant and operational save preserved');
+
+  if (migratedExpiry) {
+    await peer.close();
+    await startAlbum(family);
+    await tiles(family).first().tap();
+    await family.locator('#star-card-dialog[open]').waitFor();
+    const album = await ledger(family);
+    const { expires_at, epoch } = JSON.parse(grant);
+    const beforeExpiry = Date.parse(expires_at) - 24 * 60 * 60 * 1000;
+    assert.ok(Math.abs(beforeExpiry - Date.now()) < 60000);
+    const expired = Date.parse(expires_at) + 1000;
+    // Keep the expired document and its two dialogs open until the focus handler fires.
+    await family.clock.setSystemTime(expired);
+    serverTime = () => expired;
+    const stagedBackup = { epoch, legacy: before.constellations };
+    await family.evaluate(({ key, backup }) => {
+      localStorage.setItem(key, JSON.stringify(backup));
+      window.dispatchEvent(new Event('focus'));
+    }, { key: backupKey, backup: stagedBackup });
+    await family.locator('#private-shell').waitFor({ state: 'hidden' });
+    assert.equal(await family.locator('#star-card-dialog[open], #star-album[open]').count(), 0);
+    assert.equal(await read(family, stableSaveKey), null);
+    assert.deepEqual(await ledger(family), album);
+    assert.deepEqual(await read(family, backupKey), stagedBackup);
+    await family.reload();
+    await signIn(family);
+    await waitFamily(family);
+    await healthy(family, oldPending, starCardFor(familySeed, oldPending));
+    const restored = await ledger(family);
+    assert.deepEqual(restored, album);
+    assert.deepEqual(restored.base.counts, before.constellations.counts);
+    assert.equal(restored.seed, familySeed);
+    assert.equal(await read(family, backupKey), null);
+    assert.equal(JSON.parse(await family.evaluate(() => sessionStorage.getItem('synthetic-game-grant'))).epoch, epoch);
+    assert.deepEqual((await getFamily(family)).rounds.warmup, before.rounds.warmup);
+    assert.equal(loginRequests, 2);
+    console.log('PASS 24-hour resident expiry: cached account rehydrated with the same epoch, 12 old cards and complete ledger');
+    break run;
+  }
 
   if (reloginProbe) {
     const marker = 'synthetic-profile:' + profile + ':revocation';
@@ -1114,8 +1206,15 @@ run: try {
     assert.deepEqual(await db(root), currentDb);
     break run;
   }
-  denyNextPlayRead = true;
-  await family.evaluate(() => window.dispatchEvent(new Event('online')));
+  if (profileClose) {
+    await root.evaluate(async ({ profile, epoch, deleted }) => {
+      const { clearProfileQueues } = await import('/client.js');
+      clearProfileQueues(localStorage, profile, { epoch: epoch + 1, deleted });
+    }, { profile, epoch, deleted: profileClose === 'deleted' });
+  } else {
+    denyNextPlayRead = true;
+    await family.evaluate(() => window.dispatchEvent(new Event('online')));
+  }
   for (const tab of [family, peer]) {
     await tab.locator('#private-shell').waitFor({ state: 'hidden' });
     assert.equal(await tab.locator('#star-card-dialog[open], #star-album[open]').count(), 0);
@@ -1124,11 +1223,13 @@ run: try {
     assert.equal(await read(tab, backupKey), null);
     await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
   }
-  assert.equal(deniedPlayReads, 1);
+  assert.equal(deniedPlayReads, profileClose ? 0 : 1);
   assert.equal(await ledger(family), null);
   assert.deepEqual(await store.parentPlay(parent, profile), beforeRevoke);
   assert.deepEqual(await db(root), currentDb);
-  console.log('one remote 403 session_revoked closes both open tabs, clears shared save and backup, and blocks the old epoch from recreating stars');
+  console.log((profileClose ?? 'one remote 403 session_revoked') +
+    ' closes both open tabs, clears shared save and backup, and blocks the old epoch from recreating stars');
+  if (profileClose) break run;
   await context.close();
 
   for (const mode of ['invalid-credits', 'invalid-library']) {

@@ -78,7 +78,7 @@ export function backupFamilyStars(storage, saveKey, accountEpoch) {
       epoch = record?.epoch;
       if (accountEpoch !== undefined && accountEpoch !== epoch) continue;
       if (!Number.isSafeInteger(epoch) || epoch < 0 || localGrantClosed(storage, { profile, epoch })) continue;
-      source = JSON.parse(record.local)?.constellations;
+      source = JSON.parse(record.local)?.constellations ?? record.starHistory;
     } catch { continue; }
     if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
     const target = starBackupKey(key);

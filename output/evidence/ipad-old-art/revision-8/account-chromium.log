@@ -1,0 +1,7 @@
+chromium: clearStars removes stale, equal or invalid epoch backups and keeps the newer epoch
+chromium: only same-epoch legacy card fields archived, pending survives one-time consumption, revoke purges backup
+chromium: malformed inner JSON recovered at the same remote revision without a write
+chromium: new epoch hides old cards and seed, epoch change and revocation remove the copy, other profile untouched
+chromium: a rebased PUT cannot confirm stars from its stale cached score while the authoritative GET is pending
+chromium: sync locks in a durable same-epoch backup before any network request; denied storage stops the request
+chromium: account close archives legacy cards and unapplied star state, and same-epoch sign-in consumes the backup once

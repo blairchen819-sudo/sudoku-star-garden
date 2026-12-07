@@ -2,6 +2,36 @@
 
 W2-261206-19B4E082。比对基线 `28c1b5b575f2dac72b63bb46fb7cde520e1b2934`，即 Sites v20 和协调者确认的 family Edge v10。所有浏览器请求限于合成环境的 127.0.0.1 回环入口。分支 `feat/edu-star-cards-ipad-1206` 只在本工作树提交。
 
+## 修订 8 · 会话到期及旧草稿补齐
+
+在 `9823e82661d86c7ce7aee5726e67fa60e17065ca` 上修复独立复验的 P1 和 P2。保留修订 1–7 的提交及证据。复验仅用 127.0.0.1、合成账号和数据、无头 WebKit 与 Chromium。家庭浏览器夹具使用 iPad Mini 竖屏 768 × 1024。
+
+### P1 · 自然到期与授权撤回
+
+普通会话到期、401 或非撤权 403 结束旧会话。停同步并移除账户缓存前，按同一 epoch 备份尚未迁移的收藏、旧待抽以及还未写进账本的确认和待抽状态。原图鉴和已有备份保留。如果无法写入必要的备份，账户缓存继续留在本机。账号重新登录后由同 epoch 的新同步适配器接回，图鉴消费备份并按已有局 ID 去重。
+
+- **候选已迁移后驻留 24 小时。** 修前可复现整本图鉴删除。修后让页面在卡面开启时跨过到期点，再触发 focus。会话关闭，临时账户缓存移除，独立账本和已存在备份保留。同账号同 epoch 重登读回原 12 张、重复数 3、原种子、旧抽卡账本和在途盘，备份正常消费。 [修前](revision-8/before-expiry.log) · [WebKit](revision-8/expiry-final-webkit.log) · [Chromium](revision-8/expiry-final-chromium.log)
+- **首次同步 401。** 在候选第一次就绪 GET 注入 401，修前删除唯一备份。修后关闭会话仍保留备份，重登同 epoch 还原 12 张和原种子。账户探针另从未同步、未备份的本机记录直接结束会话，验证同 epoch 收录待抽及尚未应用确认，并验证备份拒写时原记录仍存在。 [修前](revision-8/before-initial401.log) · [WebKit](revision-8/initial401-webkit.log) · [Chromium](revision-8/initial401-chromium.log) · [账户探针 WebKit](revision-8/account-webkit.log) · [账户探针 Chromium](revision-8/account-chromium.log)
+- **真正授权结束。** 可信 JSON 403 `session_revoked` 与家长的持久 epoch 升代、删档标记仍会关闭两个正打开图鉴的标签，删除同或较低 epoch 的星座账本和备份。账户探针也验证旧标签无权清掉新 epoch 副本。 [403 WebKit](revision-8/family-webkit.log) · [403 Chromium](revision-8/family-chromium.log) · [升代 WebKit](revision-8/epoch-webkit.log) · [升代 Chromium](revision-8/epoch-chromium.log) · [删档 WebKit](revision-8/deleted-webkit.log) · [删档 Chromium](revision-8/deleted-chromium.log)
+
+独立复验发现 v20/v21/v22 **已经驻留的旧标签**在候选接管前到期并收到 focus 时，会先在本机删除唯一旧账户缓存，整个过程无需请求。Edge 门闩无法介入已缓存旧代码的这条分支。冷打开过期旧页会在启动阶段停在登录入口并保留旧记录，候选接管后同 epoch 重登可迁移旧册。此差异与候选首次 GET 401 或候选已迁移后的自然到期分开判断。
+
+### P2 · 保留旧投影无法表达的权威字段
+
+对照 v20 → v21 → v22 的家庭导出结构。v21 增加 `protection.insectTrained` 和 `protection.insectSeen`。v22 增加顶层 `egg`、相应关卡与结算记录，并扩展普通玩法导出的送蛋保护行。旧草稿明确被 `409 round_history_changed` 拒绝且权威修订相等时，从权威快照补入旧投影缺失的顶层、`protection` 字段及原有送蛋规则所需的历史，再通过原 PUT 校验。现有草稿字段和本机笔记优先，较高远端修订继续走原冲突流程。
+
+双引擎从 v20、v21 和 v22 旧缓存断网进入，录入新的数独笔记，再恢复联网迁移。v20 的旧稿确实缺红绿灯字段，修前 SQLite 的训练值被旧稿重提删除。修后真实合成 SQLite 的原始快照及客户端都保留 `insectTrained: true`、`insectSeen: {"1":["GGRGG"]}`、两日送蛋进度和新增笔记，客户端仍有 12 张旧星座。服务器快照没有收到星座、种子或备份字段。 [修前](revision-8/before-insect.log) · [v20 WebKit](revision-8/v20-offline-webkit.log) · [v20 Chromium](revision-8/v20-offline-chromium.log) · [v21 WebKit](revision-8/v21-offline-webkit.log) · [v21 Chromium](revision-8/v21-offline-chromium.log) · [v22 WebKit](revision-8/v22-offline-webkit.log) · [v22 Chromium](revision-8/v22-offline-chromium.log)
+
+### 回归及范围
+
+三代旧缓存用普通刷新抽样，双引擎在较高远端修订下通过门闩交接。私有 API 26 项逐项与 v22 对照，普通重登与 `403 null` 通过。全量 219 项中 212 项通过、7 项默认跳过、0 失败。红绿灯和送蛋跨日复验完成。 [v20 直达 WebKit](revision-8/v20-direct-webkit.log) · [v21 直达 Chromium](revision-8/v21-direct-chromium.log) · [v22 直达 WebKit](revision-8/v22-direct-webkit.log) · [API WebKit](revision-8/api-webkit.log) · [API Chromium](revision-8/api-chromium.log) · [完整 TAP 对照](revision-8/npm-v22-comparison.log) · [红绿灯](revision-8/insect-browser.log) · [送蛋 WebKit](revision-8/egg-webkit.log) · [送蛋 Chromium](revision-8/egg-chromium.log)
+
+送蛋 WebKit 首次并行运行收到一条合成 LAN 会话检查的 401 控制台错误，原脚本隔离复跑通过，期间未改产品或游戏夹具。 [首次日志](revision-8/egg-webkit-initial.log)
+
+本轮产品差分为 Sites 账户同步、私有客户端及 104 项家庭 Worker 精确清单。Edge 相对修订 7 无差异，相对 v22 的 37 个实际加载模块仅保留修订 7 批准的 `family/index.ts` 与生成的 `public-game.js` 两项差异。独立 `deno check` 通过，Supabase 迁移、公开游戏和家长权限契约保持原样。未推送、发布或访问生产服务。 [Edge 模块](revision-8/edge-diff.tsv) · [Deno](revision-8/edge.log) · [清单](revision-8/manifest.log)
+
+**风险**。尚未接管的旧驻留标签可能在本机过期清理时丢失其唯一旧副本。实体 iPadOS 主屏生命周期及在服换版仍待实机验证。
+
 ## 修订 7 · 家庭档案受控换档
 
 按授权决定 A-3199cade56f14fd0a4fa98bf2e8a27a1，在 `4c4f76a38eac9113942cc2729eebd4031f1c3147` 上实现并回环复验。对照源为 Sites v22 和 family Edge v12 的 `c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2`。历史证据保持原样。

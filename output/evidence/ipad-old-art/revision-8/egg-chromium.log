@@ -1,0 +1,3 @@
+(node:17720) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS headless Chromium with iPad viewport verification (768x1024, 820x1180, 1024x768, legacy upgrade and egg-1 handover, 3->10->9pts, 120s walk timeout, 11->12, first-fail 0, 32-day dedup, private account concurrency/offline/observation/consent, unverified-clock hold, lost-receipt and pre-save reload recovery, parent pause before reuse)

@@ -1,0 +1,105 @@
+(node:13956) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+webkit iPad Mini portrait { width: 768, height: 1024 }
+v22 family controller and caches: {"controller":"http://127.0.0.1:50582/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:50582/","star-garden-private-shell:c20272495ff893eb894abf69a24a8f06e99c1f125b776090842180a92278b8be"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:50582/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:50582/","star-garden-private-shell:c20272495ff893eb894abf69a24a8f06e99c1f125b776090842180a92278b8be"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+controller and candidate cache observed 1796618735931 {"controller":"http://127.0.0.1:50582/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:50582/","star-garden-private-shell:780c536c560006e052762c7177c2d2978562714d734150bb4083bc1e9111c1d2"]}
+one ordinary refresh plus worker handoff: [
+  '/play/#sudoku',
+  '/play/?shell=780c536c560006e052762c7177c2d2978562714d734150bb4083bc1e9111c1d2#sudoku',
+  '/play/#sudoku'
+]
+candidate family controller and caches: {"controller":"http://127.0.0.1:50582/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:50582/","star-garden-private-shell:780c536c560006e052762c7177c2d2978562714d734150bb4083bc1e9111c1d2"]}
+candidate Orion uses public SHA-256 after one normal reload; v22 grant and operational save preserved
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
++ null
+- {
+-   base: {
+-     collectionId: 'star-sudoku-constellations',
+-     counts: {
+-       'constellation-aql': 1,
+-       'constellation-cas': 1,
+-       'constellation-cru': 1,
+-       'constellation-cyg': 1,
+-       'constellation-gem': 1,
+-       'constellation-leo': 1,
+-       'constellation-lyr': 1,
+-       'constellation-ori': 3,
+-       'constellation-sco': 1,
+-       'constellation-tau': 1,
+-       'constellation-uma': 1,
+-       'constellation-umi': 1
+-     },
+-     draws: {},
+-     last: null,
+-     seed: '00000000000000000000000000006449'
+-   },
+-   epoch: 0,
+-   ledger: {
+-     counts: {},
+-     draws: {
+-       'v1-easy-0': {
+-         at: 1796618732065,
+-         id: 'constellation-cas',
+-         rule: 'legacy'
+-       }
+-     },
+-     last: null,
+-     legacyWitnesses: {},
+-     pending: [],
+-     pendingTimes: {}
+-   },
+-   seed: '00000000000000000000000000006449'
+- }
+
+    at file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/family-star-cards-ipad-browser.mjs:926:12 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: null,
+  expected: {
+    epoch: 0,
+    base: {
+      collectionId: 'star-sudoku-constellations',
+      counts: {
+        'constellation-ori': 3,
+        'constellation-cas': 1,
+        'constellation-cru': 1,
+        'constellation-uma': 1,
+        'constellation-umi': 1,
+        'constellation-cyg': 1,
+        'constellation-lyr': 1,
+        'constellation-aql': 1,
+        'constellation-sco': 1,
+        'constellation-tau': 1,
+        'constellation-gem': 1,
+        'constellation-leo': 1
+      },
+      draws: {},
+      last: null,
+      seed: '00000000000000000000000000006449'
+    },
+    seed: '00000000000000000000000000006449',
+    ledger: {
+      pending: [],
+      counts: {},
+      draws: {
+        'v1-easy-0': { rule: 'legacy', id: 'constellation-cas', at: 1796618732065 }
+      },
+      last: null,
+      legacyWitnesses: {},
+      pendingTimes: {}
+    }
+  },
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.1

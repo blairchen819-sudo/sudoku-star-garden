@@ -83,12 +83,12 @@ try {
     const newOpen = !localGrantClosed(localStorage, newGrant);
     view.refresh(healthy);
     fresh.clear();
-    const revokeCleared = localStorage.getItem(album) === null;
+    const reloginPreserved = JSON.parse(localStorage.getItem(album))?.epoch === newGrant.epoch;
     localStorage.setItem(album, JSON.stringify({ base: previousAlbum.base, seed: previousSeed }));
     clearProfileQueues(localStorage, oldGrant.profile, { epoch: newGrant.epoch });
     const unversionedCleared = localStorage.getItem(album) === null;
     localStorage.setItem(album, JSON.stringify({ seed: previousSeed }));
-    fresh.clear();
+    old.clear();
     const unversionedRevokeCleared = localStorage.getItem(album) === null;
     const siblingUntouched = localStorage.getItem(sibling) === siblingData && localStorage.getItem(b) === oldRecord;
     const pending = 'fixture-unconfirmed-old-round';
@@ -117,6 +117,34 @@ try {
     localStorage.setItem(backup, JSON.stringify(archived));
     clearProfileQueues(localStorage, newGrant.profile, { epoch: newGrant.epoch + 1 });
     const revokedBackup = localStorage.getItem(backup) === null;
+    const closeKey = key('synthetic-relogin');
+    const closeGrant = { ...oldGrant, profile: 'synthetic-relogin' };
+    const closeBackup = starBackupKey(closeKey);
+    const pendingCards = { 'waiting-card': true };
+    const confirmedCards = { 'owed-card': { at: 1796551200000, legacy: false } };
+    const legacyRecord = { epoch: closeGrant.epoch, revision: 7, local: JSON.stringify(saved),
+      starPending: pendingCards, starConfirmed: confirmedCards };
+    localStorage.setItem(closeKey, JSON.stringify(legacyRecord));
+    const relogin = () => createAccountSync({ key: closeKey, grant: closeGrant,
+      request: async () => ({ revision: 7, snapshot }), beforeAdopt: async () => {}, changed: () => {} });
+    const set = Storage.prototype.setItem;
+    try {
+      Storage.prototype.setItem = function (key, value) {
+        if (key === closeBackup) throw new DOMException('synthetic quota', 'QuotaExceededError');
+        return set.call(this, key, value);
+      };
+      relogin().clear();
+    } finally { Storage.prototype.setItem = set; }
+    const retainedWhenBackupFailed = localStorage.getItem(closeKey) === JSON.stringify(legacyRecord);
+    relogin().clear();
+    const archivedOnClose = JSON.parse(localStorage.getItem(closeBackup));
+    const accountReleased = localStorage.getItem(closeKey) === null;
+    const signedIn = relogin();
+    await signedIn.sync();
+    const stagedProgress = signedIn.readStars();
+    signedIn.clearStars(['owed-card']);
+    const appliedProgress = signedIn.readStars();
+    const closeBackupConsumed = localStorage.getItem(closeBackup) === null;
     const startupKey = key('synthetic-startup');
     const startupGrant = { ...oldGrant, profile: 'synthetic-startup' };
     const startupBackup = starBackupKey(startupKey);
@@ -182,7 +210,8 @@ try {
     return {
       beforeRepair, recovered, local, snapshot, calls, notices, adopt, rendered, newEpoch: newAlbum.epoch,
       discardedSeed: newAlbum.seed !== previousSeed, oldClosePreservesNew, epochCleared, oldClosed, newOpen,
-      revokeCleared, unversionedCleared, unversionedRevokeCleared, siblingUntouched,
+      reloginPreserved, unversionedCleared, unversionedRevokeCleared, siblingUntouched,
+      archivedOnClose, accountReleased, stagedProgress, appliedProgress, closeBackupConsumed, retainedWhenBackupFailed,
       archived, keptPending, pending, backupConsumed, staysConsumed, revokedBackup, cleanup, rebased,
       firstRequestBackup, backupFailure, heldCalls, started,
     };
@@ -196,7 +225,13 @@ try {
   assert.equal(outcome.rendered, '已收集 0 / 36');
   assert.equal(outcome.newEpoch, 4);
   for (const field of ['discardedSeed', 'oldClosePreservesNew', 'epochCleared', 'oldClosed', 'newOpen',
-    'revokeCleared', 'unversionedCleared', 'unversionedRevokeCleared', 'siblingUntouched']) assert.equal(outcome[field], true, field);
+    'reloginPreserved', 'unversionedCleared', 'unversionedRevokeCleared', 'siblingUntouched',
+    'accountReleased', 'closeBackupConsumed', 'retainedWhenBackupFailed']) assert.equal(outcome[field], true, field);
+  assert.deepEqual(outcome.archivedOnClose, { ...outcome.archived, epoch: 3,
+    confirmed: { 'owed-card': { at: 1796551200000, legacy: false } }, pending: { 'waiting-card': true } });
+  assert.deepEqual(outcome.stagedProgress, { legacy: outcome.archived.legacy,
+    confirmed: outcome.archivedOnClose.confirmed, pending: outcome.archivedOnClose.pending });
+  assert.deepEqual(outcome.appliedProgress, { ...outcome.stagedProgress, confirmed: {} });
   assert.deepEqual(Object.keys(outcome.archived).sort(), ['epoch', 'legacy']);
   assert.equal(outcome.archived.epoch, 4);
   assert.deepEqual(outcome.keptPending, [outcome.pending]);
@@ -213,6 +248,7 @@ try {
   console.log(engine + ': new epoch hides old cards and seed, epoch change and revocation remove the copy, other profile untouched');
   console.log(engine + ': a rebased PUT cannot confirm stars from its stale cached score while the authoritative GET is pending');
   console.log(engine + ': sync locks in a durable same-epoch backup before any network request; denied storage stops the request');
+  console.log(engine + ': account close archives legacy cards and unapplied star state, and same-epoch sign-in consumes the backup once');
 } finally {
   await browser?.close();
   server.closeAllConnections();
