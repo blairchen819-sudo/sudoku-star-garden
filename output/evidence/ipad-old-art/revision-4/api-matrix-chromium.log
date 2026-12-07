@@ -1,0 +1,24 @@
+chromium json401 matches v21 {"name":"Error","status":401,"message":"unauthenticated","typed":true,"apiCode":"unauthenticated"}
+chromium plainJson401 matches v21 {"name":"Error","status":401,"message":"unauthenticated","typed":true,"apiCode":null}
+chromium gateway401 matches v21 {"name":"Error","status":401,"message":"","typed":true,"apiCode":null}
+chromium gateway401Message matches v21 {"name":"Error","status":401,"message":"","typed":true,"apiCode":null}
+chromium json403 matches v21 {"name":"Error","status":403,"message":"origin_denied","typed":true,"apiCode":"origin_denied"}
+chromium gateway403 matches v21 {"name":"Error","status":403,"message":"","typed":true,"apiCode":null}
+chromium gateway403Code matches v21 {"name":"Error","status":403,"message":"","typed":true,"apiCode":null}
+chromium json409 matches v21 {"name":"Error","status":409,"message":"save_conflict","typed":true,"apiCode":"save_conflict"}
+chromium plainJson409 matches v21 {"name":"Error","status":409,"message":"save_conflict","typed":true,"apiCode":null}
+chromium rateLimit matches v21 {"name":"Error","status":429,"message":"login_limited","typed":true,"apiCode":"login_limited"}
+chromium dailyLimit matches v21 {"name":"Error","status":409,"message":"daily_limit","typed":true,"apiCode":"daily_limit"}
+chromium json500 matches v21 {"name":"Error","status":500,"message":"internal_error","typed":true,"apiCode":"internal_error"}
+chromium plain502 matches v21 {"name":"SyntaxError","status":null,"message":"Unexpected token 'B', \"Bad Gateway\" is not valid JSON","typed":false,"apiCode":null}
+chromium gateway503 matches v21 {"name":"Error","status":503,"message":"","typed":true,"apiCode":null}
+chromium slow401 matches v21 {"name":"Error","status":401,"message":"Unauthorized","typed":true,"apiCode":null}
+chromium slow403 matches v21 {"name":"Error","status":403,"message":"session_revoked","typed":true,"apiCode":null}
+chromium slowWithoutReason matches v21 {"name":"Error","status":503,"message":"http_error","typed":true,"apiCode":null}
+chromium jsonRevoked matches v21 {"name":"Error","status":403,"message":"session_revoked","typed":true,"apiCode":"session_revoked"}
+chromium plainJsonRevoked matches v21 {"name":"Error","status":403,"message":"session_revoked","typed":true,"apiCode":null}
+chromium malformedRevoked matches v21 {"name":"SyntaxError","status":null,"message":"Expected property name or '}' in JSON at position 1 (line 1 column 2)","typed":false,"apiCode":null}
+chromium emptyError matches v21 {"name":"Error","status":403,"message":"","typed":true,"apiCode":null}
+chromium directLogin matches v21 {"name":"Error","status":401,"message":"登录失败，请核对账号和密码。","typed":true,"apiCode":null}
+chromium json409 conflict PUT → GET adopted authoritative revision 2 and emptied outbox
+chromium plainJson409 conflict PUT → GET adopted authoritative revision 2 and emptied outbox

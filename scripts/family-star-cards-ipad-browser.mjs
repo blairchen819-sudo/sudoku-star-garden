@@ -26,10 +26,11 @@ const bookmark = process.argv.includes('--bookmark');
 const publicLink = process.argv.includes('--public-link');
 const equalProbe = process.argv.includes('--equal');
 const revokeResponseProbe = process.argv.includes('--revocation-response');
+const reloginProbe = process.argv.includes('--api-relogin');
 const tracing = upgradeRace || bookmark || publicLink || portalEntry || equalProbe;
 const base = '22456caa6f9c716a9c6bed8a24d8c24c53e0fec5';
 const directory = await mkdtemp(join(tmpdir(), 'family-stars-ipad-'));
-const evidence = 'output/evidence/ipad-old-art/revision-3/' + (portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : upgradeRace ? 'race-' : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : revokeResponseProbe ? 'revocation-response-' : '') + engine;
+const evidence = 'output/evidence/ipad-old-art/revision-4/' + (portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : upgradeRace ? 'race-' : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : revokeResponseProbe ? 'revocation-response-' : reloginProbe ? 'api-relogin-' : '') + engine;
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
   json: 'application/json', txt: 'text/plain', mp3: 'audio/mpeg', svg: 'image/svg+xml' };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -98,6 +99,7 @@ let loseReceipt;
 let denyNextPlayRead = false;
 let deniedPlayReads = 0;
 let nextErrorResponse;
+let nextReloginResponse;
 const handledErrorResponses = [];
 let allowPrecache;
 const precacheGate = new Promise(resolve => { allowPrecache = resolve; });
@@ -136,6 +138,11 @@ const server = createServer(async (request, response) => {
         return json(response, { access_token: login.token });
       }
       const tail = path.slice('/functions/v1/family'.length);
+      if (nextReloginResponse && tail === '/game/play-state' && request.method === 'GET') {
+        const { status, type, value } = nextReloginResponse;
+        nextReloginResponse = undefined;
+        return response.writeHead(status, { 'Content-Type': type }).end(JSON.stringify(value));
+      }
       if (nextErrorResponse && tail === '/game/play-state' && request.method === 'GET') {
         const fault = nextErrorResponse;
         nextErrorResponse = undefined;
@@ -523,6 +530,36 @@ run: try {
   console.log('candidate family controller and caches:', JSON.stringify(await cached(family)));
   console.log('candidate Orion uses public SHA-256 after one normal reload; v21 grant and operational save preserved');
 
+  if (reloginProbe) {
+    const marker = 'synthetic-profile:' + profile + ':revocation';
+    const originalMarker = await read(family, marker);
+    const failures = [
+      { name: 'mislabeled JSON', status: 401, type: 'text/plain', value: { error: 'unauthenticated' } },
+      { name: 'gateway code/message', status: 401, type: 'application/json', value: { code: 'INVALID_JWT', message: 'Invalid JWT' } },
+      { name: 'gateway message', status: 403, type: 'application/json', value: { message: 'Forbidden' } },
+      { name: 'status phrase with unfinished body' },
+    ];
+    for (const [index, fault] of failures.entries()) {
+      assert.ok(await family.evaluate(() => syntheticGame.sync()));
+      if (fault.status) nextReloginResponse = fault;
+      else nextErrorResponse = 'timeout';
+      await family.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await family.locator('#private-shell').waitFor({ state: 'hidden' });
+      assert.equal(await read(family, marker), originalMarker);
+      assert.equal(await peer.locator('#private-shell:not([hidden])').count(), 1);
+      await family.reload();
+      await family.locator('#game-login').waitFor();
+      assert.equal(await family.evaluate(() => sessionStorage.getItem('synthetic-game-grant')), null);
+      console.log(fault.name + ' · original local relogin flow · sibling open and epoch still unchanged');
+      if (index === failures.length - 1) break;
+      await family.locator('[name=username]').fill(credential.username + '@example.test');
+      await family.locator('[name=password]').fill(credential.password);
+      await family.locator('#game-login button').click();
+      await waitFamily(family);
+    }
+    assert.deepEqual(await db(root), dbBefore);
+    break run;
+  }
   await startAlbum(family);
   assert.equal(await tiles(family).count(), 36);
   assert.equal(await tiles(family).filter({ hasText: '未解锁' }).count(), 24);

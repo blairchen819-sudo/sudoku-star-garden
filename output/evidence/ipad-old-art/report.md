@@ -2,6 +2,26 @@
 
 W2-261206-19B4E082。比对基线 `28c1b5b575f2dac72b63bb46fb7cde520e1b2934`，即 Sites v20 和协调者确认的 family Edge v10。所有浏览器请求限于合成环境的 127.0.0.1 回环入口。分支 `feat/edu-star-cards-ipad-1206` 只在本工作树提交。
 
+## 修订 4 · 私有 API 错误兼容
+
+从 `04b2a369d6a9483de8039bfaf364e557da5fffc7` 继续。错误行为和 Edge 对照均以 v21 `22456caa6f9c716a9c6bed8a24d8c24c53e0fec5` 为基准。浏览器用例在无头 iPad Mini 竖屏上使用 127.0.0.1 和合成档。
+
+### 错误行为与撤权
+
+- 已解析的非 2xx 响应恢复 v21 的 `PrivateStoreError`、HTTP 状态和原 `payload.error` 文案。缺少 `error` 时沿用空文案。读正文超时保留已收到的非 2xx 状态，文案为状态短语或 `http_error`。原家庭登录错误文案保留。正文确实无法解析时，502 纯文本和损坏 JSON 均沿用 v21 冒泡的原生 `SyntaxError`。每个引擎逐项比对 22 个错误断言，其中包括 401/403、JSON 与错标 MIME 的 409、429 和限次、500、502 与超时。两种 MIME 的 409 均实际触发冲突取档，采用权威修订 2 并清空待送队列。 [WebKit](revision-4/api-matrix-webkit.log) · [Chromium](revision-4/api-matrix-chromium.log)
+- `apiCode` 只取自 MIME 为 `application/json` 且含非空字符串 `error` 的已解析响应。跨标签撤权仍要求 `status === 403` 及 `apiCode === 'session_revoked'`，`dist/game-link.js` 未改。验证同名状态短语和延迟正文、坏 JSON、错标为 `text/plain` 的 JSON 403 时，两张卡、原 epoch、图鉴与备份保留。合法 JSON 403 仍让两个标签关闭、清理并拒绝旧 epoch 重建。 [异常 WebKit](revision-4/revocation-response-webkit.log) · [异常 Chromium](revision-4/revocation-response-chromium.log) · [合法 WebKit](revision-4/family-webkit.log) · [合法 Chromium](revision-4/family-chromium.log)
+- 通过家庭页焦点事件触发同步时，错标 MIME 的 JSON 401、仅含 `code/message` 的 401、仅含 `message` 的 403，以及正文未完成的同名状态短语 403 均让接收响应的标签回到原重登流程。另一标签的家庭页保持打开，持久 epoch 未变。 [WebKit](revision-4/api-relogin-webkit.log) · [Chromium](revision-4/api-relogin-chromium.log)
+
+### 回归与范围
+
+门户故障矩阵、备份 epoch 探针、家庭各模式、公开星座与 Sites 307、v11 全量与独立 seedAbort、恐龙固定计分及昆虫灯光矩阵均双引擎复验。常规家庭用例 WebKit 连续完成三次。星座四个单测文件共 33 项，昆虫单测 11 项。完整 npm test 与 v21 的 199 项逐项一致，192 通过、7 默认跳过、0 失败。 [门户 WebKit](revision-4/portal-fallback-webkit.log) · [门户 Chromium](revision-4/portal-fallback-chromium.log) · [账户 WebKit](revision-4/account-webkit.log) · [账户 Chromium](revision-4/account-chromium.log) · [常规家庭第 2 次](revision-4/family-webkit-repeat-2.log) · [第 3 次](revision-4/family-webkit-repeat-3.log) · [TAP 对照](revision-4/npm-v21-comparison.log) · [昆虫矩阵](revision-4/insect-browser.log)
+
+本轮 Sites 仅改私有 API 客户端 `dist/client.js` 和随内容重算的家庭 Worker 精确清单，99 个条目，SHA-256 为 `a198ca0473c0be6287b28ec1e53ea92665389d288033755559f9703ef52b0460`。v21 Edge 实际加载的 37 个模块集合和逐文件哈希一致，Deno 检查通过，`supabase/`、`private/`、迁移与完整 `_generated` 目录差分为空。公开根游戏及其 Worker 仍与 v21 一致。未推送或发布。 [清单](revision-4/manifest.log) · [Edge](revision-4/edge.log) · [生成目录](revision-4/generated-diff.log)
+
+**技术结论**。高远端修订时，双引擎直接普通刷新 `/play/` 仍在候选 Worker 首次请求前覆盖仅存于本机的旧星座字段。此用例复现原 **BLOCKER**。修订相等的对照和在线门户保档路径均保留旧 12 张、重复数 3、旧种子、待抽及在途盘。 [直接刷新 WebKit](revision-4/race-webkit.log) · [直接刷新 Chromium](revision-4/race-chromium.log) · [相等 WebKit](revision-4/equal-webkit.log) · [相等 Chromium](revision-4/equal-chromium.log) · [门户 WebKit](revision-4/portal-webkit.log) · [门户 Chromium](revision-4/portal-chromium.log)
+
+**风险**。带旧 Worker 的实际 iPad 若从书签或主屏直接进入并先采用更高远端修订，仍可能丢失仅存本机的旧册。
+
 ## 修订 3 · 独立复验修复
 
 本轮从 0ff9a50383a06669f34960d29a9313065fc934a1 继续，保持 v21／family Edge v11 基准 22456caa6f9c716a9c6bed8a24d8c24c53e0fec5。四项新增缺陷已用合成档复验。原直接入口阻断仍在。

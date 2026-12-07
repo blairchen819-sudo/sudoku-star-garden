@@ -39,15 +39,15 @@ export function privateApi({ base = '', token, fetcher = globalThis.fetch, timeo
       payload = await result.json();
     } catch (error) {
       if (!signal?.aborted || error instanceof SyntaxError) throw error;
+      if (result && !result.ok) throw new PrivateStoreError(result.status, result.statusText || 'http_error');
       // A browser may reject fetch or JSON parsing with a generic abort error.
       throw signal.reason ?? error;
     }
     if (!result.ok) {
+      const code = payload?.error;
       const type = result.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
-      const apiCode = type === 'application/json' && typeof payload?.error === 'string' ? payload.error : undefined;
-      if (directLogin) throw new PrivateStoreError(result.status, '登录失败，请核对账号和密码。');
-      if (!apiCode) throw new Error('invalid_error_response');
-      throw new PrivateStoreError(result.status, apiCode, apiCode);
+      const apiCode = type === 'application/json' && typeof code === 'string' && code.length > 0 ? code : undefined;
+      throw new PrivateStoreError(result.status, directLogin ? '登录失败，请核对账号和密码。' : code, apiCode);
     }
     if (directLogin) return { token: payload.access_token };
     return payload;

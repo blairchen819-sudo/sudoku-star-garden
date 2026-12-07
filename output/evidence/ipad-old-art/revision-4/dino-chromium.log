@@ -1,0 +1,11 @@
+PASS chromium · lobby and rules state 10 questions for a fixed 5 points; no speed points anywhere
+PASS chromium · a correct answer, a reordered repeat and a wrong sum add no points; repeat and wrong keep the question
+PASS chromium · two-card fast round (0.4 s per answer): balance 0 through question 9 and the first answer of 10, then +5, one card, 2/3 left
+PASS chromium · three-card slow round (answers at 19.999 s), split over two tabs with a reload: exactly +5 and one more card, 1/3 left
+PASS chromium · reloading both tabs after settlement books nothing again
+PASS chromium · three consecutive 20 s timeouts (one reload between): 0 points, no card, quota stays 1/3 and restart is enabled at once
+PASS chromium · old profile: history (Sudoku 900, Dino 280, redemption, card) unchanged; a round resumed with 165 old points settles once at 5 (balance 1080 → 1085)
+PASS chromium · installed previous build under the Sites credits redirect: the first reload installs cache v16 (1.6 s, v14 removed), the next load shows the 5-point rules
+PASS chromium · a round started in a tab still running the previous build and finished in a current tab books 5 once; the old tab adds nothing and reloads into the new rule
+PASS chromium · an unrefreshed previous-build tab that completes a round itself books it once (300, old rule); the current tab adds no 5 and no card
+DONE chromium · 10 checks · evidence /Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/output/evidence/dino-fixed-score/public-chromium/
