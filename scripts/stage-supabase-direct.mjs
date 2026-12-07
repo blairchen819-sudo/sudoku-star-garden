@@ -25,7 +25,7 @@ async function copy(origin, path) {
   await writeFile(dest, source);
 }
 
-for (const file of ['store-core.js', 'play-state.js', 'sql-flow.js', 'routes.js', 'events.js', 'hosted-store.js', 'edge-postgres.js', 'supabase-auth.js', 'public-game.js', 'parent-access.js']) {
+for (const file of ['store-core.js', 'play-state.js', 'sql-flow.js', 'routes.js', 'events.js', 'hosted-store.js', 'edge-postgres.js', 'supabase-auth.js', 'public-game.js', 'parent-access.js', 'family-entry.js']) {
   await copy(generated, 'private/' + file);
 }
 for (const file of playAssets.filter(file => file.endsWith('.js'))) await copy(generated, 'dist/' + file);
@@ -61,33 +61,18 @@ if (args[0] === '--site') {
   const play = new URL('play/', site);
   await mkdir(play, { recursive: true });
 
-  const index = await readDist('index.html');
-  const siteIndex = index.replace('<p id="public-offline-status"',
-    '<p class="lobby-note"><a href="/play/">使用家庭玩法账号</a> · <a href="/parent/">家长私库</a></p>\n    <p id="public-offline-status"');
-  await writeFile(new URL('index.html', site), siteIndex);
+  // The welcome page (/) and the family shell (/play/) are committed pages; only their API origin changes.
+  const published = JSON.parse((await readDist('family-config.js')).replace(/^export default /, '').replace(/;\s*$/, ''));
+  const pointAtApi = (page, html) => {
+    if (html.split(published.url).length !== 2) throw new Error('Expected one published API origin in ' + page);
+    return html.replace(published.url, api.origin);
+  };
+  await writeFile(new URL('index.html', site), pointAtApi('index.html', await readDist('index.html')));
   const rootWorker = await readDist('games-common.js');
-  // Only the staged overlay changes this cache key. Keep the root URL fix and
-  // load the new root HTML when upgrading an already cached v12 installation.
-  const legacyKey = /cachePrefix \+ 'v([0-9]+):' \+ scope/;
-  const generationKey = /`\$\{cachePrefix\}v\$\{cacheGeneration\}(-[a-z0-9-]+)?:\$\{scope\}`/;
-  if (!legacyKey.test(rootWorker) && !(generationKey.test(rootWorker) && /const cacheGeneration = [0-9]+;/.test(rootWorker))) {
-    throw new Error('Verify the public root cache version before staging');
-  }
-  await writeFile(new URL('games-common.js', site), legacyKey.test(rootWorker)
-    ? rootWorker.replace(legacyKey, (_, version) => "cachePrefix + 'v" + version + "-family-parent:' + scope")
-    : rootWorker.replace(generationKey, (_, label = '') => '`${cachePrefix}v${cacheGeneration}' + label + '-family-parent:${scope}`'));
+  if (!rootWorker.includes('RETIRED_PUBLIC_CACHE_PREFIX')) throw new Error('Verify the public root worker before staging');
   const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; style-src \'self\'; img-src \'self\' data:; media-src \'self\'; worker-src \'self\'; connect-src ' +
     api.origin + '; base-uri \'none\'; form-action \'none\'; object-src \'none\'">';
-  const playHtml = index.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy)
-    .replace('./game.js', '/family-play.js')
-    .replace('<body>', `<body><p><a href="/">公开游戏</a> · <a href="/parent/">家长私库</a> · <button id="change-game-account" hidden>切换玩法账号</button>
-    <a id="paired-entry" href="/play/" hidden></a> · <span id="private-status" role="status">正在检查游戏会话。</span></p>
-    <form id="game-login" method="post" hidden>
-      <label>玩法邮箱 <input type="email" name="username" autocomplete="username" required></label>
-      <label>密码 <input type="password" name="password" autocomplete="current-password" required></label>
-      <button disabled>登录玩法账号</button>
-    </form><div id="private-shell" hidden inert>`)
-    .replace('</body>', '</div></body>');
+  const playHtml = pointAtApi('play/index.html', await readDist('play/index.html'));
   const parentHtml = (await read('private/portal.html'))
     .replace('<title>', policy + '\n<meta name="referrer" content="no-referrer">\n<title>')
     .replace(/  <p>家长同意后可配对[^\n]+\n  <a href="\/play\/">[^\n]+\n/, '')
@@ -99,7 +84,7 @@ if (args[0] === '--site') {
     ['/play/', playHtml],
     ['/family-config.js', 'export default ' + JSON.stringify({ url, key }) + ';\n'],
     ['/family-play.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./public-game-login.js');\n"],
-    ...await Promise.all(['client', 'events', 'game-link', 'account-sync', 'sudoku-observation', 'public-game-login']
+    ...await Promise.all(['client', 'events', 'game-link', 'account-sync', 'sudoku-observation', 'public-game-login', 'guest-archive']
       .map(async name => ['/' + name + '.js', await read('private/' + name + '.js')])),
     ['/play/account-evidence.js', await read('private/account-evidence.js')],
     ...accountAssets,
