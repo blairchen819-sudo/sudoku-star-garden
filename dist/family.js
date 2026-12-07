@@ -84,6 +84,17 @@ export function serializeFamily(family) {
   return JSON.stringify({ ...family, dino, protection }, (key, value) => key === 'observationEvents' ? undefined : value);
 }
 
+function validInsectSeen(seen) {
+  if (!seen || typeof seen !== 'object' || Object.getPrototypeOf(seen) !== Object.prototype) return undefined;
+  const clean = {};
+  for (const [level, list] of Object.entries(seen)) {
+    if (!/^[1-9]\d{0,2}$/.test(level) || !Array.isArray(list)) continue;
+    const filtered = [...new Set(list.filter(item => typeof item === 'string' && /^[GR]+$/.test(item)))];
+    if (filtered.length) clean[level] = filtered;
+  }
+  return Object.keys(clean).length ? clean : undefined;
+}
+
 const transferFormat = 'star-sudoku-play-save-v1';
 
 export function exportPlaySave(family, { includeOnline = false } = {}) {
@@ -93,12 +104,19 @@ export function exportPlaySave(family, { includeOnline = false } = {}) {
     run: dino.run?.variant === 'observation' ? null : dino.run,
     last: dino.last?.variant === 'observation' ? null : dino.last };
   const playEgg = { ...(egg ?? newEggState()), obsSeen: [] };
+  const insectSeen = validInsectSeen(protection.insectSeen);
   return JSON.stringify({ format: transferFormat, save: JSON.parse(serializeFamily({
     version, level, score, wins, hardWins, legacyHistoryIncomplete, lastLevels, rounds, queuedRounds,
     completed, rewards, dino: play, egg: playEgg, parent: { pin: null, failures: 0, retryAt: 0, attempt: null }, clockFloor, wallFloor,
-    protection: { settings: protection.settings, rounds: protection.rounds
-      .filter(row => (row.mode === 'practice' || (includeOnline && row.mode === 'play')) &&
-        row.plan?.mode !== 'observation') },
+    protection: {
+      settings: protection.settings,
+      ...(protection.insectTrained ? { insectTrained: true } : {}),
+      ...(insectSeen ? { insectSeen } : {}),
+      rounds: protection.rounds
+        .filter(row => (row.mode === 'practice' || (includeOnline && row.mode === 'play')) &&
+          row.plan?.mode !== 'observation' &&
+          (row.game === 'egg-delivery' || !row.plan || row.plan.mode === 'practice')),
+    },
   })) });
 }
 

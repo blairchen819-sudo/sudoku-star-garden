@@ -169,7 +169,7 @@ async function verify(engine) {
     });
     assert.ok(cached.includes('/play/') && cached.includes('/play/game.js') && cached.includes('/play/style.css'));
     assert.ok(cached.every(path => ['/play/', '/game-link.js', '/account-sync.js', '/sudoku-observation.js', '/events.js', '/client.js']
-      .includes(path) || /^\/play\/(library\/)?[\w-]+\.(js|css)$/.test(path) || /^\/play\/media\/egg\/[\w-]+\.svg$/.test(path)));
+      .includes(path) || /^\/play\/(?:library\/[\w-]+\.js|media\/(?:egg|insect)\/[\w-]+\.svg|[\w-]+\.(js|css))$/.test(path)));
     await startDetective();
     await answer(0);
     await online();
@@ -300,24 +300,24 @@ async function verify(engine) {
 
     await page.locator('#choose-lobby').click();
     await open('insect-light');
-    await page.locator('#new-game-mode').selectOption('observation');
-    await page.locator('#new-game-options button').click();
-    await button('点昆虫').click();
-    await button('我会等一等').click();
-    await button('开始正式一局').click();
-    await play.locator('[data-signal="go"]').waitFor();
+    await button('家长观察').click();
+    await button('进入观察').click();
+    await play.getByRole('button', { name: '开始', exact: true }).click();
+    await play.locator('.insect-target[data-signal="go"][data-live]').waitFor();
     await page.clock.pauseAt(100 + await page.evaluate(() => Date.now()));
     await online();
     await disconnect();
-    await button('点昆虫').dispatchEvent('click');
+    await play.locator('.insect-target').dispatchEvent('click');
     // Wait for the tap's save transaction while the page clock is paused.
     // The privacy projection keeps only the active trial identity, so the
     // clicked answer is verified in the replayed event below.
     await page.evaluate(key => navigator.locks.request(key, () => {}), V2_SAVE_KEY);
     await page.clock.resume();
-    await play.locator('[data-signal=""]').waitFor();
-    await button('结束本局').click();
-    await play.getByText('本局已中断。', { exact: true }).waitFor();
+    await play.locator('.insect-target:not([data-signal])').waitFor();
+    await button('暂停').click();
+    await button('结束这次').click();
+    await play.locator('dialog.insect-sheet').getByRole('button', { name: '结束这次', exact: true }).click();
+    await play.getByText('观察结束', { exact: true }).waitFor();
     const insectRows = await replayPending();
     assert.ok(insectRows.some(row => row.event_type === 'answer' && row.details?.clicked && row.details?.opportunity),
       JSON.stringify(insectRows.map(row => ({ type: row.event_type, outcome: row.outcome, details: row.details }))));

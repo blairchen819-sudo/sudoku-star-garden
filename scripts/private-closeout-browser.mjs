@@ -97,7 +97,7 @@ try {
   assert.deepEqual((await privateRows()).events, []);
   await login(roles[0]);
   await grant();
-  assert.equal(await page.locator('#lobby a:visible').count(), 5);
+  assert.equal(await page.locator('#lobby .lobby-games a:visible').count(), 5);
   await sudoku();
   await flush();
   assert.ok((await privateRows()).events.some(row => row.game === 'sudoku' && row.event_type === 'edit'));
@@ -176,15 +176,15 @@ try {
   await back();
 
   await open('insect-light');
-  await byId('new-game-mode').selectOption('observation');
-  await start();
-  await button('点昆虫').click();
-  await button('我会等一等').click();
-  await button('开始正式一局').click();
-  await page.locator('[data-signal="go"]').waitFor();
-  await button('点昆虫').dispatchEvent('click');
-  await page.locator('[data-signal=""]').waitFor();
-  await button('结束本局').click();
+  await button('家长观察').click();
+  await button('进入观察').click();
+  await button('开始').click();
+  await page.locator('.insect-target[data-signal="go"][data-live]').waitFor();
+  await page.locator('.insect-target').dispatchEvent('click');
+  await page.locator('.insect-target:not([data-signal])').waitFor();
+  await button('暂停').click();
+  await button('结束这次').click();
+  await page.locator('dialog.insect-sheet').getByRole('button', { name: '结束这次', exact: true }).click();
   await back();
 
   await open('number-detective');

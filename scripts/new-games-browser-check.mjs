@@ -16,9 +16,10 @@ try {
     const path = new URL(route.request().url()).pathname.slice(1);
     if (!route.request().url().startsWith(host)) return route.abort();
     if (!path) return route.fulfill({ contentType: 'text/html', body: shell });
-    if (!/^(?:library\/)?[a-z-]+\.(?:js|css)$/.test(path)) return route.abort();
+    if (!/^(?:library\/|media\/insect\/)?[a-z-]+\.(?:js|css|svg)$/.test(path)) return route.abort();
     const body = await readFile(new URL('../dist/' + path, import.meta.url));
-    return route.fulfill({ contentType: path.endsWith('.css') ? 'text/css' : 'text/javascript', body });
+    const type = path.endsWith('.css') ? 'text/css' : path.endsWith('.svg') ? 'image/svg+xml' : 'text/javascript';
+    return route.fulfill({ contentType: type, body });
   });
   await page.clock.install();
   async function mount(game, args) {
@@ -40,7 +41,7 @@ try {
         mountInsectLight(root, () => {
           window.starts++;
           return { plan, roundId: options.roundId };
-        }, options);
+        }, { ...options, trained: Boolean(args.trained) });
         return plan;
       }
       const { planDetective } = await import('/number-detective.js');
@@ -54,18 +55,51 @@ try {
   const events = () => page.evaluate(() => window.events);
   const results = () => page.evaluate(() => window.results);
   for (const difficulty of ['low', 'high']) {
-    const insect = await mount('insect', { mode: 'observation', difficulty });
+    const firstDate = '2026-12-05';
+    const first = await mount('egg', { mode: 'observation', difficulty, date: firstDate });
+    await named(moves[first.route.steps[0] === 'left' ? 'right' : 'left']).tap();
+    for (const step of first.route.steps) await named(moves[step]).tap();
+    assert.equal((await results())[0].order_errors, 1);
+    assert.equal((await results())[0].points, 0);
+
+    const second = await mount('egg', { mode: 'observation', difficulty, date: '2026-12-06', seen: [{
+      item_id: first.route.id, condition: first.condition, started_shanghai_date: firstDate,
+    }] });
+    assert.equal(second.pair_id, first.pair_id);
+    assert.equal(second.presentation_order, 2);
+    assert.ok(await page.getByText('路线卡：', { exact: false }).isVisible());
+    assert.ok(await named(moves[second.route.steps[0]]).isDisabled());
+    await page.clock.runFor(6000);
+    assert.ok(await page.getByText('路线卡已收起。').isVisible());
+    for (const step of second.route.steps) await named(moves[step]).tap();
+    assert.equal((await results())[0].correct_steps, second.route.length);
+    assert.equal((await results())[0].include_in_game_stats, false);
+    assert.ok((await events()).some(event => event.event_type === 'preview_hidden'));
+
+    const insect = await mount('insect', { mode: 'observation' });
     assert.equal(await page.evaluate(() => window.starts), 0);
-    await named('点昆虫').tap();
-    await named('点昆虫').tap();
-    assert.match(await page.getByRole('status').innerText(), /要等一等/);
-    await named('我会等一等').tap();
+    await named('今日挑战').tap();
+    await named('开始练习').tap();
+    await page.locator('.insect-target[data-signal="go"][data-live]').waitFor();
+    await page.locator('.insect-target').tap();
+    await named('练习等一等').tap();
+    await page.locator('.insect-target[data-signal="stop"][data-live]').waitFor();
+    await page.locator('.insect-target').tap();
+    assert.match(await page.locator('.insect-title').innerText(), /再等一等/);
+    await named('再试一次').tap();
+    await page.locator('.insect-target[data-signal="stop"][data-live]').waitFor();
+    await page.clock.runFor(1900);
+    assert.match(await page.locator('.insect-title').innerText(), /点和等，你都会了/);
+    await named('回到今日挑战').tap();
     assert.deepEqual(await events(), []);
-    await named('开始正式一局').tap();
+    await named('家长观察').tap();
+    await named('进入观察').tap();
+    await named('开始').tap();
     for (const [index, goal] of insect.sequence.goals.entries()) {
-      assert.equal(await page.locator('.edu-insect-signal').innerText(), goal === 'go' ? '▶ 可以点' : '■ 不可以点');
-      if (goal === 'stop') await named('点昆虫').tap();
-      await page.clock.runFor(insect.window_ms);
+      await page.locator(`.insect-target[data-signal="${goal}"][data-live]`).waitFor();
+      assert.equal(await page.locator('.insect-sign-word').innerText(), goal === 'go' ? '点' : '等');
+      if (goal === 'stop') await page.locator('.insect-target').tap();
+      await page.clock.runFor(insect.window_ms + 30);
       if (index + 1 < insect.trials) await page.clock.runFor(insect.gap_ms);
     }
     const [insectResult] = await results();
@@ -73,12 +107,14 @@ try {
     assert.equal(insectResult.commissions, insect.trials - insect.go);
     assert.equal(insectResult.points, 0);
   }
-  await mount('insect', { mode: 'practice' });
-  await named('点昆虫').tap();
-  await named('我会等一等').tap();
-  await named('开始正式一局').tap();
-  await named('结束本局').tap();
-  assert.equal((await results())[0].unpresented_trials, 9);
+  await mount('insect', { mode: 'practice', trained: true });
+  await named('今日挑战').tap();
+  await named('开始').tap();
+  await page.locator('.insect-target[data-live]').waitFor();
+  await named('暂停').tap();
+  await named('结束今天').tap();
+  await named('结束并结算').tap();
+  assert.equal((await results())[0].unpresented_trials, 12);
   assert.equal((await events()).find(event => event.event_type === 'trial_result').effective_opportunity, false);
 
   for (const difficulty of ['low', 'high']) {

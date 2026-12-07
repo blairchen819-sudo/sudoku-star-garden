@@ -4,6 +4,7 @@ export const playAssets = [
   'egg-delivery.js', 'egg-delivery-view.js', 'insect-light.js', 'insect-light-view.js',
   'number-detective.js', 'number-detective-view.js',
   'media/egg/dino.svg', 'media/egg/fern.svg', 'media/egg/nest.svg', 'media/egg/pond.svg', 'media/egg/rocks.svg',
+  'media/insect/ladybug.svg', 'media/insect/dragonfly.svg', 'media/insect/bee.svg',
   ...[
     'manifest', 'membership', 'membership6-new', 'warmup', 'easy', 'medium', 'hard', 'easy6', 'medium6', 'hard6',
     'easy6-new', 'medium6-new', 'hard6-new', 'dino-two', 'dino-three', 'dino-wide', 'dino-two-ext', 'dino-three-ext',

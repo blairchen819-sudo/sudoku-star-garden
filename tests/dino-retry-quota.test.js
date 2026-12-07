@@ -154,7 +154,7 @@ test('observation and other games keep spending a start when they end early', ()
   assert.equal(remainingStarts(game, 'dino-ten', at), 2);
   reserveStart(game, 'insect-light', 'practice', at, 'insect:early', {});
   game.protection.rounds.at(-1).end_reason = 'manual';
-  assert.equal(remainingStarts(game, 'insect-light', at), 2);
+  assert.equal(remainingStarts(game, 'insect-light', at), 0);
   reserveStart(game, 'egg-delivery', 'practice', at, 'egg:early', {});
   game.protection.rounds.at(-1).end_reason = 'manual';
   assert.equal(remainingStarts(game, 'egg-delivery', at), 0);

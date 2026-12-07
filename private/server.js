@@ -118,7 +118,7 @@ export function privateServer(store, { host = '127.0.0.1', tls, publicOrigin } =
       }
       if (req.method === 'GET' && shell?.assets.has(url.pathname)) {
         const { type, data } = shell.assets.get(url.pathname);
-        res.setHeader('Content-Type', type + '; charset=utf-8');
+        res.setHeader('Content-Type', type.startsWith('image/') || type.startsWith('audio/') ? type : type + '; charset=utf-8');
         res.setHeader('X-Private-Shell-Version', shell.version);
         if (url.pathname === '/play/') res.setHeader('Content-Security-Policy', playPolicy);
         res.end(data);

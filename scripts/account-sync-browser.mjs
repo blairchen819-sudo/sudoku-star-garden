@@ -321,12 +321,20 @@ try {
     assert.ok(await sync(page));
     await back(page);
     await open(page, 'insect-light');
-    await start(page);
-    await button(page, '点昆虫').click();
-    await button(page, '我会等一等').click();
-    await button(page, '开始正式一局').click();
-    await play(page).locator('[data-signal="go"]').waitFor();
-    await button(page, '点昆虫').click();
+    await button(page, '今日挑战').click();
+    if (await button(page, '开始练习').isVisible()) {
+      await button(page, '开始练习').click();
+      await play(page).locator('.insect-target[data-signal="go"][data-live]').waitFor();
+      await play(page).locator('.insect-target').click();
+      await button(page, '练习等一等').click();
+      await play(page).locator('.insect-target[data-signal="stop"][data-live]').waitFor();
+      await button(page, '回到今日挑战').click();
+      await button(page, '今日挑战').click();
+    }
+    await button(page, '开始').click();
+    await play(page).locator('.insect-target[data-signal="go"][data-live]').waitFor();
+    await play(page).locator('.insect-target').click();
+    await play(page).locator('.insect-target:not([data-signal])').waitFor();
     await back(page);
     await open(page, 'number-detective');
     await start(page);
