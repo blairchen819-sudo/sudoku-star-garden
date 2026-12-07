@@ -6,7 +6,10 @@ import { parseSeenSignature } from '../dist/library/egg-routes.js';
 import { LEVELS } from '../dist/puzzles.js';
 import { puzzleForRound } from '../dist/progress.js';
 import { DINO_DAILY_COMPLETE_ROUNDS, DINO_ROUND_POINTS } from '../dist/dino.js';
-import { setGift, setGiftActive, monthKey, weekKey, monthlyProgress, redemptionOffer, redeemGift } from '../dist/rewards.js';
+import {
+  PARENT_CREDIT_SOURCE, setGift, setGiftActive, monthKey, weekKey, monthlyProgress, recordParentCredit, redemptionOffer,
+  redeemGift, validCreditPoints,
+} from '../dist/rewards.js';
 import { recomputeInsectLevels, shanghaiDayEnd } from '../dist/games-common.js';
 import { dayMs, games, id, isUtc, requireThat, shape, shanghaiDate } from './events.js';
 
@@ -58,6 +61,29 @@ function appended(previous, next, key, identity) {
 }
 
 const redemptionKey = entry => entry.id || [entry.giftId, entry.at, entry.cost].join(':');
+
+const isParentCredit = entry => entry?.source === PARENT_CREDIT_SOURCE;
+
+// Parent credits are server-owned like quota settings: a device save that has not
+// seen a credit yet keeps it, and no device can add or change one.
+function keepParentCredits(prior, snapshot) {
+  const incoming = new Map(ledger(snapshot.rewards, 'completions').map(entry => [entry.roundId, entry]));
+  let restored = 0;
+  for (const entry of ledger(prior.rewards, 'completions').filter(isParentCredit)) {
+    const seen = incoming.get(entry.roundId);
+    if (seen) {
+      requireThat(equal(seen, entry), 'ledger_history_changed', 409);
+      continue;
+    }
+    snapshot.rewards.months[monthKey(entry.at)] ??= { completions: [], redemptions: [] };
+    snapshot.rewards.months[monthKey(entry.at)].completions.push(structuredClone(entry));
+    restored++;
+  }
+  const priorIds = new Set(ledger(prior.rewards, 'completions').map(entry => entry.roundId));
+  requireThat(ledger(snapshot.rewards, 'completions').every(entry => !isParentCredit(entry) || priorIds.has(entry.roundId)),
+    'parent_credit_required', 409);
+  return restored;
+}
 
 function mergeEggOntoPrior(prior, incoming) {
   const priorCompletions = new Map(ledger(prior.rewards, 'completions').map(entry => [entry.roundId, entry]));
@@ -195,23 +221,32 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       profile, body.operation_id);
     if (receipt) {
       requireThat(receipt.request_hash === signature, 'operation_conflict', 409);
-      return { revision: receipt.revision, duplicate: true };
+      // A retried credit-only rebase reports it again, so queued saves continue from this revision.
+      const base = receipt.revision - 2;
+      const credits = base > body.revision && (yield onlyCreditsSince(profile, body.revision, base)) ? base - body.revision : 0;
+      return { revision: receipt.revision, duplicate: true, ...(credits ? { credits } : {}) };
     }
     const row = yield rowFor(profile);
     const revision = row?.revision ?? 0;
     const prior = row ? JSON.parse(row.snapshot) : blank();
     snapshot.protection.settings = prior.protection.settings;
+    // A device that has not read a credit gets a revision gap, so it reloads the save.
+    const restoredCredits = keepParentCredits(prior, snapshot);
     let rebasedEggLast = null;
+    let mergedOntoPrior = false;
     if (body.revision !== revision) {
       if (equal(prior, snapshot)) {
         yield run('INSERT INTO play_operations VALUES (?, ?, ?, ?)', profile, body.operation_id, signature, revision);
         return { revision, duplicate: true };
       }
       requireThat(body.revision < revision, 'save_conflict', 409);
-      const merged = mergeEggOntoPrior(prior, snapshot);
-      requireThat(merged, 'save_conflict', 409);
-      snapshot = merged.snapshot;
-      rebasedEggLast = merged.settledLast;
+      if (!(yield onlyCreditsSince(profile, body.revision, revision))) {
+        const merged = mergeEggOntoPrior(prior, snapshot);
+        requireThat(merged, 'save_conflict', 409);
+        snapshot = merged.snapshot;
+        rebasedEggLast = merged.settledLast;
+        mergedOntoPrior = true;
+      }
     }
     requireThat(equal(prior.rewards.gifts, snapshot.rewards.gifts) &&
       equal(prior.dino.settings, snapshot.dino.settings), 'parent_settings_required', 403);
@@ -318,14 +353,18 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       const quota = yield limits(profile);
       requireThat(!quota.games['dino-ten'].paused && (!round.deadline || accepted <= round.deadline), 'settlement_expired', 409);
       const day = shanghaiDate(new Date(accepted).toISOString());
+      const resetAt = quota.shanghai_date === day && quota.games['dino-ten'].reset_at
+        ? Date.parse(quota.games['dino-ten'].reset_at) : -Infinity;
       const completedToday = prior.protection.rounds.filter(row => row.game === 'dino-ten' &&
-        row.end_reason === 'completed' && row.started_shanghai_date === day).length;
+        row.end_reason === 'completed' && row.started_shanghai_date === day && (row.started_at ?? -Infinity) >= resetAt).length;
       requireThat(completedToday < DINO_DAILY_COMPLETE_ROUNDS, 'daily_limit', 409);
       counted[draw.id] = (counted[draw.id] ?? 0) + 1;
       requireThat(draw.count === counted[draw.id] && draw.first === (draw.count === 1), 'invalid_dino_draw', 409);
     }
     requireThat(equal(afterAlbum.counts, counted), 'album_history_changed', 409);
     let sudokuPoints = 0;
+    // One scored insect challenge per day, also across rounds sent together after a reset.
+    const scoredInsectDays = new Set();
     const settledEggDays = new Set([
       ...prior.protection.rounds
         .filter(row => row.game === 'egg-delivery' && row.mode !== 'observation' &&
@@ -461,6 +500,8 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
             acceptance >= earliest && entry.at + 5000 >= earliest &&
             (!Number.isFinite(round.deadline) || earliest <= round.deadline),
           'invalid_settlement', 409);
+          requireThat(!scoredInsectDays.has(round.started_shanghai_date), 'invalid_settlement', 409);
+          scoredInsectDays.add(round.started_shanghai_date);
         }
       } else {
         requireThat(entry.source === game && entry.points === 10 && round.summary?.points === 10, 'invalid_settlement', 409);
@@ -478,10 +519,55 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         monthKey(now) === progress.month && weekKey(now) === progress.week && entry.at <= now + 5000 &&
         !redeemGift(rewards, redemptionOffer(progress, gift), entry.at, entry.id), 'redemption_rejected', 409);
     }
+    const next = revision + (restoredCredits ? 2 : 1);
     yield run(`INSERT INTO play_state VALUES (?, ?, ?, NULL) ON CONFLICT(profile_id) DO UPDATE
-      SET revision = excluded.revision, snapshot = excluded.snapshot`, profile, revision + 1, JSON.stringify(snapshot));
-    yield run('INSERT INTO play_operations VALUES (?, ?, ?, ?)', profile, body.operation_id, signature, revision + 1);
-    return { revision: revision + 1, duplicate: false };
+      SET revision = excluded.revision, snapshot = excluded.snapshot`, profile, next, JSON.stringify(snapshot));
+    yield run('INSERT INTO play_operations VALUES (?, ?, ?, ?)', profile, body.operation_id, signature, next);
+    // The saved state is exactly this save plus parent credits, so the device can keep writing on top of it.
+    return { revision: next, duplicate: false, ...(restoredCredits && !mergedOntoPrior ? { credits: restoredCredits } : {}) };
+  });
+
+  // True when every revision after the device's base was a parent credit, so the
+  // device save plus those credits is the complete next state.
+  const onlyCreditsSince = flow(function* (profile, base, current) {
+    let at = current;
+    while (at > base) {
+      const step = yield get('SELECT revision_before FROM parent_credits WHERE profile_id = ? AND revision_after = ?', profile, at);
+      if (!step) return false;
+      at = step.revision_before;
+    }
+    return at === base;
+  });
+
+  const credit = flow(function* (session, profile, body) {
+    shape(body, { credit_id: id, points: validCreditPoints });
+    requireThat(Object.keys(body).length === 2 && body.credit_id && body.points, 'invalid_points');
+    const signature = hash(body);
+    const receipt = row => ({
+      credit_id: row.credit_id, points: row.points, at: Date.parse(row.credited_at_utc), month: row.month,
+      available_before: row.available_before, available_after: row.available_after, revision: row.revision_after,
+    });
+    const prior = yield get('SELECT * FROM parent_credits WHERE profile_id = ? AND credit_id = ?', profile, body.credit_id);
+    if (prior) {
+      requireThat(prior.request_hash === signature, 'operation_conflict', 409);
+      return { ...receipt(prior), duplicate: true };
+    }
+    const row = yield rowFor(profile);
+    // An empty profile stays open for the one-time old save import.
+    requireThat(row, 'play_state_missing', 409);
+    const snapshot = JSON.parse(row.snapshot);
+    const at = clock();
+    const before = monthlyProgress(snapshot.rewards, at).available;
+    requireThat(recordParentCredit(snapshot.rewards, body.credit_id, body.points, at), 'operation_conflict', 409);
+    const saved = {
+      credit_id: body.credit_id, points: body.points, credited_at_utc: new Date(at).toISOString(), month: monthKey(at),
+      available_before: before, available_after: monthlyProgress(snapshot.rewards, at).available,
+      revision_after: row.revision + 1,
+    };
+    yield run('UPDATE play_state SET revision = ?, snapshot = ? WHERE profile_id = ?', saved.revision_after, JSON.stringify(snapshot), profile);
+    yield run('INSERT INTO parent_credits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', profile, body.credit_id, signature, body.points,
+      saved.credited_at_utc, saved.month, saved.available_before, saved.available_after, row.revision, saved.revision_after);
+    return { ...receipt(saved), duplicate: false };
   });
 
   const importSave = flow(function* (session, profile, body) {
@@ -536,5 +622,5 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       SET revision = excluded.revision, snapshot = excluded.snapshot`, profile, (row?.revision ?? 0) + 1, JSON.stringify(snapshot));
     return yield read(profile);
   });
-  return { read, write, importSave, settings };
+  return { read, write, importSave, settings, credit };
 }

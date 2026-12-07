@@ -553,6 +553,12 @@
 #new-game-options select { font: inherit; }
 .limits-row input[type="number"] { width: 4.5em; }
 .limits-row strong { flex: 1 0 8em; }
+.limits-row output { flex: 1 0 100%; color: var(--soft-text); }
+.limits-row button, .limits-confirm button { min-height: 44px; }
+.limits-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px;
+  border: 2px solid var(--plum); border-radius: 10px; background: var(--lavender); }
+.limits-confirm[hidden] { display: none; }
+.limits-confirm p { flex: 1 0 100%; margin: 0; }
 
 /* 5x5 Egg Memory Challenge (#egg-memory) */
 #egg-memory {

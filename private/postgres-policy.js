@@ -18,6 +18,8 @@ export const tablePrivileges = {
   play_state: ['SELECT', 'INSERT', 'UPDATE'],
   play_operations: ['SELECT', 'INSERT'],
   play_rounds: ['SELECT', 'INSERT'],
+  parent_credits: ['SELECT', 'INSERT'],
+  quota_resets: ['SELECT', 'INSERT'],
 };
 export const apiRoles = ['anon', 'authenticated', 'authenticator', 'service_role'];
 

@@ -66,6 +66,18 @@ export function recordCompletion(rewards, roundId, points, at, source = 'sudoku'
   return true;
 }
 
+// A parent adds spendable points with its own ledger source. It never changes the
+// Sudoku score, wins, stickers or any game's completion record.
+export const PARENT_CREDIT_SOURCE = 'parent';
+export const PARENT_CREDIT_MAX = 10000;
+export const parentCreditRound = id => 'parent-credit:' + id;
+export const validCreditPoints = points => validPoints(points) && points <= PARENT_CREDIT_MAX;
+
+export function recordParentCredit(rewards, id, points, at) {
+  if (!validCreditPoints(points)) return false;
+  return recordCompletion(rewards, parentCreditRound(id), points, at, PARENT_CREDIT_SOURCE);
+}
+
 export function monthlyProgress(rewards, now = Date.now()) {
   const month = monthKey(now);
   const { completions = [], redemptions = [] } = rewards.months[month] ?? {};

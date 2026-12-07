@@ -2,8 +2,9 @@ import { clearProfileQueues, directFamily, localGrantClosed, privateApi, profile
 import { clearGameGrant, grantKey, pairedGrantKey } from './game-link.js';
 import { categories, shanghaiDate } from './events.js';
 import { V2_SAVE_KEY } from '/play/progress.js';
-import { exportPlaySave, FAMILY_SAVE_KEY, GAME_NAMES, importPlaySave, readFamily } from '/play/family.js';
+import { exportPlaySave, FAMILY_SAVE_KEY, GAME_NAMES, importPlaySave, localId, readFamily } from '/play/family.js';
 import { DINO_RULE_COPY } from '/play/dino.js';
+import { PARENT_CREDIT_MAX, PARENT_CREDIT_SOURCE, beijingDay, monthKey, monthlyProgress, validCreditPoints } from '/play/rewards.js';
 
 const $ = id => document.getElementById(id);
 const filters = $('filters');
@@ -72,6 +73,67 @@ $('launch').after(accessControls);
 const playSettings = document.createElement('section');
 $('limits').after(playSettings);
 
+const profileLabel = () => picker.selectedOptions[0]?.textContent || (profile ? '档案 ' + profile.id.slice(-8) : '');
+const touch = node => {
+  node.style.minHeight = '44px';
+  return node;
+};
+// Requests whose receipt was lost (network or 5xx) may have applied. Until the server
+// answers, submitting the same change again reuses the request ID.
+const unconfirmed = new Map();
+// One confirmation step next to the control. Its request ID stays the same until
+// the server answers, so retrying after a timeout cannot apply the change twice.
+function confirmInline(anchor, text, label, pending, work) {
+  anchor.parentElement.querySelector('[data-confirm]')?.remove();
+  const box = document.createElement('div');
+  box.dataset.confirm = '';
+  box.setAttribute('role', 'group');
+  const prompt = document.createElement('p');
+  prompt.textContent = text;
+  const yes = touch(document.createElement('button'));
+  yes.type = 'button';
+  yes.textContent = label;
+  const no = touch(document.createElement('button'));
+  no.type = 'button';
+  no.textContent = '取消';
+  no.onclick = () => {
+    box.remove();
+    $('status').textContent = '未提交。';
+  };
+  yes.onclick = run(async () => {
+    try {
+      await work();
+      unconfirmed.delete(pending.key);
+      box.remove();
+    } catch (error) {
+      // A refused request is final. A lost receipt (network or 5xx) may have applied.
+      if (error.status && error.status < 500) {
+        unconfirmed.delete(pending.key);
+        box.remove();
+        throw error;
+      }
+      unconfirmed.set(pending.key, pending);
+      yes.textContent = '重试（同一请求，不会重复）';
+      throw new Error('结果未确认（网络或服务中断）。可点「重试」用同一请求确认。');
+    }
+  });
+  box.append(prompt, yes, no);
+  anchor.after(box);
+  yes.focus();
+  return box;
+}
+const changeErrors = {
+  reset_day_changed: '北京时间已到新的一天，请看新的剩余次数后再操作。',
+  play_state_missing: '这个档案还没有游戏存档。请先进入家庭游戏一次，或先迁入旧存档，再加积分。',
+  operation_conflict: '这个请求编号已用于另一项操作，请重新操作。',
+  invalid_field: `请输入 1–${PARENT_CREDIT_MAX} 的整数积分。`,
+  invalid_points: `请输入 1–${PARENT_CREDIT_MAX} 的整数积分。`,
+};
+const explain = error => {
+  if (error.status && changeErrors[error.message]) return Object.assign(new Error(changeErrors[error.message]), { status: error.status });
+  return error;
+};
+
 function download(raw, filename) {
   const url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
   const link = document.createElement('a');
@@ -122,7 +184,59 @@ function showPlaySettings({ snapshot }) {
     for (const round of family.protection.rounds) round.mode = 'practice';
     download(exportPlaySave(family), 'star-sudoku-play-save.json');
   });
-  playSettings.replaceChildren(heading, timer, ...snapshot.rewards.gifts.map(giftForm), giftForm(), exported);
+  playSettings.replaceChildren(heading, timer, ...creditSection(snapshot), ...snapshot.rewards.gifts.map(giftForm), giftForm(),
+    exported);
+}
+
+function creditSection(snapshot) {
+  const heading = document.createElement('h3');
+  heading.textContent = '家长加分';
+  const now = Date.now();
+  const progress = monthlyProgress(snapshot.rewards, now);
+  const balance = document.createElement('p');
+  balance.textContent = `${profileLabel()}：本月可兑换 ${progress.available} 分（本月累计 ${progress.earned} 分）。家长加分进入可兑换余额，不计入游戏成绩和贴纸。`;
+  const form = document.createElement('form');
+  const points = document.createElement('input');
+  Object.assign(points, { type: 'number', min: 1, max: PARENT_CREDIT_MAX, step: 1, required: true, inputMode: 'numeric', name: 'points' });
+  const label = document.createElement('label');
+  label.append('加积分 ', points);
+  const submit = touch(document.createElement('button'));
+  submit.textContent = '给孩子加积分';
+  form.append(label, submit);
+  form.onsubmit = event => {
+    event.preventDefault();
+    const amount = points.valueAsNumber;
+    if (!validCreditPoints(amount)) {
+      $('status').textContent = `请输入 1–${PARENT_CREDIT_MAX} 的整数积分。`;
+      return;
+    }
+    const key = 'credit:' + profile.id;
+    const open = unconfirmed.get(key);
+    if (open && open.points !== amount) {
+      $('status').textContent = `上一笔 ${open.points} 分加分的结果还未确认。请先再提交 ${open.points} 分确认（同一请求，不会重复）。`;
+      return;
+    }
+    const credit_id = open?.id ?? localId();
+    const before = progress.available;
+    confirmInline(form, `${profileLabel()}：可兑换 ${before} + ${amount} = ${before + amount} 分。确认加分？`, '确认加分',
+      { key, id: credit_id, points: amount }, async () => {
+      let receipt;
+      try { receipt = await parent(path() + '/play-credit', 'POST', { credit_id, points: amount }); }
+      catch (error) { throw explain(error); }
+      showPlaySettings(await parent(path() + '/play-state'));
+      $('status').textContent = (receipt.duplicate ? '这笔加分已到账，未重复加分：' : '已到账：') +
+        `${receipt.available_before} + ${receipt.points} = ${receipt.available_after} 分（${receipt.month}）。`;
+    });
+  };
+  const month = monthKey(now);
+  const records = (snapshot.rewards.months[month]?.completions ?? []).filter(entry => entry.source === PARENT_CREDIT_SOURCE);
+  const list = document.createElement('ul');
+  for (const entry of [...records].reverse()) {
+    const item = document.createElement('li');
+    item.textContent = `${beijingDay(entry.at)} 家长加分 +${entry.points} 分`;
+    list.append(item);
+  }
+  return [heading, balance, form, ...(records.length ? [list] : [])];
 }
 const importLabel = document.createElement('label');
 importLabel.textContent = '迁入普通玩法存档（仅空档案） ';
@@ -393,16 +507,40 @@ function showLimits(snapshot) {
     button.textContent = '保存';
     const balance = document.createElement('output');
     function show(value, day) {
-      balance.textContent = ` ${day} 上海日 · ${value.paused ? '已暂停 · ' : ''}剩余 ${value.remaining.total} 次（${game === 'insect-light' ? `挑战 ${value.remaining.play ?? value.remaining.total} · ` : ''}观察 ${value.remaining.observation}）`;
+      balance.textContent = ` ${day} 上海日 · ${value.paused ? '已暂停 · ' : ''}剩余 ${value.remaining.total} 次（${value.remaining.play !== undefined ? `挑战 ${value.remaining.play} · ` : ''}观察 ${value.remaining.observation}）`;
     }
     show(state, snapshot.shanghai_date);
-    form.append(button, balance);
+    const reset = touch(document.createElement('button'));
+    reset.type = 'button';
+    reset.textContent = '重置今日次数';
+    reset.onclick = () => {
+      const day = snapshot.shanghai_date;
+      const key = `reset:${profile.id}:${game}`;
+      const open = unconfirmed.get(key);
+      const reset_id = open?.day === day ? open.id : localId();
+      const egg = game === 'egg-delivery' ? '送蛋每日挑战每天只结算一次，不会重开；' : '';
+      confirmInline(form, `把${profileLabel()}的「${GAME_NAMES[game]}」${day} 的次数恢复到每日 ${state.daily_limit} 次？` +
+        `${egg}积分、成绩、已发奖励和暂停设置不变。`, '确认重置', { key, id: reset_id, day }, async () => {
+        let updated;
+        try { updated = await parent(path() + '/limits/' + game + '/reset', 'POST', { reset_id, day }); }
+        catch (error) {
+          if (error.message === 'reset_day_changed') showLimits(await parent(path() + '/limits'));
+          throw explain(error);
+        }
+        showLimits(updated);
+        const value = updated.games[game];
+        $('status').textContent = (updated.reset.duplicate ? '这次重置已生效，未重复执行。' : `已重置「${GAME_NAMES[game]}」今天的次数。`) +
+          `现在剩余 ${value.remaining.total} 次。` + (!updated.reset.duplicate && value.remaining.total < value.daily_limit ? '已发给离家设备的次数仍然占用。' : '');
+      });
+    };
+    form.append(button, reset, balance);
     form.onsubmit = run(async () => {
       const { daily_limit, observation_limit, paused } = form.elements;
       const updated = await parent(path() + '/limits/' + game, 'PUT', {
         daily_limit: daily_limit.valueAsNumber, observation_limit: observation_limit.valueAsNumber, paused: paused.checked,
       });
-      show(updated.games[game], updated.shanghai_date);
+      state = updated.games[game];
+      show(state, updated.shanghai_date);
       $('status').textContent = '私库限额已保存。';
     });
     return form;

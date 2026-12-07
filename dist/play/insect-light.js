@@ -59,6 +59,15 @@ export function insectSettledAt(row, at) {
   return Number.isFinite(row?.started_at) ? Math.max(row.started_at, ceiling) : ceiling;
 }
 
+// One scored challenge per Shanghai day. A parent reset reopens play, not this reward.
+export function insectScoredToday(family, row) {
+  // Previous-rule rounds (insect-1) keep their several-a-day settlements.
+  if (row?.plan?.bank_version === 'insect-1') return null;
+  return (family.protection?.rounds ?? []).find(other => other.game === INSECT_GAME && other.round_id !== row?.round_id &&
+    other.mode !== 'observation' && other.started_shanghai_date === row?.started_shanghai_date &&
+    (other.summary?.points ?? 0) > 0) ?? null;
+}
+
 export function settleExpiredInsect(family, at, { excludeRoundId = null, onEvent = null } = {}) {
   let changed = false;
   for (const row of family.protection?.rounds ?? []) {
@@ -88,9 +97,10 @@ export function settleExpiredInsect(family, at, { excludeRoundId = null, onEvent
       }
     }
     const settledAt = insectSettledAt(row, at);
+    const points = insectScoredToday(family, row) ? 0 : passed;
     row.end_reason = 'timeout';
-    row.summary = { points: passed };
-    if (passed > 0) recordCompletion(family.rewards, row.round_id, passed, settledAt, INSECT_GAME);
+    row.summary = { points };
+    if (points > 0) recordCompletion(family.rewards, row.round_id, points, settledAt, INSECT_GAME);
   }
   return changed;
 }

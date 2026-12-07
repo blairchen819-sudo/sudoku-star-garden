@@ -1,6 +1,6 @@
 // Family /play/ offline shell: an installed older shell moves to this build on
 // one refresh, and other open /play/ tabs follow; a first install reloads nothing.
-// Usage: node scripts/family-shell-upgrade-browser.mjs [chromium|webkit] [<released Sites commit>]
+// Usage: node scripts/family-shell-upgrade-browser.mjs [chromium|webkit] [<released Sites commit>] [<play file>:<text only in this build>]
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -15,8 +15,8 @@ import { stageLocalSite } from './local-staged-site.mjs';
 const engine = process.argv[2] ?? 'chromium';
 const released = process.argv[3] ?? '4649e65d3dc1c490df079d0dbdcd658442d81d28';
 const root = fileURLToPath(new URL('../', import.meta.url));
-const evidence = new URL(`../output/evidence/dino-fixed-score/family-shell-${engine}/`, import.meta.url);
-const marker = '结算时得 5 分';
+const [markerFile, marker] = (process.argv[4] ?? 'index.html:结算时得 5 分').split(/:(.*)/s);
+const evidence = new URL(process.env.FAMILY_SHELL_EVIDENCE ?? `../output/evidence/dino-fixed-score/family-shell-${engine}/`, import.meta.url);
 const work = await mkdtemp(join(tmpdir(), 'family-shell-upgrade-'));
 const log = [];
 const note = text => { log.push(text); console.log(text); };
@@ -35,8 +35,8 @@ try {
   const version = async side => /"version":"([0-9a-f]{64})"/.exec(await readFile(join(work, side, 'play/offline-worker.js'), 'utf8'))[1];
   const versions = { old: await version('old'), new: await version('new') };
   assert.notEqual(versions.old, versions.new);
-  assert.doesNotMatch(await readFile(join(work, 'old', 'play/index.html'), 'utf8'), new RegExp(marker));
-  assert.match(await readFile(join(work, 'new', 'play/index.html'), 'utf8'), new RegExp(marker));
+  assert.ok(!(await readFile(join(work, 'old', 'play', markerFile), 'utf8')).includes(marker));
+  assert.ok((await readFile(join(work, 'new', 'play', markerFile), 'utf8')).includes(marker));
 
   let side = 'old';
   const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg', svg: 'image/svg+xml' };
@@ -58,11 +58,15 @@ try {
     await ctx.route(url => !url.href.startsWith(origin), route => route.abort());
     return ctx;
   }
-  const shell = page => page.evaluate(async () => ({
+  // What the shell serves: index.html as shown, or the marked file in the only shell cache.
+  const shell = page => page.evaluate(async ([file, text]) => ({
     controller: navigator.serviceWorker.controller?.scriptURL ?? null,
     caches: (await caches.keys()).filter(name => name.startsWith('star-garden-private-shell:')),
-    current: document.documentElement.innerHTML.includes('结算时得 5 分'),
-  }));
+    current: file === 'index.html' ? document.documentElement.innerHTML.includes(text)
+      : Boolean(await Promise.all((await caches.keys()).filter(name => name.startsWith('star-garden-private-shell:'))
+        .map(async name => (await (await caches.open(name)).match('/play/' + file))?.text()))
+        .then(texts => texts.length === 1 && texts[0]?.includes(text))),
+  }), [markerFile, marker]);
   async function settle(page, expect, timeout = 20000) {
     const until = Date.now() + timeout;
     for (;;) {

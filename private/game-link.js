@@ -335,8 +335,9 @@ async function launch(status) {
   let quotaVersion = 0;
 
   function updateQuota(game, state) {
-    const { daily_limit, observation_limit, paused, remaining, shanghai_date } = state;
-    recordLimits({ shanghai_date, games: { ...limits?.games, [game]: { daily_limit, observation_limit, paused, remaining } } });
+    const { daily_limit, observation_limit, paused, remaining, shanghai_date, reset_at = null } = state;
+    recordLimits({ shanghai_date, games: { ...limits?.games,
+      [game]: { daily_limit, observation_limit, paused, remaining, reset_at } } });
     quotaVersion++;
   }
   function refreshLimits() {

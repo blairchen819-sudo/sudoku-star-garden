@@ -150,12 +150,13 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
   // Normal Dino rounds counted by quota() that ended without finishing ten questions. Account rounds
   // settle only through the account save, so only its immutable end reason releases them; end events
   // release device rounds, which never settle on the server.
-  const releasedDino = flow(function* releasedDino(profile, day) {
+  const releasedDino = flow(function* releasedDino(profile, day, since = '') {
     const counted = new Set((yield all(`SELECT round_id FROM rounds WHERE profile_id = ? AND game = 'dino-ten'
-        AND start_shanghai_date = ? AND mode NOT IN ('teaching', 'observation')
+        AND start_shanghai_date = ? AND mode NOT IN ('teaching', 'observation') AND started_at_utc >= ?
       UNION SELECT p.round_id FROM play_rounds p WHERE p.profile_id = ? AND p.game = 'dino-ten' AND p.day = ?
+        AND COALESCE(p.started_at_utc, '') >= ?
         AND NOT EXISTS (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`,
-    profile, day, profile, day)).map(row => row.round_id));
+    profile, day, since, profile, day, since)).map(row => row.round_id));
     if (!counted.size) return 0;
     const reasons = new Map();
     const note = (roundId, reason) => {
@@ -173,28 +174,45 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     return [...reasons.values()].filter(reason => reason !== 'completed' && reason !== 'legacy').length;
   });
 
-  const quota = flow(function* quota(profile, game, day) {
-    const settings = (yield get('SELECT daily_limit, observation_limit, paused FROM game_limits WHERE profile_id = ? AND game = ?',
-      profile, game)) ?? { daily_limit: DAILY_LIMIT, observation_limit: OBSERVATION_LIMIT, paused: 0 };
+  // The latest parent reset of this game on this Shanghai day. Starts before it no
+  // longer count against the day's limits; '' counts every start of the day.
+  const resetSince = flow(function* resetSince(profile, game, day) {
+    return (yield get('SELECT MAX(reset_at_utc) AS at FROM quota_resets WHERE profile_id = ? AND game = ? AND day = ?',
+      profile, game, day))?.at ?? '';
+  });
+
+  const usedStarts = flow(function* usedStarts(profile, game, day, since) {
     const counts = (yield get(`SELECT COUNT(*) AS total,
       COUNT(*) FILTER (WHERE mode = 'observation') AS observation,
       COUNT(*) FILTER (WHERE mode <> 'observation') AS play
-      FROM rounds WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`,
-      profile, game, day));
+      FROM rounds WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'
+        AND started_at_utc >= ?`, profile, game, day, since));
+    // Slots already handed to an away device stay valid after a reset, so they always count.
     const reserved = (yield get(`SELECT COUNT(*) AS count FROM away_slots WHERE profile_id = ? AND game = ? AND day = ?
       AND ticket IS NULL AND epoch = (SELECT epoch FROM profiles WHERE id = ?)`, profile, game, day, profile)).count;
     const extra = (yield get(`SELECT COUNT(*) AS count FROM play_rounds p
-      WHERE p.profile_id = ? AND p.game = ? AND p.day = ? AND NOT EXISTS
-        (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`, profile, game, day)).count;
-    const released = game === 'dino-ten' ? (yield releasedDino(profile, day)) : 0;
+      WHERE p.profile_id = ? AND p.game = ? AND p.day = ? AND COALESCE(p.started_at_utc, '') >= ? AND NOT EXISTS
+        (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`, profile, game, day, since)).count;
+    return { counts, reserved, extra };
+  });
+
+  const quota = flow(function* quota(profile, game, day) {
+    const settings = (yield get('SELECT daily_limit, observation_limit, paused FROM game_limits WHERE profile_id = ? AND game = ?',
+      profile, game)) ?? { daily_limit: DAILY_LIMIT, observation_limit: OBSERVATION_LIMIT, paused: 0 };
+    const since = yield resetSince(profile, game, day);
+    const { counts, reserved, extra } = yield usedStarts(profile, game, day, since);
+    const released = game === 'dino-ten' ? (yield releasedDino(profile, day, since)) : 0;
     const total = Math.max(0, settings.daily_limit - counts.total - reserved - extra + released);
     const playUsed = Math.max(0, (counts.total - counts.observation) + reserved + extra - released);
+    // The egg daily challenge is one route settlement per day, so a reset never reopens it.
+    const eggDay = game === 'egg-delivery' && since ? yield usedStarts(profile, game, day, '') : null;
+    const eggUsed = eggDay ? eggDay.counts.play + eggDay.reserved + eggDay.extra : counts.play + reserved + extra;
     const play = game === 'egg-delivery'
-      ? Math.min(total, Math.max(0, 1 - counts.play - reserved - extra))
+      ? Math.min(total, Math.max(0, 1 - eggUsed))
       : game === 'insect-light'
         ? Math.max(0, Math.min(total, INSECT_PLAY_LIMIT - playUsed))
         : total;
-    return { ...settings, paused: Boolean(settings.paused), remaining: {
+    return { ...settings, paused: Boolean(settings.paused), reset_at: since || null, remaining: {
       total,
       observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
       ...((game === 'egg-delivery' || game === 'insect-light') ? { play } : {}),
@@ -216,20 +234,38 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       const reservedDays = (yield all(`SELECT day, COUNT(*) AS held FROM away_slots
         WHERE profile_id = ? AND game = ? AND day >= ? AND ticket IS NULL
           AND epoch = (SELECT epoch FROM profiles WHERE id = ?) GROUP BY day`, profile, game, shanghaiDate(now()), profile));
-      for (const { day, held } of reservedDays) {
-        // Same accounting as quota(): released normal Dino starts are not spent.
-        const counts = (yield get(`SELECT COUNT(*) AS count FROM rounds
-          WHERE profile_id = ? AND game = ? AND start_shanghai_date = ? AND mode <> 'teaching'`, profile, game, day)).count;
-        const extra = (yield get(`SELECT COUNT(*) AS count FROM play_rounds p
-          WHERE p.profile_id = ? AND p.game = ? AND p.day = ? AND NOT EXISTS
-            (SELECT 1 FROM rounds r WHERE r.profile_id = p.profile_id AND r.round_id = p.round_id)`, profile, game, day)).count;
-        const released = game === 'dino-ten' ? (yield releasedDino(profile, day)) : 0;
-        requireThat(body.daily_limit >= held + counts + extra - released, 'away_quota_reserved', 409);
+      for (const { day } of reservedDays) {
+        // Same accounting as quota(): released normal Dino starts and starts before a reset are not spent.
+        const since = yield resetSince(profile, game, day);
+        const { counts, reserved, extra } = yield usedStarts(profile, game, day, since);
+        const released = game === 'dino-ten' ? (yield releasedDino(profile, day, since)) : 0;
+        requireThat(body.daily_limit >= reserved + counts.total + extra - released, 'away_quota_reserved', 409);
       }
       (yield run(`INSERT INTO game_limits VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile_id, game) DO UPDATE
         SET daily_limit = excluded.daily_limit, observation_limit = excluded.observation_limit, paused = excluded.paused`,
       profile, game, body.daily_limit, body.observation_limit, Number(body.paused)));
       return yield limits(profile);
+    }));
+  });
+
+  // Restores today's starts of one game to its saved limit. The parent names the
+  // Shanghai day it saw, so a request delivered after midnight does not reset the
+  // new day, and a repeated request ID returns the first result without resetting again.
+  const resetLimit = flow(function* resetLimit(session, profile, game, body) {
+    shape(body, { reset_id: id, day: date });
+    requireThat(games.includes(game) && Object.keys(body).length === 2 && body.reset_id && body.day);
+    return yield transaction(flow(function* () {
+      yield profileFor(session, profile);
+      const signature = digest(JSON.stringify([game, body.day]));
+      const prior = yield get('SELECT * FROM quota_resets WHERE profile_id = ? AND reset_id = ?', profile, body.reset_id);
+      if (prior) {
+        requireThat(prior.request_hash === signature, 'operation_conflict', 409);
+        return { ...(yield limits(profile)), reset: { game, day: prior.day, reset_at: prior.reset_at_utc, duplicate: true } };
+      }
+      const at = now();
+      requireThat(body.day === shanghaiDate(at), 'reset_day_changed', 409);
+      yield run('INSERT INTO quota_resets VALUES (?, ?, ?, ?, ?, ?)', profile, body.reset_id, signature, game, body.day, at);
+      return { ...(yield limits(profile)), reset: { game, day: body.day, reset_at: at, duplicate: false } };
     }));
   });
 
@@ -791,7 +827,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     return {
       db: sqlSession.db, sql: sqlSession, access: sqlSession.access, close: sqlSession.close, transaction,
       policy: { production, retentionDays, collectionEnabled, ...(accountSync ? { accountSync } : {}), ...(publicParent && { publicParent }) },
-      setLimit: scope(setLimit), bindDevice: scope(bindDevice), pairedDevices: scope(pairedDevices),
+      setLimit: scope(setLimit), resetLimit: scope(resetLimit), bindDevice: scope(bindDevice), pairedDevices: scope(pairedDevices),
       revokeDevice: scope(revokeDevice), awaySlots: scope(awaySlots), redeemAway: scope(redeemAway),
       gameLimits: scope(session => limits(session.profile_id)), parentLimits: scope(parentLimits),
       prune, createFamily: scope(createFamily), insertEvent: scope(insertEvent), login: scope(login), auth: scope(auth),
@@ -806,6 +842,7 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       parentPlay: parentPlay((_, profile) => play.read(profile)),
       importPlay: parentPlay(play.importSave),
       playSettings: parentPlay(play.settings),
+      playCredit: parentPlay(play.credit),
     };
   }));
 }

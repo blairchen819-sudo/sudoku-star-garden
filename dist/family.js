@@ -228,8 +228,28 @@ function newProtection(game, dino) {
 
 export function gameSetting(family, game) {
   const quota = globalThis.syntheticGame?.quota(game);
-  if (quota) return { dailyLimit: quota.daily_limit, paused: quota.paused };
-  return family.protection.settings[game] ?? { dailyLimit: DAILY_LIMIT, paused: false };
+  if (quota) {
+    const resetAt = quota.reset_at ? Date.parse(quota.reset_at) : NaN;
+    return { dailyLimit: quota.daily_limit, paused: quota.paused, ...(Number.isFinite(resetAt) ? { resetAt } : {}) };
+  }
+  const reset = family.protection.resets?.[game];
+  return { ...(family.protection.settings[game] ?? { dailyLimit: DAILY_LIMIT, paused: false }),
+    ...(Number.isSafeInteger(reset?.at) ? { resetAt: reset.at } : {}) };
+}
+
+// Browser-local parent reset of one game's starts today. Kept apart from the
+// saved limits, so saving limits keeps it and older pages simply ignore it.
+export function resetLocalStarts(family, game, at, id) {
+  if (!Object.hasOwn(GAME_NAMES, game)) return '请选择游戏。';
+  const resets = family.protection.resets ??= {};
+  if (resets[game]?.id === id) return null;
+  resets[game] = { id, day: shanghaiDate(at), at };
+  if (game === 'dino-ten') {
+    const day = shanghaiDate(at);
+    if (family.dino.usage?.day === day) family.dino.usage = { ...family.dino.usage, starts: 0, completes: 0 };
+    if (family.dino.observationDay === day) family.dino.observationDay = null;
+  }
+  return null;
 }
 
 export function remainingStarts(family, game, at, mode = 'practice') {

@@ -971,6 +971,43 @@ check: try {
       assert.equal(ordinary.events.length, 0);
       assert.equal(ordinary.play_rounds.length, 1);
       assert.deepEqual(await download('下载当前页 JSON'), ordinary);
+
+      // Parent credit and a per-game reset go through the parent Edge role only.
+      const creditPath = profilePath(imported) + '/play-credit';
+      const resetPath = profilePath(imported) + '/limits/number-detective/reset';
+      assert.equal((await edgeCall(creditPath, 'POST', { credit_id: 'synthetic-game-credit', points: 5 }, ticket.token, true)).status, 401);
+      assert.equal((await edgeCall(resetPath, 'POST', { reset_id: 'synthetic-game-reset', day: '2026-12-05' }, ticket.token, true)).status, 401);
+      const balance = monthlyProgress((await parentCall(profilePath(imported) + '/play-state')).body.snapshot.rewards, dayOne).available;
+      await parentPage.locator('[name=points]').fill('5');
+      await button(parentPage, '给孩子加积分').click();
+      await parentPage.getByText(`：可兑换 ${balance} + 5 = ${balance + 5} 分。确认加分？`).waitFor();
+      await button(parentPage, '确认加分').click();
+      await status(`已到账：${balance} + 5 = ${balance + 5} 分（2026-12）。`);
+      await idle();
+      await parentPage.getByText('家长加分 +5 分').waitFor();
+      const direct = { credit_id: 'synthetic-direct-credit', points: 3 };
+      const credited = await Promise.all([parentCall(creditPath, 'POST', direct), parentCall(creditPath, 'POST', direct)]);
+      assert.deepEqual(credited.map(result => result.status), [200, 200]);
+      assert.deepEqual(credited.map(result => result.body.duplicate).sort(), [false, true]);
+      for (const page of [player, peer]) {
+        assert.ok(await sync(page));
+        await page.waitForFunction(() => syntheticGame.storage.getItem().includes('parent-credit:synthetic-direct-credit'));
+        assert.equal(monthlyProgress((await state(page)).rewards, dayOne).available, balance + 8);
+        assert.equal((await state(page)).score, 63);
+      }
+      const used = (await edgeCall('/game/limits', 'GET', undefined, ticket.token, true)).body.games['number-detective'];
+      assert.equal(used.remaining.total, used.daily_limit - 1);
+      simulatedTime += 1000;
+      const resetRow = parentPage.locator('form[data-game=number-detective]');
+      await resetRow.getByRole('button', { name: '重置今日次数' }).click();
+      await parentPage.getByText(/的「数字小侦探」2026-12-05 的次数恢复到每日 \d+ 次？/).waitFor();
+      await button(parentPage, '确认重置').click();
+      await status(`已重置「数字小侦探」今天的次数。现在剩余 ${used.daily_limit} 次。`);
+      await idle();
+      const reopened = (await edgeCall('/game/limits', 'GET', undefined, ticket.token, true)).body.games['number-detective'];
+      assert.equal(reopened.remaining.total, used.daily_limit);
+      assert.equal((await parentCall(profilePath(imported) + '/limits')).body.games.sudoku.daily_limit, 8);
+      assert.equal(await parentPage.getByText('家长加分 +3 分').count(), 0);
       await peer.locator('#gifts').click();
       await button(peer, '家长设置').click();
       await peer.waitForURL(siteOrigin + '/parent/');
@@ -1038,7 +1075,7 @@ check: try {
         (SELECT COUNT(*) FROM family_direct.play_rounds WHERE profile_id=$1)::int AS play_rounds`, [imported.profile]);
       assert.deepEqual(deletedSave.rows, [{ saves: 0, play_rounds: 0 }]);
       assert.deepEqual(errors, []);
-      console.log(engine + ' HTTPS parent login, settings, import, cross-device play, filters, export, opt-in, stale batch and deletion passed');
+      console.log(engine + ' HTTPS parent login, settings, import, cross-device play, parent credit, per-game reset, filters, export, opt-in, stale batch and deletion passed');
     } finally { await browser.close(); }
   }
   await setActivation(null);

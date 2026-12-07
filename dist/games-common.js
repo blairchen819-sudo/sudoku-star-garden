@@ -43,13 +43,21 @@ export function chargesStart(round) {
     round.end_reason !== 'completed' && round.end_reason !== 'legacy');
 }
 
-export function allowance(rounds, { game, mode, date, dailyLimit = DAILY_LIMIT, paused = false }) {
-  const today = rounds.filter(round => round.game === game && round.started_shanghai_date === date && chargesStart(round));
+// A parent reset on this Shanghai day stops counting starts made before it.
+export function resetSince(resetAt, date) {
+  return Number.isFinite(resetAt) && shanghaiDate(resetAt) === date ? resetAt : -Infinity;
+}
+
+export function allowance(rounds, { game, mode, date, dailyLimit = DAILY_LIMIT, paused = false, resetAt }) {
+  const day = rounds.filter(round => round.game === game && round.started_shanghai_date === date && chargesStart(round));
+  const since = resetSince(resetAt, date);
+  const today = day.filter(round => (round.started_at ?? -Infinity) >= since);
   const total = Math.max(0, dailyLimit - today.length);
   const observation = Math.max(0, OBSERVATION_LIMIT - today.filter(round => round.mode === 'observation').length);
   const usedPlay = today.filter(round => round.mode !== 'observation').length;
+  // The egg daily challenge is one route settlement per day, so a reset never reopens it.
   const play = game === 'egg-delivery'
-    ? Math.max(0, 1 - usedPlay)
+    ? Math.max(0, 1 - day.filter(round => round.mode !== 'observation').length)
     : game === 'insect-light'
       ? Math.max(0, INSECT_PLAY_LIMIT - usedPlay)
       : total;
@@ -344,8 +352,8 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheGeneration = 18;
-  const cacheName = `${cachePrefix}v${cacheGeneration}-egg-insect:${scope}`;
+  const cacheGeneration = 19;
+  const cacheName = `${cachePrefix}v${cacheGeneration}-parent-controls:${scope}`;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',

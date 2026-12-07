@@ -62,7 +62,8 @@ test('PostgreSQL migration is repeatable and API roles have no private schema ac
   await owner.connect();
   try {
     const { rows } = await owner.query('SELECT version FROM ' + schema + '.schema_migrations ORDER BY version');
-    assert.deepEqual(rows, [{ version: '001-initial.sql' }, { version: '002-play-state.sql' }]);
+    assert.deepEqual(rows, [{ version: '001-initial.sql' }, { version: '002-play-state.sql' },
+      { version: '003-parent-controls.sql' }]);
     const { rows: [tls] } = await owner.query('SELECT ssl, version FROM pg_stat_ssl WHERE pid = pg_backend_pid()');
     assert.equal(tls.ssl, true);
     assert.match(tls.version, /^TLSv1\.[23]$/);
@@ -339,4 +340,67 @@ test('production startup rejects TLS, authentication, application privilege and 
   } finally {
     await admin.query('ALTER ROLE authenticator RESET pgrst.db_schemas');
   }
+});
+
+test('parent credit and per-game reset on two pools: once only, rebased device save, families kept apart', { skip }, async t => {
+  const schema = 'family_private_parent_controls';
+  await migrate(schema);
+  const config = { databaseUrl, schema, caFile };
+  let now = Date.parse('2026-12-07T02:00:00.000Z');
+  const [left, right] = await Promise.all([openPostgresStore(config, () => now, { accountSync: true }),
+    openPostgresStore(config, () => now, { accountSync: true })]);
+  t.after(() => Promise.all([left.close(), right.close()]));
+  const { profile } = await left.createFamily(roles[0].username, roles[0].password);
+  await left.createFamily(roles[1].username, roles[1].password);
+  const parentA = await left.auth((await left.login(roles[0])).token, 'parent');
+  const parentB = await right.auth((await right.login(roles[0])).token, 'parent');
+  const stranger = await left.auth((await left.login(roles[1])).token, 'parent');
+  await assert.rejects(left.playCredit(parentA, profile, { credit_id: 'pg-empty', points: 5 }), { message: 'play_state_missing' });
+  await left.playSettings(parentA, profile, { gift_id: null, name: 'pg-gift', cost: 3 });
+  const { token } = await left.accountSession(parentA, profile);
+  await assert.rejects(left.auth(token, 'parent'), { message: 'wrong_role' });
+  const game = await left.auth(token, 'game');
+  const base = await left.accountRead(game);
+
+  const body = { credit_id: 'pg-credit-1', points: 5 };
+  const twice = await Promise.all([left.playCredit(parentA, profile, body), right.playCredit(parentB, profile, body)]);
+  assert.deepEqual(twice.map(receipt => receipt.duplicate).sort(), [false, true]);
+  assert.deepEqual(twice.map(receipt => receipt.available_after), [5, 5]);
+  const both = await Promise.all([left.playCredit(parentA, profile, { credit_id: 'pg-credit-2', points: 2 }),
+    right.playCredit(parentB, profile, { credit_id: 'pg-credit-3', points: 3 })]);
+  assert.deepEqual(both.map(receipt => receipt.duplicate), [false, false]);
+  await assert.rejects(left.playCredit(parentA, profile, { credit_id: 'pg-credit-1', points: 6 }), { message: 'operation_conflict' });
+  await assert.rejects(left.playCredit(stranger, profile, { credit_id: 'pg-x', points: 5 }), { message: 'profile_not_found' });
+
+  // The device read before all three credits; its save is rebased and keeps them.
+  const pending = structuredClone(base.snapshot);
+  pending.clockFloor = 1;
+  const saved = await right.accountWrite(game, { operation_id: 'pg-device', revision: base.revision, snapshot: pending });
+  const after = await right.parentPlay(parentB, profile);
+  assert.equal(saved.revision, base.revision + 3 + 2);
+  assert.equal(after.revision, saved.revision);
+  const credits = Object.values(after.snapshot.rewards.months).flatMap(month => month.completions)
+    .filter(entry => entry.source === 'parent');
+  assert.deepEqual(credits.map(entry => entry.points).sort(), [2, 3, 5]);
+  assert.equal(after.snapshot.clockFloor, 1);
+
+  await left.setLimit(parentA, profile, 'number-detective', { daily_limit: 3, observation_limit: 1, paused: false });
+  for (const round_id of ['ui-pg-nd-1', 'ui-pg-nd-2', 'ui-pg-nd-3']) {
+    await left.start(game, { round_id, game: 'number-detective', mode: 'play' });
+  }
+  now += 1000;
+  const reset = { reset_id: 'pg-reset-1', day: '2026-12-07' };
+  const resets = await Promise.all([left.resetLimit(parentA, profile, 'number-detective', reset),
+    right.resetLimit(parentB, profile, 'number-detective', reset)]);
+  assert.deepEqual(resets.map(result => result.reset.duplicate).sort(), [false, true]);
+  assert.equal((await left.gameLimits(game)).games['number-detective'].remaining.total, 3);
+  await right.start(game, { round_id: 'ui-pg-nd-4', game: 'number-detective', mode: 'play' });
+  const limits = await right.parentLimits(parentB, profile);
+  assert.equal(limits.games['number-detective'].remaining.total, 2);
+  assert.equal(limits.games.sudoku.reset_at, null);
+  await assert.rejects(left.resetLimit(stranger, profile, 'sudoku', { reset_id: 'pg-s', day: '2026-12-07' }),
+    { message: 'profile_not_found' });
+  now = Date.parse('2026-12-07T16:00:00.000Z');
+  await assert.rejects(left.resetLimit(parentA, profile, 'sudoku', { reset_id: 'pg-late', day: '2026-12-07' }),
+    { message: 'reset_day_changed' });
 });

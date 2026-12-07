@@ -1,5 +1,5 @@
 import {
-  NAME_LIMIT, beijingDay, monthKey, monthlyProgress, redeemGift, redemptionOffer, setGift, setGiftActive, weekKey,
+  NAME_LIMIT, PARENT_CREDIT_SOURCE, beijingDay, monthKey, monthlyProgress, redeemGift, redemptionOffer, setGift, setGiftActive, weekKey,
 } from './rewards.js';
 
 import { GAME_NAMES, beginPinAttempt, pinDigest, validPin, verifyPinAttempt } from './family.js';
@@ -93,7 +93,8 @@ export function setupRewards({ getFamily, synchronize, canRedeem, update, localI
           at, name: `兑换 · ${name}`, change: `−${cost} 分（使用 ${cost} 分）`,
         })),
         ...[...record.completions].reverse().map(({ at, points, source }) => ({
-          at, name: GAME_NAMES[source === 'dino' ? 'dino-ten' : source] ?? GAME_NAMES.sudoku, change: `+${points} 分`,
+          at, name: source === PARENT_CREDIT_SOURCE ? '家长加分'
+            : GAME_NAMES[source === 'dino' ? 'dino-ten' : source] ?? GAME_NAMES.sudoku, change: `+${points} 分`,
         })),
       ].sort((a, b) => b.at - a.at);
       if (!entries.length) continue;

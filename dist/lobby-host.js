@@ -1,14 +1,14 @@
-import { createSession, DAILY_LIMIT, prepareOfflineGames, shanghaiDate, shanghaiDayEnd, shanghaiDayEndForDate } from './games-common.js';
+import { createSession, DAILY_LIMIT, prepareOfflineGames, resetSince, shanghaiDate, shanghaiDayEnd, shanghaiDayEndForDate } from './games-common.js';
 import { GAME_NAMES, beginPinAttempt, exportPlaySave, gameSetting, localId, pinDigest, remainingStarts,
-  reserveStart, validPin, verifyPinAttempt } from './family.js';
+  reserveStart, resetLocalStarts, validPin, verifyPinAttempt } from './family.js';
 import { planEgg } from './egg-delivery.js';
-import { insectSettledAt, insectSignature, planInsect, recomputeInsectLevels, settleExpiredInsect } from './insect-light.js';
+import { insectScoredToday, insectSettledAt, insectSignature, planInsect, recomputeInsectLevels, settleExpiredInsect } from './insect-light.js';
 import { INSECT_BANK_VERSION } from './library/insect-sequences.js';
 import { planDetective } from './number-detective.js';
 import { mountEggDelivery, setupEggMemory } from './egg-delivery-view.js';
 import { mountInsectLight } from './insect-light-view.js';
 import { mountNumberDetective } from './number-detective-view.js';
-import { recordCompletion } from './rewards.js';
+import { monthlyProgress, PARENT_CREDIT_MAX, recordCompletion, recordParentCredit, validCreditPoints } from './rewards.js';
 
 const get = id => document.getElementById(id);
 const newGames = {
@@ -20,6 +20,7 @@ const NEW_ROUND_MS = 120_000;
 const OBSERVATION_ROUND_MS = 300_000;
 const PRACTICE_COMPLETION_POINTS = 10;
 const saveError = '存档暂时无法保存，请稍后再试。';
+const UNSCORED_INSECT = '本局完成。今天已有一局计分挑战，这局不再加分。';
 
 export function startMessage(family, game, now, mode) {
   if (gameSetting(family, game).paused) return '这款游戏已由家长暂停。';
@@ -71,10 +72,13 @@ function recordInsectSeen(family, level, sequence) {
 
 function finishedInsectToday(family, at) {
   const today = shanghaiDate(at);
+  const since = resetSince(gameSetting(family, 'insect-light').resetAt, today);
   const row = family.protection.rounds.findLast(item =>
     item.game === 'insect-light' && item.mode !== 'observation' &&
-    item.started_shanghai_date === today && item.end_reason);
+    item.started_shanghai_date === today && item.end_reason && (item.started_at ?? -Infinity) >= since);
   if (!row) return null;
+  const scored = !row.summary?.points && insectScoredToday(family, row);
+  if (scored) return { passed: scored.summary.points, note: UNSCORED_INSECT };
   const passed = Number.isInteger(row.summary?.points) ? row.summary.points : (row.plan?.passed ?? 0);
   return { passed, note: row.plan?.note ?? null };
 }
@@ -297,7 +301,8 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         notice.textContent = '';
         const currentId = active.id ?? roundId;
         const isInsect = game === 'insect-light';
-        const points = isInsect ? (summary.points ?? 0)
+        const unscored = isInsect && insectScoredToday(active.family, active.writing);
+        const points = isInsect ? (unscored ? 0 : summary.points ?? 0)
           : (summary.award_eligible ? PRACTICE_COMPLETION_POINTS : 0);
         const settledAt = isInsect
           ? insectSettledAt(active.writing, active.at)
@@ -307,14 +312,14 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         if (points) recordCompletion(active.family.rewards, currentId, points, settledAt, game);
         active.writing.summary = { points };
         if (isInsect && active.writing.plan) {
-          active.writing.plan.passed = summary.passed ?? points;
+          active.writing.plan.passed = summary.passed ?? summary.points ?? 0;
           if (Number.isInteger(summary.level)) active.writing.plan.level = summary.level;
           if (Array.isArray(summary.levels)) active.writing.plan.levels = structuredClone(summary.levels);
         }
-        if (points) {
-          const statusNode = play.querySelector('[role="status"]');
-          if (statusNode) statusNode.textContent = `本局完成，获得 ${points} 分。`;
-        }
+        const statusNode = play.querySelector('[role="status"]');
+        if (points && statusNode) statusNode.textContent = `本局完成，获得 ${points} 分。`;
+        else if (unscored && statusNode) statusNode.textContent = UNSCORED_INSECT;
+        if (unscored) active.controller?.setTodayDone?.({ passed: unscored.summary.points, note: UNSCORED_INSECT });
       },
     };
     if (game === 'insect-light') {
@@ -464,7 +469,8 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         });
         active.id = round.round_id;
       } else {
-        const verifiedPassed = round.game === 'insect-light' && round.mode !== 'observation' && reason === 'parent_pause'
+        const verifiedPassed = round.game === 'insect-light' && round.mode !== 'observation' && reason === 'parent_pause' &&
+          !insectScoredToday(family, round)
           ? recomputeInsectLevels(round.plan?.levels).passed
           : 0;
         const session = createSession(round.game, round.plan, {
@@ -598,17 +604,20 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       onFinish(summary) {
         notice.textContent = '';
         if (!active.writing) return;
-        const points = summary.points ?? 0;
+        const unscored = insectScoredToday(active.family, active.writing);
+        const points = unscored ? 0 : summary.points ?? 0;
         const settledAt = insectSettledAt(active.writing, active.at);
         if (points) recordCompletion(active.family.rewards, active.id, points, settledAt, 'insect-light');
         active.writing.summary = { points };
         if (active.writing.plan) {
-          active.writing.plan.passed = summary.passed ?? points;
+          active.writing.plan.passed = summary.passed ?? summary.points ?? 0;
           if (Number.isInteger(summary.level)) active.writing.plan.level = summary.level;
           if (Array.isArray(summary.levels)) active.writing.plan.levels = structuredClone(summary.levels);
         }
         const statusNode = play.querySelector('[role="status"]');
         if (points && statusNode) statusNode.textContent = `本局完成，获得 ${points} 分。`;
+        else if (unscored && statusNode) statusNode.textContent = UNSCORED_INSECT;
+        if (unscored) active.controller?.setTodayDone?.({ passed: unscored.summary.points, note: UNSCORED_INSECT });
       },
     });
   }
@@ -800,6 +809,8 @@ function setupLimitSettings({ getFamily, update, refresh }) {
   }
 
   function settings(salt) {
+    // Family accounts: the server keeps quotas and the ledger, so these controls live on the parent page.
+    const account = Boolean(globalThis.syntheticGame);
     const form = document.createElement('form');
     form.className = 'reward-form';
     const controls = Object.entries(GAME_NAMES).map(([game, name]) => {
@@ -814,10 +825,113 @@ function setupLimitSettings({ getFamily, update, refresh }) {
       pause.setAttribute('aria-label', `暂停${name}`);
       const title = document.createElement('strong');
       title.textContent = name;
-      row.append(title, field('每日次数 ', number), field('暂停 ', pause));
+      const left = document.createElement('output');
+      row.append(title, field('每日次数 ', number), field('暂停 ', pause), left);
+      if (!account) {
+        const reset = document.createElement('button');
+        reset.type = 'button';
+        reset.textContent = '重置今日次数';
+        reset.setAttribute('aria-label', `重置${name}今日次数`);
+        reset.onclick = () => confirmReset(game, name);
+        row.append(reset);
+      }
       form.append(row);
-      return { game, number, pause };
+      return { game, number, pause, left };
     });
+    const showLeft = () => {
+      const family = getFamily();
+      const at = Date.now();
+      for (const { game, left } of controls) {
+        const play = remainingStarts(family, game, at, 'practice');
+        left.textContent = ['egg-delivery', 'insect-light'].includes(game)
+          ? ` 今日剩余：挑战 ${play} · 观察 ${remainingStarts(family, game, at, 'observation')}`
+          : ` 今日剩余 ${play} 次`;
+      }
+    };
+    showLeft();
+    const confirmBox = document.createElement('div');
+    confirmBox.className = 'limits-confirm';
+    confirmBox.setAttribute('role', 'group');
+    confirmBox.hidden = true;
+    const locked = family => !dialog.open || !form.isConnected || family.parent.pin?.salt !== salt;
+    // One request ID per confirmation, so a second tap or replay applies nothing new.
+    function ask(text, label, work) {
+      const prompt = document.createElement('p');
+      prompt.textContent = text;
+      const yes = document.createElement('button');
+      yes.type = 'button';
+      yes.textContent = label;
+      const no = document.createElement('button');
+      no.type = 'button';
+      no.textContent = '取消';
+      no.onclick = () => {
+        confirmBox.hidden = true;
+        confirmBox.replaceChildren();
+        message.textContent = '未修改。';
+      };
+      yes.onclick = async () => {
+        if (yes.disabled) return;
+        yes.disabled = no.disabled = true;
+        try {
+          message.textContent = await work();
+        } catch {
+          message.textContent = saveError;
+        }
+        confirmBox.hidden = true;
+        confirmBox.replaceChildren();
+        showLeft();
+        refresh();
+      };
+      confirmBox.replaceChildren(prompt, yes, no);
+      confirmBox.hidden = false;
+      confirmBox.scrollIntoView({ block: 'nearest' });
+      yes.focus();
+    }
+    function confirmReset(game, name) {
+      const limit = gameSetting(getFamily(), game).dailyLimit;
+      const id = localId();
+      const egg = game === 'egg-delivery' ? '每日挑战每天只结算一次，不会重开；' : '';
+      ask(`把「${name}」今天的次数恢复到 ${limit} 次？${egg}积分、成绩和暂停设置不变。`, '确认重置', async () => {
+        const error = await update((family, at) => locked(family) ? '家长设置已锁定。' : resetLocalStarts(family, game, at, id));
+        return error || `已重置「${name}」今天的次数。`;
+      });
+    }
+    const credit = document.createElement('input');
+    Object.assign(credit, { type: 'number', min: 1, max: PARENT_CREDIT_MAX, step: 1, inputMode: 'numeric', placeholder: '例如 5' });
+    credit.setAttribute('aria-label', '加积分数');
+    const creditButton = document.createElement('button');
+    creditButton.type = 'button';
+    creditButton.textContent = '给孩子加积分';
+    creditButton.onclick = () => {
+      const points = credit.valueAsNumber;
+      if (!validCreditPoints(points)) {
+        message.textContent = `请输入 1–${PARENT_CREDIT_MAX} 的整数积分。`;
+        return;
+      }
+      const before = monthlyProgress(getFamily().rewards, Date.now()).available;
+      const id = localId();
+      ask(`这台设备的孩子：可兑换 ${before} + ${points} = ${before + points} 分。确认加分？`, '确认加分', async () => {
+        const error = await update((family, at) => {
+          if (locked(family)) return '家长设置已锁定。';
+          return recordParentCredit(family.rewards, id, points, at) ? null : '这笔加分已经记录。';
+        });
+        if (error) return error;
+        credit.value = '';
+        return `已加 ${points} 分，现在可兑换 ${monthlyProgress(getFamily().rewards, Date.now()).available} 分。`;
+      });
+    };
+    const creditRow = document.createElement('div');
+    creditRow.className = 'limits-row';
+    const creditTitle = document.createElement('strong');
+    creditTitle.textContent = '家长加分';
+    if (account) {
+      const note = document.createElement('span');
+      note.textContent = '家庭账号请在家长页给孩子加积分、重置今日次数。';
+      creditRow.append(creditTitle, note);
+    } else {
+      creditRow.append(creditTitle, field('积分 ', credit), creditButton);
+    }
+    form.append(creditRow, confirmBox);
     const submit = submitButton('保存每日限额');
     form.append(submit);
     const download = document.createElement('button');
@@ -849,6 +963,7 @@ function setupLimitSettings({ getFamily, update, refresh }) {
       });
       if (form.isConnected) message.textContent = error || '每日限额已保存。';
       submit.disabled = false;
+      showLeft();
       refresh();
     });
   }
