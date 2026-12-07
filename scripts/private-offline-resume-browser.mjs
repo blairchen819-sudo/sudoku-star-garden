@@ -169,7 +169,7 @@ async function verify(engine) {
     });
     assert.ok(cached.includes('/play/') && cached.includes('/play/game.js') && cached.includes('/play/style.css'));
     assert.ok(cached.every(path => ['/play/', '/game-link.js', '/account-sync.js', '/sudoku-observation.js', '/events.js', '/client.js']
-      .includes(path) || /^\/play\/(?:library\/[\w-]+\.js|media\/insect\/[\w-]+\.svg|[\w-]+\.(js|css))$/.test(path)));
+      .includes(path) || /^\/play\/(?:library\/[\w-]+\.js|media\/(?:egg|insect)\/[\w-]+\.svg|[\w-]+\.(js|css))$/.test(path)));
     await startDetective();
     await answer(0);
     await online();
@@ -208,8 +208,8 @@ async function verify(engine) {
     }
     await page.locator('#choose-lobby').click();
     await open('egg-delivery');
-    await page.locator('#new-game-quota').getByText('请联网后开新局。').waitFor();
-    assert.equal(await page.locator('#new-game-options button').isDisabled(), true);
+    await page.locator('#egg-quota').getByText('请联网后开新局', { exact: true }).waitFor();
+    assert.equal(await page.locator('#new-game').isHidden(), true);
     await page.locator('#choose-lobby').click();
     await open(game);
     await notice.getByText('已继续上一局。', { exact: true }).waitFor();
@@ -263,39 +263,15 @@ async function verify(engine) {
     });
     await page.evaluate(() => dispatchEvent(new Event('online')));
     await page.locator('#choose-lobby').click();
+    // The daily memory challenge replaces the old egg rounds; its offline
+    // resume and settlement are covered by scripts/egg-memory-webkit-check.mjs.
     await open('egg-delivery');
-    await page.locator('#new-game-mode').selectOption('observation');
-    const start = page.locator('#new-game-options button');
-    await start.click();
-    await play.getByRole('button', { name: '结束本局', exact: true }).click();
-    await play.getByText('这局已结束。', { exact: true }).waitFor();
+    await page.locator('#egg-memory:not([hidden])').waitFor();
+    assert.equal(await page.locator('#new-game').isHidden(), true);
     const nextDay = Date.parse('2026-12-05T16:00:01Z');
     await page.clock.fastForward(nextDay - await page.evaluate(() => Date.now()));
     serverTime = await page.evaluate(() => Date.now());
     await page.evaluate(() => dispatchEvent(new Event('online')));
-    await start.click();
-    const card = play.locator('.edu-egg-card');
-    await play.getByText(/路线卡：/).waitFor();
-    await page.clock.fastForward(6100);
-    serverTime = await page.evaluate(() => Date.now());
-    await play.getByText('路线卡已收起。', { exact: true }).waitFor();
-    const egg = async () => (await save()).protection.rounds.findLast(row => row.game === 'egg-delivery');
-    const hiddenRoute = await egg();
-    assert.equal(hiddenRoute.plan.condition, 'preview-hidden');
-    await online();
-    await disconnect();
-    await page.reload();
-    await notice.getByText('已继续上一局。', { exact: true }).waitFor();
-    assert.equal(await card.textContent(), '路线卡已收起。');
-    assert.equal(await play.locator('.edu-route-cell').count(), 0);
-    assert.deepEqual((await egg()).events, hiddenRoute.events);
-    assert.equal((await egg()).deadline, hiddenRoute.deadline);
-    const direction = { up: '↑ 向上', right: '→ 向右', down: '↓ 向下', left: '← 向左' };
-    await play.getByRole('button', { name: direction[hiddenRoute.plan.route.steps[0]], exact: true }).click();
-    await play.getByText('走对一步。', { exact: true }).waitFor();
-    assert.equal(await play.locator('.edu-route-cell').count(), 0);
-    const eggRows = await replayPending();
-    assert.ok(eggRows.some(row => row.game === 'egg-delivery' && row.shanghai_date === '2026-12-06'));
 
     await page.locator('#choose-lobby').click();
     await open('sudoku');

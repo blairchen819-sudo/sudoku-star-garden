@@ -1,0 +1,20 @@
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+154 !== 149
+
+    at sitesCredits (file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/star-cards-36-browser.mjs:446:14)
+    at async run (file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/star-cards-36-browser.mjs:98:5)
+    at async file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/star-cards-36-browser.mjs:69:5 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 154,
+  expected: 149,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.1

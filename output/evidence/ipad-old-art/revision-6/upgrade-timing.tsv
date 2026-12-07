@@ -1,0 +1,9 @@
+old	remote	engine	zero	request_ms	installing_ms	installed_ms	activated_ms	observed_ms	old_cache	new_cache
+v21	race	webkit	overwrite	174	180	2391	2414	2432	e792c50ca326	fb7da4bbece1
+v21	race	chromium	overwrite	1559	1565	5356	6384	6541	9d62f88461cb	5c68d879339d
+v21	equal	webkit	first-request	0	18	2359	2364	2387	8587e6e84d54	fab390a2706d
+v21	equal	chromium	first-request	0	17	2444	3464	3553	c3c2098f0c82	80453cc788b5
+v22	race	webkit	overwrite	385	402	2783	2791	2807	17b7f005aa1d	49d13561ea10
+v22	race	chromium	overwrite	1550	1565	5392	6413	6458	9548a936b02c	bba357aa8046
+v22	equal	webkit	first-request	0	11	2012	2019	2056	f864c47e928e	8175e49b5d23
+v22	equal	chromium	first-request	0	13	2492	3504	3560	216d39855eb0	1308f53ca4a3

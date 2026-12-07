@@ -117,11 +117,47 @@ try {
     localStorage.setItem(backup, JSON.stringify(archived));
     clearProfileQueues(localStorage, newGrant.profile, { epoch: newGrant.epoch + 1 });
     const revokedBackup = localStorage.getItem(backup) === null;
+
+    const rebaseKey = key('synthetic-rebase');
+    const rebaseGrant = { ...oldGrant, profile: 'synthetic-rebase' };
+    const round = 'fixture-unconfirmed-rebase-round';
+    const scored = structuredClone(snapshot);
+    scored.completed.push(round);
+    scored.rewards.months['2026-12'] = {
+      completions: [{ roundId: round, source: 'sudoku', points: 3, at: 1796551200000 }], redemptions: [],
+    };
+    const rebased = [];
+    for (const base of [undefined, snapshot]) {
+      localStorage.setItem(rebaseKey, JSON.stringify({
+        epoch: 3, revision: 1, base, local: JSON.stringify(scored), starPending: { [round]: true },
+        pending: { operation_id: 'fixture-rebase', revision: 1, snapshot: scored },
+      }));
+      let startedPull;
+      let resumePull;
+      const pulling = new Promise(resolve => { startedPull = resolve; });
+      const pull = new Promise(resolve => { resumePull = resolve; });
+      const adapter = createAccountSync({
+        key: rebaseKey, grant: rebaseGrant, beforeAdopt: async () => {}, changed: () => {},
+        async request(_path, method) {
+          if (method === 'PUT') return { revision: 3, duplicate: true };
+          startedPull();
+          await pull;
+          return { revision: 3, snapshot };
+        },
+      });
+      const other = createAccountSync({ key: rebaseKey, grant: rebaseGrant });
+      const pendingWrite = adapter.sync();
+      await pulling;
+      const during = other.readStars();
+      resumePull();
+      await pendingWrite;
+      rebased.push({ during: Object.hasOwn(during.confirmed, round), after: Object.hasOwn(other.readStars().confirmed, round) });
+    }
     return {
       beforeRepair, recovered, local, snapshot, calls, notices, adopt, rendered, newEpoch: newAlbum.epoch,
       discardedSeed: newAlbum.seed !== previousSeed, oldClosePreservesNew, epochCleared, oldClosed, newOpen,
       revokeCleared, unversionedCleared, unversionedRevokeCleared, siblingUntouched,
-      archived, keptPending, pending, backupConsumed, staysConsumed, revokedBackup, cleanup,
+      archived, keptPending, pending, backupConsumed, staysConsumed, revokedBackup, cleanup, rebased,
     };
   });
   assert.deepEqual(outcome.beforeRepair, { legacy: undefined, confirmed: {}, pending: {} });
@@ -139,10 +175,12 @@ try {
   assert.deepEqual(outcome.keptPending, [outcome.pending]);
   for (const field of ['backupConsumed', 'staysConsumed', 'revokedBackup']) assert.equal(outcome[field], true, field);
   assert.deepEqual(outcome.cleanup, [true, true, true, true]);
+  assert.deepEqual(outcome.rebased, [{ during: false, after: false }, { during: false, after: false }]);
   console.log(engine + ': clearStars removes stale, equal or invalid epoch backups and keeps the newer epoch');
   console.log(engine + ': only same-epoch legacy card fields archived, pending survives one-time consumption, revoke purges backup');
   console.log(engine + ': malformed inner JSON recovered at the same remote revision without a write');
   console.log(engine + ': new epoch hides old cards and seed, epoch change and revocation remove the copy, other profile untouched');
+  console.log(engine + ': a rebased PUT cannot confirm stars from its stale cached score while the authoritative GET is pending');
 } finally {
   await browser?.close();
   server.closeAllConnections();

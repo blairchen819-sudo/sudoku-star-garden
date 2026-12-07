@@ -91,9 +91,14 @@ async function stageLegacySite(dist, api, url, key) {
   const rootWorker = await readDist('games-common.js');
   // Only the staged overlay changes this cache key. Keep the root URL fix and
   // load the new root HTML when upgrading an already cached v12 installation.
-  if (!/cachePrefix \+ 'v[0-9]+:' \+ scope/.test(rootWorker)) throw new Error('Verify the public root cache version before staging');
-  await writeFile(new URL('games-common.js', site), rootWorker.replace(/cachePrefix \+ 'v([0-9]+):' \+ scope/,
-    (_, version) => "cachePrefix + 'v" + version + "-family-parent:' + scope"));
+  const legacyKey = /cachePrefix \+ 'v([0-9]+):' \+ scope/;
+  const generationKey = /`\$\{cachePrefix\}v\$\{cacheGeneration\}(-[a-z0-9-]+)?:\$\{scope\}`/;
+  if (!legacyKey.test(rootWorker) && !(generationKey.test(rootWorker) && /const cacheGeneration = [0-9]+;/.test(rootWorker))) {
+    throw new Error('Verify the public root cache version before staging');
+  }
+  await writeFile(new URL('games-common.js', site), legacyKey.test(rootWorker)
+    ? rootWorker.replace(legacyKey, (_, version) => "cachePrefix + 'v" + version + "-family-parent:' + scope")
+    : rootWorker.replace(generationKey, (_, label = '') => '`${cachePrefix}v${cacheGeneration}' + label + '-family-parent:${scope}`'));
   const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; style-src \'self\'; img-src \'self\' data:; media-src \'self\'; worker-src \'self\'; connect-src ' +
     api.origin + '; base-uri \'none\'; form-action \'none\'; object-src \'none\'">';
   const playHtml = index.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy)

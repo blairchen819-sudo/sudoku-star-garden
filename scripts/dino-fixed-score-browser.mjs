@@ -334,7 +334,7 @@ if (oldDist) {
   const started = Date.now();
   await until(async () => {
     const names = await cacheNames(installed);
-    return names.length === 1 && names[0].startsWith('star-garden-offline-v17-insect-light:');
+    return names.length === 1 && names[0].startsWith('star-garden-offline-v18-egg-insect:');
   }, 'v16 activation');
   const activation = ((Date.now() - started) / 1000).toFixed(1);
   const after = await cacheNames(installed);

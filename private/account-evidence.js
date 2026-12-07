@@ -162,11 +162,12 @@ const sorted = numbers => [...numbers].sort((a, b) => a - b);
 export const dinoQuestionKey = (id, order) => id + ':' + order;
 
 export function timeRendererEvent(clock, event) {
+  clock.sync();
   const { game, event_type: type, item_id: item, trial } = event;
   const key = trial ?? item;
   if (type === 'trial_presented' || type === 'preview_hidden' ||
       (type === 'item_presented' && !event.preview_ms)) clock.begin(key);
-  if (type === 'step' || type === 'answer' || (type === 'trial_result' && event.effective_opportunity)) {
+  if (type === 'step' || type === 'answer' || (type === 'trial_result' && (game === 'egg-delivery' || event.effective_opportunity))) {
     const active_ms = clock.read(key);
     if (active_ms !== undefined) {
       // Cue exposure ends at the configured window, even if its callback runs late.

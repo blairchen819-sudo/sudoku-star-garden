@@ -152,9 +152,12 @@ test('observation and other games keep spending a start when they end early', ()
   finishDino(game, at + 5000, 'ended', rolls());
   close(game, id);
   assert.equal(remainingStarts(game, 'dino-ten', at), 2);
+  reserveStart(game, 'insect-light', 'practice', at, 'insect:early', {});
+  game.protection.rounds.at(-1).end_reason = 'manual';
+  assert.equal(remainingStarts(game, 'insect-light', at), 0);
   reserveStart(game, 'egg-delivery', 'practice', at, 'egg:early', {});
   game.protection.rounds.at(-1).end_reason = 'manual';
-  assert.equal(remainingStarts(game, 'egg-delivery', at), 2);
+  assert.equal(remainingStarts(game, 'egg-delivery', at), 0);
 });
 
 async function server(t) {
@@ -205,9 +208,12 @@ test('the private server releases a normal Dino start on a timeout or manual end
   assert.equal(await remaining('dino-ten'), 0);
   await assert.rejects(begin('blocked'), { status: 409, message: 'daily_limit' });
 
+  await begin('insect-early', 'insect-light');
+  await end('insect-early', 'manual');
+  assert.equal(await remaining('insect-light'), 2);
   await begin('egg-early', 'egg-delivery');
   await end('egg-early', 'manual');
-  assert.equal(await remaining('egg-delivery'), 2);
+  assert.equal((await game('/game/limits')).games['egg-delivery'].remaining.play, 0);
 
   advance(Date.parse('2026-12-06T16:00:05Z') - Date.parse(clock()));
   assert.equal(await remaining('dino-ten'), 3);

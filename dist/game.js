@@ -1306,7 +1306,7 @@ async function updateFamily(change, { checkpoint = true } = {}) {
       // Never act on a cached snapshot after a storage or validation failure.
       if (loadSnapshot().snapshot !== rawSave) return '存档暂时无法读取，请刷新后重试。';
       const previous = game;
-      const next = { ...game, dino: structuredClone(game.dino), parent: structuredClone(game.parent),
+      const next = { ...game, dino: structuredClone(game.dino), egg: structuredClone(game.egg), parent: structuredClone(game.parent),
         rewards: structuredClone(game.rewards), protection: structuredClone(game.protection) };
       const { now, wall, rollback } = familyClock(next.clockFloor, next.wallFloor);
       if (checkpoint || next.dino.run) {
@@ -1314,6 +1314,7 @@ async function updateFamily(change, { checkpoint = true } = {}) {
         next.wallFloor = wall;
       }
       const priorDino = next.dino.run;
+      const priorRoundIds = new Set(previous.protection.rounds.map(row => row.round_id));
       settleExpired(next, now, rollback);
       const result = change(next, now, rollback);
       if (next.dino.run && gameSetting(next, "dino-ten").paused) finishDino(next, now, "ended");
@@ -1325,12 +1326,16 @@ async function updateFamily(change, { checkpoint = true } = {}) {
       }
       if (next.clockFloor === previous.clockFloor && next.wallFloor === previous.wallFloor &&
         JSON.stringify(next.dino) === JSON.stringify(previous.dino) &&
+        JSON.stringify(next.egg) === JSON.stringify(previous.egg) &&
         JSON.stringify(next.parent) === JSON.stringify(previous.parent) &&
         JSON.stringify(next.protection) === JSON.stringify(previous.protection) &&
         JSON.stringify(next.rewards) === JSON.stringify(previous.rewards) &&
         saveStorage.getItem(saveKey) === serializeFamily(previous)) return result;
       game = next;
       if (!save()) {
+        for (const row of next.protection.rounds) {
+          if (!priorRoundIds.has(row.round_id)) privateGame?.restoreReservation?.(row.round_id);
+        }
         game = previous;
         return '这台浏览器暂时无法保存，请稍后再试。';
       }

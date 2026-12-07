@@ -24,7 +24,8 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await playwright[engine].launch({ headless: true });
 const key = 'sudoku-star-garden-v6';
-const games = ['egg-delivery', 'insect-light', 'number-detective'];
+// The egg daily memory challenge has its own resume matrix in egg-memory-webkit-check.mjs.
+const games = ['insect-light', 'number-detective'];
 const errors = [];
 try {
   for (const game of games) {
@@ -43,7 +44,6 @@ try {
     const wait = (p, predicate, value) => p.waitForFunction(({ key, game, predicate, value }) => {
       const row = JSON.parse(localStorage.getItem(key) ?? '{}').protection?.rounds.filter(row => row.game === game).at(-1);
       if (!row) return false;
-      if (predicate === 'step') return row.snapshot?.step === value;
       if (predicate === 'trial') return (row.snapshot?.active?.trial ?? 0) >= value;
       if (predicate === 'tapped') return row.snapshot?.active?.tapped;
       if (predicate === 'question') return row.snapshot?.index === value;
@@ -53,7 +53,6 @@ try {
     const named = (p, name) => play(p).getByRole('button', { name, exact: true });
     const startGame = p => p.locator('#new-game-options button').click();
     const notice = p => p.locator('#new-game-notice');
-    const moves = { up: '↑ 向上', down: '↓ 向下', left: '← 向左', right: '→ 向右' };
 
     await page.goto(base + '#' + game);
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
@@ -110,10 +109,7 @@ try {
       assert.equal((await rows(p)).length, before);
       assert.equal(row.events, undefined);
       assert.equal(row.snapshot.active?.latency, undefined);
-      if (game === 'egg-delivery') {
-        assert.equal(row.snapshot.step, 1);
-        assert.equal(await play(p).locator('.edu-route-cell').count(), 0);
-      } else if (game === 'number-detective') {
+      if (game === 'number-detective') {
         assert.equal(row.snapshot.index, 1);
       }
     };

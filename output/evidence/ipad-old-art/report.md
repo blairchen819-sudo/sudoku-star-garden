@@ -2,6 +2,51 @@
 
 W2-261206-19B4E082。比对基线 `28c1b5b575f2dac72b63bb46fb7cde520e1b2934`，即 Sites v20 和协调者确认的 family Edge v10。所有浏览器请求限于合成环境的 127.0.0.1 回环入口。分支 `feat/edu-star-cards-ipad-1206` 只在本工作树提交。
 
+## 修订 6 · 合流 Sites v22／family Edge v12
+
+将 `c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2` 合入 `ba2c95c3040fab3552d768ee314594ead7a3fb52`，保留两侧历史和修订 1–5 证据。复验在 127.0.0.1 使用合成账号和无头浏览器，家庭旧缓存用例使用 iPad Mini 竖屏 768 × 1024。
+
+### 合并与回归
+
+手动处理了 `dist/account-sync.js`、`dist/play/game.js` 和 `dist/play/offline-worker.js` 的冲突。自动合流的 `dist/game-link.js` 保留 v22 限次与家庭启动规则，`dist/play/index.html` 保留送蛋入口，`scripts/stage-supabase-direct.mjs` 沿用原 Edge 生成路径及独立的 Sites 静态分支。
+
+- 账户同步保留 v22 的 `eggOver`、`withoutEgg`、`mergeDeviceLocal`、权威 `base` 和重复回执后的取档顺序，候选星座备份、待抽、确认回执和撤权检查继续在本机生效。基准修订不匹配的 PUT 清空待送项后，等待权威 GET，再确认星卡。两引擎在持住 GET 时验证，同源读取者即使能读到旧缓存分数，也不能提前确认，覆盖有无旧 `base` 两类存档。 [修前 WebKit](revision-6/account-rebase-before-webkit.log) · [修前 Chromium](revision-6/account-rebase-before-chromium.log) · [修后 WebKit](revision-6/account-webkit.log) · [修后 Chromium](revision-6/account-chromium.log)
+- 家庭游戏保留 v22 的观察、送蛋和红绿灯路径，在普通数独有效结算时传递本机星座待抽。非家庭分支保留 v22 公开星座逻辑。Worker 取 v22 的送蛋资源清单，沿用星座制品的缓存接管和版权页窄 307 校验，家庭精确清单为 104 项。公开浏览器夹具更新到 v22 的 154 个预缓存条目，并用仍走通用表单的数字小侦探完成普通和观察局，验证无星卡。 [家庭 WebKit](revision-6/v22-family-webkit.log) · [家庭 Chromium](revision-6/v22-family-chromium.log) · [清单](revision-6/manifest.log) · [静态 staging](revision-6/sites-staging.log)
+- 星座四单测、送蛋和昆虫单测共 65 项，全量 npm test 的 218 项逐项与 v22 一致，211 通过、7 默认跳过、0 失败。两引擎运行家庭所有模式、门户故障矩阵、公开星座含 Sites 307、v11 全量及 seedAbort、恐龙固定计分、红绿灯和游戏续玩。私有 API 每引擎 26 项逐条与 v22 一致。送蛋专用 WebKit 矩阵覆盖跨日、32 天不重样、离线、并发、限次及家长权限。 [单测](revision-6/units.log) · [TAP 对照](revision-6/npm-v22-comparison.log) · [API WebKit](revision-6/api-webkit.log) · [API Chromium](revision-6/api-chromium.log) · [送蛋 WebKit](revision-6/egg-webkit.log) · [红绿灯](revision-6/insect-browser.log)
+- 送蛋补跑 Chromium 时，直接替换引擎在候选和 v22 基线都读到了换日前的额度。临时夹具等待新额度和新路线落盘，并只信任该次回环 HTTPS 的自签名公钥，完整 Chromium 矩阵通过。原 WebKit 专用脚本照常运行。 [Chromium 通过](revision-6/egg-chromium.log) · [临时夹具差分](revision-6/egg-chromium-fixture.diff) · [v22 原夹具 Chromium](revision-6/egg-v22-chromium.log)
+
+### 两套旧缓存及普通入口
+
+| 入口与条件 | v21 旧缓存 | v22 旧缓存 |
+| --- | --- | --- |
+| 普通刷新，远端修订 2、本机修订 1 | **BLOCKER**。候选显示 36 张新版，但旧 12 张、重复数、种子和待抽丢失。 | **BLOCKER**。同样丢失星座字段，保留本机送蛋观测记录。 |
+| 普通刷新，远端修订等于本机 | 旧 12 张、重复数 3、种子和待抽保留，新图 36 张。 | 同 v21，并保留本机送蛋观测记录。 |
+| 经在线 `/parent/` 或 `/family/` 进入，旧同伴标签在备份后换档 | 旧 12 张、重复数 3、种子和待抽保留，备份消费一次，无重登。 | 同 v21，并保留本机送蛋观测记录。 |
+| 直接书签或从缓存的公开首页点进家庭，远端修订较新 | 同普通刷新 BLOCKER。 | 同普通刷新 BLOCKER。 |
+| 只提供 v22 制品，直接普通刷新 | 不适用。 | 高修订同样丢失旧收藏，相等保留原字段。控制器和家庭缓存仍为 v22，未安装候选。 |
+
+两引擎在以上场景均保留原会话、在途盘及由权威档案提供的两天送蛋路线曝光和最近结算。只有 v22 旧缓存带独有的送蛋观测记录，合成同意档确认其在换档后保留。v22 的 `mergeDeviceLocal` 合并本机观察用数据，包括 `egg.obsSeen`，星座字段仍随旧快照被覆盖。 [v22-only WebKit](revision-6/v22-only-race-webkit.log) · [v22-only Chromium](revision-6/v22-only-race-chromium.log) · [v22-only 等修订 WebKit](revision-6/v22-only-equal-webkit.log) · [v22-only 等修订 Chromium](revision-6/v22-only-equal-chromium.log)
+
+高修订普通刷新以旧本机快照首次覆盖为 0，候选 Worker 首次请求比覆盖晚 174–1559 ms。相等修订没有覆盖，以首次请求为 0。控制器路径始终为 `/play/offline-worker.js`，接管用观察到的控制器及新缓存名确认。下表只描述对应回环样本，夹具的版权预取延迟 1.8 秒用于区分安装时点。 [全部 8 组时序及缓存版本](revision-6/upgrade-timing.tsv)
+
+| 缓存和引擎 | 首次请求、安装开始、安装完成、激活、接管读回（距覆盖，ms） |
+| --- | --- |
+| v21 WebKit | 174、180、2391、2414、2432 |
+| v21 Chromium | 1559、1565、5356、6384、6541 |
+| v22 WebKit | 385、402、2783、2791、2807 |
+| v22 Chromium | 1550、1565、5392、6413、6458 |
+
+### 验收与回退条件
+
+- 最窄已验证路径是保持现有同源家长门户地址。在线打开 `/parent/` 或 `/family/`，让候选入口脚本先备份旧星座并准备家庭 Worker，再点家庭链接。已有 v21/v22 公开 Worker 的 `/parent/` 和没有公开 Worker 的 `/family/` 均验证。门户整页冷启动离线、入口脚本加载失败、在脚本执行前跳转或旧标签抢先换档，都无法保证本机保档。 [v21 门户 WebKit](revision-6/v21-portal-webkit.log) · [v21 门户 Chromium](revision-6/v21-portal-chromium.log) · [v22 门户 WebKit](revision-6/v22-portal-webkit.log) · [v22 门户 Chromium](revision-6/v22-portal-chromium.log) · [v22 无公开 Worker WebKit](revision-6/v22-parent-first-webkit.log) · [v22 无公开 Worker Chromium](revision-6/v22-parent-first-chromium.log)
+- 影响条件同时包括仍受 v21/v22 家庭旧 Worker 控制、星座数据仅存在于该浏览器旧档、没有可用门户备份，以及旧同步在换壳前收到并采用更高远端修订。等修订用户、已迁移账本或完成先行备份的合成档未触发该损失。主屏图标只用同地址书签模拟。
+- 门户备份或恢复断言失效、同步越过本机数据边界，或既有游戏回归失败时应停止候选静态换版。继续使用 v22 静态制品可恢复原入口行为。任何回退都要保留已迁移的同源账本和备份，旧版本的换档无法补回已经覆盖的数据。
+- 原验收包含直接书签和普通刷新，当前候选仍不满足。若收窄为在线门户路径，由 Peter 确认验收边界，Eric 确认入口变化。若要保持原入口，可评估旧客户端在换档 GET 前的受控迁移窗口，其所需 Edge/API 改动沿用修订 2 的方案评估，本轮未实施。
+
+Sites 差分集中于家庭静态资源、账户同步与现有家长门户。公开根游戏、v22 公开 Worker 及其版权规则保持原字节。与 `c09cd7f3` 对照，Edge 37 个实际模块的集合和逐文件哈希一致，Deno 检查通过，`private/`、`supabase/`、迁移和完整 `_generated` 目录零差异。本地校验以共同源的制品为准，未重算在服平台打包哈希。未推送或发布。 [Edge 校验](revision-6/edge.log) · [保护边界](revision-6/protected-diff.log)
+
+**风险**。真实 iPad 仍可能在新 Worker 接管前丢失仅存在于本机的旧册，未在实机上复验。
+
 ## 修订 5 · JSON `null` 与 v21 对齐
 
 从 `9dd13805675cbe3c027fef000d97a07fa05e25df` 继续。私有 API 先保留 directLogin 的 HTTP 状态及固定文案，其余非 2xx 响应恢复直接读取 `payload.error`。401、403、500 正文为 JSON `null` 时，WebKit 和 Chromium 的原生 `TypeError` 类型、文案和无状态形态均与各自的 v21 基准相同。directLogin 收到同一正文时仍返回原 401 登录错误。原 22 项加这 4 项共 26 项每引擎通过，两种 409 仍采用权威存档。 [WebKit](revision-5/api-webkit.log) · [Chromium](revision-5/api-chromium.log)

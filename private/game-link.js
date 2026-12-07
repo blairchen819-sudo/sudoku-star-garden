@@ -33,9 +33,12 @@ export function mapRendererEvent(event, { plan, item }) {
   let details;
   if (event.game === 'egg-delivery') {
     details = { route: common.item_id, route_length: event.route_length, turns: event.turns,
-      branches: event.branches, step: event.step, expected_direction: event.expected, direction: event.response,
-      sequence_error: event.event_type === 'step' ? event.outcome === 'order_error' : undefined,
-      correct_steps: event.correct_steps };
+      branches: event.branches, step: event.step, expected_step: event.expected_step,
+      actual_step: event.actual_step, expected_direction: event.expected, direction: event.response,
+      sequence_error: event.event_type === 'step'
+        ? (event.outcome === 'order_error' || event.outcome === 'incorrect') : undefined,
+      correct_steps: event.correct_steps, prefix_correct: event.prefix_correct,
+      first_error_step: event.first_error_step, valid_routes: event.valid_routes, total_routes: event.total_routes };
     if (event.response) common.response = { action: 'select', choice: event.response };
   } else if (event.game === 'insect-light') {
     details = { trial: event.trial, target: event.target === 'stop' ? 'no_go' : event.target,
@@ -64,7 +67,8 @@ export function clearGameGrant(grant, { discardQueue = true } = {}) {
   }
   for (const key of Object.keys(sessionStorage)) {
     if (key === 'synthetic-rounds:' + scope || key === 'synthetic-limits:' + scope ||
-        key === 'synthetic-paused:' + scope || key.startsWith('synthetic-game:' + scope + ':')) {
+        key === 'synthetic-offset:' + scope || key === 'synthetic-paused:' + scope ||
+        key.startsWith('synthetic-game:' + scope + ':')) {
       sessionStorage.removeItem(key);
     }
   }
@@ -85,6 +89,14 @@ const syncStatus = '正在同步家庭档案…';
 const retryDelays = [350, 1000];
 const retryableSyncRequest = path => ['/game/limits', '/game/play-state', '/game/check', '/game/events', '/game/rounds'].includes(path) ||
   /^\/game\/rounds\/[^/]+\/attach$/.test(path);
+const definiteStartRefusals = new Set([
+  'daily_limit', 'round_conflict', 'round_revoked',
+  'invalid_input', 'invalid_field', 'missing_observation_signature',
+  'observation_unavailable', 'observation_seen',
+  'unauthenticated', 'wrong_role', 'account_sync_disabled',
+  'collection_disabled', 'consent_revoked', 'consent_required', 'session_revoked',
+  'game_paused',
+]);
 
 async function prepareOfflineShell() {
   const workers = navigator.serviceWorker;
@@ -116,7 +128,37 @@ async function launch(status) {
     return;
   }
   const shell = document.getElementById('private-shell');
-  const send = privateApi({ token: grant.token, timeout: 5000 });
+  const savePrefix = grant.profile
+    ? profilePrefix(grant.profile) + (grant.account ? 'account:' : '')
+    : 'synthetic-game:' + grant.queue_scope + ':';
+  const offsetStorage = (grant.account || grant.paired) ? localStorage : sessionStorage;
+  const offsetKey = grant.account
+    ? savePrefix + 'clock-offset'
+    : (grant.paired ? pairedPrefix(grant) : '') + 'synthetic-offset:' + grant.queue_scope;
+  const api = privateApi({ token: grant.token, timeout: 5000 });
+  // Verified server-to-device clock offset persisted across reloads.
+  let serverOffset = (() => {
+    try {
+      const saved = JSON.parse(offsetStorage.getItem(offsetKey) ?? 'null');
+      if (saved && (!grant.account || saved.epoch === grant.epoch) && Number.isFinite(saved.offset)) return saved.offset;
+    } catch { /* Re-measured on the next server response. */ }
+    return null;
+  })();
+  async function send(path, method, body) {
+    const sentAt = Date.now();
+    const result = await api(path, method, body);
+    const serverAt = Date.parse(result?.server_now_utc ?? '');
+    if (Number.isFinite(serverAt)) {
+      serverOffset = Math.round(serverAt - (sentAt + Date.now()) / 2);
+      try {
+        offsetStorage.setItem(offsetKey, JSON.stringify({
+          ...(grant.account ? { epoch: grant.epoch } : {}),
+          offset: serverOffset,
+        }));
+      } catch { /* In-memory offset still serves this page. */ }
+    }
+    return result;
+  }
   let revoked = false;
   let assetUnavailable = false;
   let retrying = 0;
@@ -147,9 +189,6 @@ async function launch(status) {
       if (retry && --retrying === 0 && status.textContent === syncStatus) status.textContent = statusBeforeRetry;
     }
   }
-  const savePrefix = grant.profile
-    ? profilePrefix(grant.profile) + (grant.account ? 'account:' : '')
-    : 'synthetic-game:' + grant.queue_scope + ':';
   const stableSaveKey = savePrefix + 'sudoku-star-garden-v6';
   let accountSync;
   const grantStorage = grant.paired ? localStorage : sessionStorage;
@@ -282,6 +321,7 @@ async function launch(status) {
     return rounds.get(id);
   }
   const pendingStarts = new Set();
+  const refusedStarts = new Map();
   function revoke() {
     revoked = true;
     accountSync?.clear();
@@ -425,9 +465,16 @@ async function launch(status) {
     localStorage.setItem(stableSaveKey, priorSave);
   }
 
-  function remember(localId, result, { plan, item, bankVersion, keepUntil } = {}) {
+  function remember(localId, result, { plan, item, bankVersion, keepUntil, unconsumed = false } = {}) {
     const { round_id, game, mode } = result;
-    if (rounds.has(localId)) return;
+    if (rounds.has(localId)) {
+      const existing = rounds.get(localId);
+      if (unconsumed && !existing.ended && !result.ended && !result.provisional && !existing.unconsumed) {
+        existing.unconsumed = true;
+        saveState(localId);
+      }
+      return;
+    }
     plan = result.plan ?? plan;
     item = plan?.item_id ?? plan?.route?.id ?? item;
     const observation = mode === 'observation' && plan ? {
@@ -435,8 +482,12 @@ async function launch(status) {
       item_id: item, frozen_ref: plan.pair_id ?? item, presentation_order: plan.presentation_order ?? 1,
     } : null;
     rounds.set(localId, { round: { round_id, game, mode }, seq: result.last_seq ?? 0,
-      ended: result.ended, collect: result.collect, ...(result.provisional && { provisional: true }), deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
+      ended: result.ended, collect: result.collect, ...(result.provisional && { provisional: true }),
+      day: result.start_shanghai_date ?? null,
+      startedAt: result.started_at_utc ? Date.parse(result.started_at_utc) : null,
+      deadline: result.deadline_utc ? Date.parse(result.deadline_utc) : null,
       ...(result.first_event_id && { firstEventId: result.first_event_id }),
+      ...(unconsumed && !result.ended && !result.provisional ? { unconsumed: true } : {}),
       bankVersion: plan?.bank_version ?? bankVersion, observation, keepUntil,
       ...(plan ? { plan, item } : {}) });
     if (!result.provisional) saveState(localId);
@@ -452,7 +503,7 @@ async function launch(status) {
         const roundId = 'ui-' + row.round_id.replaceAll(':', '-');
         const result = await request('/game/rounds/' + roundId + '/attach', 'POST', {});
         remember(row.round_id, result, { plan: row.plan ?? row.observation_plan, item: row.item_ids?.[0] ?? row.observation_plan?.item,
-          bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : 'dino-v10' });
+          bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : row.game === 'egg-delivery' ? 'egg-memory-v1' : 'dino-v10' });
       } catch (error) {
         if (grant.account) throw error;
       }
@@ -494,6 +545,7 @@ async function launch(status) {
 
   globalThis.syntheticGame = {
     savePrefix,
+    epoch: grant.epoch,
     storage: accountSync?.storage,
     account: grant.account,
     collecting: grant.collect,
@@ -523,10 +575,11 @@ async function launch(status) {
     quota(game, mode) {
       const row = limits?.games[game];
       const held = mode !== 'observation' && Boolean(availableSlot(game)) ? 1 : 0;
-      const online = limits?.shanghai_date === shanghaiDate(new Date().toISOString())
-        ? (mode === 'observation' ? row?.remaining.observation
-          : game === 'insect-light' ? (row?.remaining.play ?? row?.remaining.total) : row?.remaining.total)
-        : 0;
+      const localDay = shanghaiDate(new Date().toISOString());
+      const serverDay = limits?.shanghai_date;
+      const sameDay = serverDay === localDay || (!offline && serverDay > localDay);
+      const online = serverDay && sameDay
+        ? (mode === 'observation' ? row?.remaining.observation : (row?.remaining.play ?? row?.remaining.total)) : 0;
       const available = Math.max(0, (offline ? held : held + (online ?? 0)) - importedStarts(game));
       return { ...row, paused: closed() || Boolean(paused[game]), available };
     },
@@ -544,11 +597,26 @@ async function launch(status) {
       } catch { /* Keep the last confirmed quota; the server still checks the start. */ }
     },
     atomicSudoku: directFamily() && grant.account,
-    hasReservation: id => pendingStarts.has(id) || sudokuPreviews.has(id),
+    hasReservation: id => {
+      const state = getRound(id);
+      return Boolean(state?.unconsumed && !state.ended) || pendingStarts.has(id) || sudokuPreviews.has(id);
+    },
     consumeReservation(id) {
       const preview = sudokuPreviews.get(id);
       if (preview) remember(id, preview, { bankVersion: 'sudoku-catalog' });
       pendingStarts.delete(id);
+      const state = getRound(id);
+      if (state?.unconsumed) {
+        delete state.unconsumed;
+        saveState(id);
+      }
+    },
+    restoreReservation(id) {
+      const state = getRound(id);
+      if (!state || state.ended || state.provisional) return;
+      state.unconsumed = true;
+      saveState(id);
+      pendingStarts.add(id);
     },
     async updateLobby(update, change, options) {
       if (closed()) return '会话已失效，请返回家长私库。';
@@ -582,6 +650,13 @@ async function launch(status) {
         if (!grant.paired || ticket.mode !== 'play' || !navigator.locks) return false;
         return navigator.locks.request(prefix + 'reserve', () => {
           if (closed() || paused[game] || queue.pending() >= 500) return false;
+          const prior = getRound(localId);
+          if (prior && !prior.ended && readTicket(ticket.round_id)) {
+            prior.unconsumed = true;
+            saveState(localId);
+            pendingStarts.add(localId);
+            return true;
+          }
           const slot = availableSlot(game);
           if (!slot) return false;
           const started_at = new Date().toISOString();
@@ -590,8 +665,9 @@ async function launch(status) {
           localStorage.setItem(ticketKey(ticket.round_id), JSON.stringify({
             slot_id: slot.slot_id, round_id: ticket.round_id, started_at, ...(duration ? { duration_ms: duration } : {}),
           }));
-          remember(localId, { ...ticket, deadline_utc: duration ? new Date(Date.parse(started_at) + duration).toISOString() : null },
-            { plan, item, bankVersion, keepUntil: Date.parse(started_at) + 7 * dayMs });
+          remember(localId, { ...ticket, start_shanghai_date: slot.day, started_at_utc: started_at,
+            deadline_utc: duration ? new Date(Date.parse(started_at) + duration).toISOString() : null },
+            { plan, item, bankVersion, keepUntil: Date.parse(started_at) + 7 * dayMs, unconsumed: true });
           const start = plan ? mapRendererEvent({ game }, rounds.get(localId)) : {};
           emit(localId, { ...start, event_type: 'start', occurred_at_utc: started_at });
           if (!rounds.get(localId).seq) throw new Error('away_start_not_saved');
@@ -603,16 +679,22 @@ async function launch(status) {
         if (accountSync) await accountSync.sync();
         if (await reserveHeld()) return null;
         if (offline) return '私库离线 · 今日离家额度不足，或此模式需要联网。';
-        const result = await request('/game/rounds', 'POST', ticket);
+        refusedStarts.delete(localId);
+        const result = await request('/game/rounds', 'POST', ticket).catch(error => {
+          if (error.status >= 400 && error.status < 500 && definiteStartRefusals.has(error.message)) {
+            refusedStarts.set(localId, error.message);
+          }
+          throw error;
+        });
         if (result.provisional && directFamily() && game === 'sudoku') {
           sudokuPreviews.clear();
           sudokuPreviews.set(localId, result);
           return null;
         }
         updateQuota(game, result);
-        if (grant.account || !result.resumed) pendingStarts.add(localId);
+        if (!result.ended) pendingStarts.add(localId);
         if (result.plan && plan) Object.assign(plan, result.plan);
-        remember(localId, result, { plan, item, bankVersion });
+        remember(localId, result, { plan, item, bankVersion, unconsumed: !result.ended });
         if (!result.resumed) {
           if (plan && ['egg-delivery', 'insect-light', 'number-detective'].includes(game)) {
             const start = mapRendererEvent({ game }, rounds.get(localId));
@@ -636,7 +718,19 @@ async function launch(status) {
       if (!state || closed()) throw new Error('round_not_found');
       return request('/game/rounds/' + state.round.round_id + '/dino-seen', 'POST', { signature });
     },
+    // The server's answer when it refused this start; null when no answer arrived.
+    startRefusal: id => refusedStarts.get(id) ?? null,
     roundPlan: id => rounds.get(id)?.plan,
+    roundDay: id => getRound(id)?.day ?? null,
+    roundStartedAt: id => getRound(id)?.startedAt ?? null,
+    serverDay: () => (!offline && limits?.shanghai_date) || null,
+    clockOffset: () => serverOffset,
+    async ensureClockOffset() {
+      if (!Number.isFinite(serverOffset) && !offline && !closed()) {
+        try { await refreshLimits(); } catch { /* Stay unanchored until reachable. */ }
+      }
+      return serverOffset;
+    },
     setupSudokuObservation: (await import('/sudoku-observation.js')).setupSudokuObservation,
     emit,
     renderer(localId, event) {
@@ -663,6 +757,11 @@ async function launch(status) {
   if (grant.account && !grant.collect) {
     document.querySelector('#new-game-mode option[value="observation"]')?.remove();
     document.querySelector('#dino-variant option[value="observation"]')?.remove();
+    const eggObserve = document.getElementById('egg-observe');
+    if (eggObserve) {
+      eggObserve.hidden = true;
+      eggObserve.disabled = true;
+    }
   }
   setInterval(() => {
     if (!directFamily() || !document.hidden) void flush();

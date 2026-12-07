@@ -1,0 +1,13 @@
+(node:79594) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+webkit iPad Mini portrait { width: 768, height: 1024 }
+account write 1796613118028 1 true false egg 2 observation 1
+v22 family controller and caches: {"controller":"http://127.0.0.1:51192/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:51192/","star-garden-private-shell:cfb2cd21dfb44e6c6c70c05dd7329bba87639079f9d83523e80c8d993a22231b"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:51192/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:51192/","star-garden-private-shell:cfb2cd21dfb44e6c6c70c05dd7329bba87639079f9d83523e80c8d993a22231b"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796526730466,"presented":["5x5-open:12:12-11-16-15:←↓←"],"cleared":[[12,11,16,15]]},"seen":["5x5-open:21:21-20-15-16:←↑→","5x5-open:12:12-11-16-15:←↓←"],"observation":["egg-obs-07"]}
+remote revision equals cached account: 1
+network 1796613118615 GET /functions/v1/family/game/play-state
+network 1796613118619 GET /functions/v1/family/game/play-state
+network 1796613118684 GET /functions/v1/family/game/play-state
+v22-only refresh 1796613118692 {"oldStarsRetained":true,"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796526730466,"presented":["5x5-open:12:12-11-16-15:←↓←"],"cleared":[[12,11,16,15]]},"seen":["5x5-open:21:21-20-15-16:←↑→","5x5-open:12:12-11-16-15:←↓←"],"observation":["egg-obs-07"]},"v22FamilyOnly":true,"controller":"http://127.0.0.1:51192/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:51192/","star-garden-private-shell:cfb2cd21dfb44e6c6c70c05dd7329bba87639079f9d83523e80c8d993a22231b"]}

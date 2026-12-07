@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 140" fill="none">
+  <title>薄荷色小恐龙</title>
+  <ellipse cx="76" cy="126" rx="52" ry="7" fill="#273E35" opacity=".14"/>
+  <g stroke="#285447" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M64 66c-8-3-14-11-14-20 6 0 14 4 18 10-3-7-3-16 2-22 6 3 9 10 9 17l-4 15" fill="#EBC26F"/>
+    <path d="M47 94c-12 4-23 0-34-11 2 20 16 31 36 28l13-5-8-14z" fill="#78B89A"/>
+    <path d="M100 107h14v12c0 4-4 5-8 5h-12v-13z" fill="#6EAF91"/>
+    <path d="M102 95c3 4 9 8 14 7 4-1 6-4 5-7l-11-8" fill="#8CD0AC"/>
+    <path d="M78 57c-12 2-18 9-22 20-12 6-18 15-17 26 1 9 8 13 14 14v4c0 4 3 6 10 6h10c4 0 7-2 7-6v-4c17 0 29-10 29-23l-1-12c16-1 30-6 34-16 5-12-3-24-17-26l-9-1c-4-9-12-15-23-14-17 1-23 15-15 32z" fill="#94D6AF"/>
+    <path d="M78 110c16 1 26-8 24-27-9 1-14 7-17 13-2 5-4 9-7 14z" fill="#FFF0C7" stroke="none"/>
+    <path d="M107 84c-1 6 1 11 6 12" stroke="#285447"/>
+    <path d="M44 83c4-9 13-15 21-17l13 8-3 24c-3 8-17 11-28 7-4-1-6-6-6-11z" fill="#D99655"/>
+    <path d="M43 85c10 3 22 2 31-3l3-8-13-7c-10 3-17 9-21 18z" fill="#F0BE79"/>
+    <path d="M56 86v6c1 2 4 2 6 1l2-7" fill="#FFF1BD" stroke-width="2"/>
+    <path d="M74 84c2-12 6-20 15-25" stroke="#B96D3F" stroke-width="4"/>
+    <path d="M113 64c5 6 14 5 20 1" stroke-width="2.5"/>
+  </g>
+  <ellipse cx="106" cy="48" rx="3.7" ry="5" fill="#203C34"/>
+  <circle cx="107" cy="46.5" r="1.2" fill="#FFF8DC"/>
+  <circle cx="133" cy="55" r="1.7" fill="#285447"/>
+  <ellipse cx="103" cy="61" rx="5.2" ry="3" fill="#F1A987"/>
+</svg>

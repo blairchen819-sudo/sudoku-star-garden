@@ -1,0 +1,26 @@
+--- scripts/egg-memory-webkit-check.mjs
++++ scratch/egg-memory-chromium.mjs
+@@ -1,0 +2 @@
++import { createHash, createPublicKey } from "node:crypto";
+@@ -18 +19 @@
+-const { webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
++const { chromium: webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+@@ -22 +23 @@
+-const outDir = join(rootDir, 'output/playwright/egg-memory');
++const outDir = join(rootDir, 'output/playwright/egg-memory-chromium');
+@@ -83 +84,3 @@
+-const browser = await webkit.launch({ headless: true });
++const publicKey = createPublicKey(execFileSync("openssl", ["x509", "-pubkey", "-noout", "-in", certfile]));
++const loopbackKey = createHash("sha256").update(publicKey.export({ type: "spki", format: "der" })).digest("base64");
++const browser = await webkit.launch({ headless: true, args: ["--ignore-certificate-errors-spki-list=" + loopbackKey] });
+@@ -368 +371 @@
+-    assert.match(await page.locator('[data-quota="egg-delivery"]').textContent(), /剩余 1 次/);
++    await page.locator(`[data-quota="egg-delivery"]`, { hasText: /剩余 1 次/ }).waitFor();
+@@ -427,0 +431,4 @@
++    await timeoutPage.waitForFunction(() => {
++      const daily = JSON.parse(localStorage.getItem("sudoku-star-garden-v6")).egg.daily;
++      return daily?.length === 4 && daily.route?.length === 5;
++    });
+@@ -1352 +1359 @@
+-  console.log('PASS headless iPad WebKit verification (768x1024, 820x1180, 1024x768, legacy upgrade and egg-1 handover, 3->10->9pts, 120s walk timeout, 11->12, first-fail 0, 32-day dedup, private account concurrency/offline/observation/consent, unverified-clock hold, lost-receipt and pre-save reload recovery, parent pause before reuse)');
++  console.log('PASS headless Chromium with iPad viewport verification (768x1024, 820x1180, 1024x768, legacy upgrade and egg-1 handover, 3->10->9pts, 120s walk timeout, 11->12, first-fail 0, 32-day dedup, private account concurrency/offline/observation/consent, unverified-clock hold, lost-receipt and pre-save reload recovery, parent pause before reuse)');

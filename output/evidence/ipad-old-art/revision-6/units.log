@@ -1,0 +1,406 @@
+TAP version 13
+# Subtest: egg-routes yields >= 32 distinct 3-step observation sessions and 32 distinct daily direction sequences without replacement
+ok 1 - egg-routes yields >= 32 distinct 3-step observation sessions and 32 distinct daily direction sequences without replacement
+  ---
+  duration_ms: 198.574709
+  type: 'test'
+  ...
+# Subtest: long routes allow revisits, preview duration scales after 6 steps, and exhaustion returns null
+ok 2 - long routes allow revisits, preview duration scales after 6 steps, and exhaustion returns null
+  ---
+  duration_ms: 1.547958
+  type: 'test'
+  ...
+# Subtest: daily challenge awards bestPassed on 10-step failure (9 pts), 0 on first-level failure, and enforces 1/day
+ok 3 - daily challenge awards bestPassed on 10-step failure (9 pts), 0 on first-level failure, and enforces 1/day
+  ---
+  duration_ms: 3.519709
+  type: 'test'
+  ...
+# Subtest: cross-month rollover settles on start day and keeps absolute preview deadline across pause/reload
+ok 4 - cross-month rollover settles on start day and keeps absolute preview deadline across pause/reload
+  ---
+  duration_ms: 0.570625
+  type: 'test'
+  ...
+# Subtest: observation plans 32 unseen 3-step x 6s sessions isolated from daily play, and legacy egg-1 keeps working
+ok 5 - observation plans 32 unseen 3-step x 6s sessions isolated from daily play, and legacy egg-1 keeps working
+  ---
+  duration_ms: 60.81025
+  type: 'test'
+  ...
+# Subtest: a completed observation closes without interrupting its last trial
+ok 6 - a completed observation closes without interrupting its last trial
+  ---
+  duration_ms: 0.291959
+  type: 'test'
+  ...
+# Subtest: an unfinished walk past the round limit settles once at the highest passed level
+ok 7 - an unfinished walk past the round limit settles once at the highest passed level
+  ---
+  duration_ms: 0.566
+  type: 'test'
+  ...
+# Subtest: saved challenges must list the shown route of every level in order
+ok 8 - saved challenges must list the shown route of every level in order
+  ---
+  duration_ms: 0.363334
+  type: 'test'
+  ...
+# (node:77085) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: account egg daily challenge enforces 1/day concurrency, settles 9 on 10-step failure, 0 on first-level failure, and cross-month rollover
+ok 9 - account egg daily challenge enforces 1/day concurrency, settles 9 on 10-step failure, 0 on first-level failure, and cross-month rollover
+  ---
+  duration_ms: 669.810667
+  type: 'test'
+  ...
+# Subtest: an offline challenge ended at month end syncs the next day into its start month exactly once
+ok 10 - an offline challenge ended at month end syncs the next day into its start month exactly once
+  ---
+  duration_ms: 947.293166
+  type: 'test'
+  ...
+# Subtest: a late offline settlement past the queue window, or one reusing earlier routes, is refused
+ok 11 - a late offline settlement past the queue window, or one reusing earlier routes, is refused
+  ---
+  duration_ms: 1412.253417
+  type: 'test'
+  ...
+# Subtest: the family staging transform applies to the current bundle and times egg observation events
+ok 12 - the family staging transform applies to the current bundle and times egg observation events
+  ---
+  duration_ms: 645.325833
+  type: 'test'
+  ...
+# Subtest: adopting the family save keeps this device's observation state while collection is granted
+ok 13 - adopting the family save keeps this device's observation state while collection is granted
+  ---
+  duration_ms: 47.733541
+  type: 'test'
+  ...
+# Subtest: staged egg observation timing covers consented device grants as well as consented accounts
+ok 14 - staged egg observation timing covers consented device grants as well as consented accounts
+  ---
+  duration_ms: 10.079
+  type: 'test'
+  ...
+# Subtest: trusted server start time calibrates same-day settlement when the device clock is slow or fast
+ok 15 - trusted server start time calibrates same-day settlement when the device clock is slow or fast
+  ---
+  duration_ms: 663.977625
+  type: 'test'
+  ...
+# Subtest: a valid offline egg settlement merges across another device's tutorial and next-day updates
+ok 16 - a valid offline egg settlement merges across another device's tutorial and next-day updates
+  ---
+  duration_ms: 673.600166
+  type: 'test'
+  ...
+# Subtest: already synced presented routes are frozen for the rest of the round
+ok 17 - already synced presented routes are frozen for the rest of the round
+  ---
+  duration_ms: 833.874875
+  type: 'test'
+  ...
+# Subtest: another device settles a challenge started on a slow device using its own clock
+ok 18 - another device settles a challenge started on a slow device using its own clock
+  ---
+  duration_ms: 932.938458
+  type: 'test'
+  ...
+# Subtest: offline egg points survive another device editing an existing Sudoku board
+ok 19 - offline egg points survive another device editing an existing Sudoku board
+  ---
+  duration_ms: 1125.834167
+  type: 'test'
+  ...
+# Subtest: a slow device taking over moves the preview and settlement onto the server clock
+ok 20 - a slow device taking over moves the preview and settlement onto the server clock
+  ---
+  duration_ms: 1264.850583
+  type: 'test'
+  ...
+# Subtest: cached-round reload without attach still calibrates slow preview expiry and fast-device settlement via limits/accountRead server_now_utc, and unknown offset is not persisted
+ok 21 - cached-round reload without attach still calibrates slow preview expiry and fast-device settlement via limits/accountRead server_now_utc, and unknown offset is not persisted
+  ---
+  duration_ms: 1621.9445
+  type: 'test'
+  ...
+# (node:77086) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: insect-light server limits, away slots, cross-device observation deduplication and event stream
+ok 22 - insect-light server limits, away slots, cross-device observation deduplication and event stream
+  ---
+  duration_ms: 461.972292
+  type: 'test'
+  ...
+# Subtest: insect-light play-state recomputes points from level records, cross-midnight timeout, parent_pause and forgeries
+ok 23 - insect-light play-state recomputes points from level records, cross-midnight timeout, parent_pause and forgeries
+  ---
+  duration_ms: 1127.526292
+  type: 'test'
+  ...
+# Subtest: insect-light observation pool falls back to reproducible unseen sequences after 128 and checks each window
+ok 24 - insect-light observation pool falls back to reproducible unseen sequences after 128 and checks each window
+  ---
+  duration_ms: 2077.368458
+  type: 'test'
+  ...
+# Subtest: insect-light rounds reserved by the previous server keep their 10-point completion; new rounds cannot claim it
+ok 25 - insect-light rounds reserved by the previous server keep their 10-point completion; new rounds cannot claim it
+  ---
+  duration_ms: 883.675125
+  type: 'test'
+  ...
+# Subtest: level bank covers 64+ distinct non-periodic sequences per level and refills deterministically
+ok 26 - level bank covers 64+ distinct non-periodic sequences per level and refills deterministically
+  ---
+  duration_ms: 82.931208
+  type: 'test'
+  ...
+# Subtest: observation bank provides 128 disjoint 24-trial (18G/6R) sequences
+ok 27 - observation bank provides 128 disjoint 24-trial (18G/6R) sequences
+  ---
+  duration_ms: 0.859541
+  type: 'test'
+  ...
+# Subtest: level 1 passes at >= 8/9 green with 0 red false alarms; level 6 failure scores 5; speed gives no bonus
+ok 28 - level 1 passes at >= 8/9 green with 0 red false alarms; level 6 failure scores 5; speed gives no bonus
+  ---
+  duration_ms: 8.76075
+  type: 'test'
+  ...
+# Subtest: timing loss and interruption exclude invalid trials from denominators and replay the slot
+ok 29 - timing loss and interruption exclude invalid trials from denominators and replay the slot
+  ---
+  duration_ms: 1.300584
+  type: 'test'
+  ...
+# Subtest: settleExpiredInsect credits passed levels onto the starting Shanghai day across midnight
+ok 30 - settleExpiredInsect credits passed levels onto the starting Shanghai day across midnight
+  ---
+  duration_ms: 1.884875
+  type: 'test'
+  ...
+# Subtest: settlement time stays inside the starting day, observation rows survive global settle, legacy rounds resume without points
+ok 31 - settlement time stays inside the starting day, observation rows survive global settle, legacy rounds resume without points
+  ---
+  duration_ms: 0.5285
+  type: 'test'
+  ...
+# Subtest: observation sequences keep coming unseen and reproducible after the 128-entry bank
+ok 32 - observation sequences keep coming unseen and reproducible after the 128-entry bank
+  ---
+  duration_ms: 15.594583
+  type: 'test'
+  ...
+# Subtest: Edna schema 2 retains the first twelve ids and their order
+ok 33 - Edna schema 2 retains the first twelve ids and their order
+  ---
+  duration_ms: 0.668792
+  type: 'test'
+  ...
+# Subtest: star draws are equal-probability across the v18 catalog
+ok 34 - star draws are equal-probability across the v18 catalog
+  ---
+  duration_ms: 0.136042
+  type: 'test'
+  ...
+# Subtest: a seeded card is equal-probability across the v18 catalog for many rounds
+ok 35 - a seeded card is equal-probability across the v18 catalog for many rounds
+  ---
+  duration_ms: 39.419417
+  type: 'test'
+  ...
+# Subtest: the same seed and round id always give the same card, and different seeds vary it
+ok 36 - the same seed and round id always give the same card, and different seeds vary it
+  ---
+  duration_ms: 0.260542
+  type: 'test'
+  ...
+# Subtest: tabs holding stale copies of one save settle a round to the same card and the same album
+ok 37 - tabs holding stale copies of one save settle a round to the same card and the same album
+  ---
+  duration_ms: 3.095833
+  type: 'test'
+  ...
+# Subtest: withStarSeed keeps the owed marker and never replaces a stored seed
+ok 38 - withStarSeed keeps the owed marker and never replaces a stored seed
+  ---
+  duration_ms: 0.878292
+  type: 'test'
+  ...
+# Subtest: the browser seed replaces a stale or missing album seed, and stale tabs then draw the same card
+ok 39 - the browser seed replaces a stale or missing album seed, and stale tabs then draw the same card
+  ---
+  duration_ms: 0.69725
+  type: 'test'
+  ...
+# Subtest: applyStarDraw is idempotent per round id and counts duplicates
+ok 40 - applyStarDraw is idempotent per round id and counts duplicates
+  ---
+  duration_ms: 0.138958
+  type: 'test'
+  ...
+# Subtest: first valid sudoku settlement draws one card without bonus points
+ok 41 - first valid sudoku settlement draws one card without bonus points
+  ---
+  duration_ms: 1.43425
+  type: 'test'
+  ...
+# Subtest: wrong fill and already-settled boards do not create constellation draws
+ok 42 - wrong fill and already-settled boards do not create constellation draws
+  ---
+  duration_ms: 1.342375
+  type: 'test'
+  ...
+# Subtest: legacy family upgrade reads as an empty album without retroactive draws
+ok 43 - legacy family upgrade reads as an empty album without retroactive draws
+  ---
+  duration_ms: 0.751417
+  type: 'test'
+  ...
+# Subtest: existing v6 family saves without constellations normalize to empty album
+ok 44 - existing v6 family saves without constellations normalize to empty album
+  ---
+  duration_ms: 0.357833
+  type: 'test'
+  ...
+# Subtest: progress readSave path stays independent of constellation namespace
+ok 45 - progress readSave path stays independent of constellation namespace
+  ---
+  duration_ms: 0.183375
+  type: 'test'
+  ...
+# Subtest: catalog covers exactly 12 rare and 24 ordinary ids with total weight 660
+ok 46 - catalog covers exactly 12 rare and 24 ordinary ids with total weight 660
+  ---
+  duration_ms: 1.271375
+  type: 'test'
+  ...
+# Subtest: 25% threshold and every weighted boundary map exactly
+ok 47 - 25% threshold and every weighted boundary map exactly
+  ---
+  duration_ms: 1.550291
+  type: 'test'
+  ...
+# Subtest: fixed 240,000 rounds match expected award and conditional rarity rates
+ok 48 - fixed 240,000 rounds match expected award and conditional rarity rates
+  ---
+  duration_ms: 497.207958
+  type: 'test'
+  ...
+# Subtest: weighted wins add one card, no-card results are durable, and replays change no fields
+ok 49 - weighted wins add one card, no-card results are durable, and replays change no fields
+  ---
+  duration_ms: 0.913625
+  type: 'test'
+  ...
+# (node:77090) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: constellation artwork is compressed and its documentation ships with the catalog
+ok 50 - constellation artwork is compressed and its documentation ships with the catalog
+  ---
+  duration_ms: 28.241292
+  type: 'test'
+  ...
+# Subtest: a pending card marker survives the family save and is consumed by the draw
+ok 51 - a pending card marker survives the family save and is consumed by the draw
+  ---
+  duration_ms: 2.23425
+  type: 'test'
+  ...
+# Subtest: public offline cache lists every album module and card image at cache v15, shell keyed by /
+ok 52 - public offline cache lists every album module and card image at cache v15, shell keyed by /
+  ---
+  duration_ms: 2.015542
+  type: 'test'
+  ...
+# Subtest: private shell, Edge bundle and family modules do not load the album
+ok 53 - private shell, Edge bundle and family modules do not load the album
+  ---
+  duration_ms: 9.769
+  type: 'test'
+  ...
+# Subtest: local family save keeps the album while play-save export and import drop it
+ok 54 - local family save keeps the album while play-save export and import drop it
+  ---
+  duration_ms: 0.875375
+  type: 'test'
+  ...
+# Subtest: private account play-state projection never stores constellation fields
+ok 55 - private account play-state projection never stores constellation fields
+  ---
+  duration_ms: 637.656125
+  type: 'test'
+  ...
+# Subtest: private event contract rejects constellation fields
+ok 56 - private event contract rejects constellation fields
+  ---
+  duration_ms: 0.829167
+  type: 'test'
+  ...
+# Subtest: a v11 save upgrade only gains the album and its settlement mark
+ok 57 - a v11 save upgrade only gains the album and its settlement mark
+  ---
+  duration_ms: 0.889709
+  type: 'test'
+  ...
+# Subtest: simultaneous transactions reuse the first committed result and increment once
+ok 58 - simultaneous transactions reuse the first committed result and increment once
+  ---
+  duration_ms: 1.086208
+  type: 'test'
+  ...
+# Subtest: failed or unavailable transactions do not turn pending into a card
+ok 59 - failed or unavailable transactions do not turn pending into a card
+  ---
+  duration_ms: 0.174541
+  type: 'test'
+  ...
+# Subtest: merge retains the original twelve counts and hides only overlapping v18 draws
+ok 60 - merge retains the original twelve counts and hides only overlapping v18 draws
+  ---
+  duration_ms: 0.49475
+  type: 'test'
+  ...
+# Subtest: recovering an intent requires a saved award and gives corroborated v18 draws priority
+ok 61 - recovering an intent requires a saved award and gives corroborated v18 draws priority
+  ---
+  duration_ms: 0.404584
+  type: 'test'
+  ...
+# Subtest: score receipts keep eligibility after the local score is overwritten
+ok 62 - score receipts keep eligibility after the local score is overwritten
+  ---
+  duration_ms: 0.113042
+  type: 'test'
+  ...
+# Subtest: a durable score receipt restores only its completion, including hard-win credit and a queued copy
+ok 63 - a durable score receipt restores only its completion, including hard-win credit and a queued copy
+  ---
+  duration_ms: 3.24825
+  type: 'test'
+  ...
+# Subtest: an old verified witness restores exactly one card and yields to a v2 ruling
+ok 64 - an old verified witness restores exactly one card and yields to a v2 ruling
+  ---
+  duration_ms: 0.528292
+  type: 'test'
+  ...
+# Subtest: confirmed scoring times sort ahead of untimed history and break ties by round ID
+ok 65 - confirmed scoring times sort ahead of untimed history and break ties by round ID
+  ---
+  duration_ms: 0.192083
+  type: 'test'
+  ...
+1..65
+# tests 65
+# suites 0
+# pass 65
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 11605.039292

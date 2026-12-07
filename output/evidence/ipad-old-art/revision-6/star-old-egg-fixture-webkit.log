@@ -1,0 +1,55 @@
+PASS Sites credits online cache-miss follows the canonical route; offline album and card-back links return HTML
+PASS Sites fresh install reports ready with 154 cache entries and settles constellation-aql once across reload and re-entry
+PASS Sites fresh install reports ready with 154 cache entries and settles no card once across reload and re-entry
+PASS Sites uncontrolled online credits link lands at the canonical URL
+PASS Sites negative library-redirect rejects install and removes the incomplete cache
+PASS Sites negative wrong-credits rejects install and removes the incomplete cache
+PASS C5 375×812 grid, detail, draw, touch/keyboard/focus and read-only save
+PASS C5 320×800 grid, detail, draw, touch/keyboard/focus and read-only save
+PASS C5 820×1180 grid, detail, draw, touch/keyboard/focus and read-only save
+PASS C5 768×1024 grid, detail, draw, touch/keyboard/focus and read-only save
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+locator.selectOption: Timeout 10000ms exceeded.
+Call log:
+[2m  - waiting for locator('#new-game-mode')[22m
+[2m    - locator resolved to <select id="new-game-mode">…</select>[22m
+[2m  - attempting select option action[22m
+[2m    2 × waiting for element to be visible and enabled[22m
+[2m      - element is not visible[22m
+[2m    - retrying select option action[22m
+[2m    - waiting 20ms[22m
+[2m    2 × waiting for element to be visible and enabled[22m
+[2m      - element is not visible[22m
+[2m    - retrying select option action[22m
+[2m      - waiting 100ms[22m
+[2m    20 × waiting for element to be visible and enabled[22m
+[2m       - element is not visible[22m
+[2m     - retrying select option action[22m
+[2m       - waiting 500ms[22m
+
+    at run (/Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/star-cards-36-browser.mjs:185:42)
+    at async file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/star-cards-36-browser.mjs:69:5 {
+  log: [
+    "  - waiting for locator('#new-game-mode')",
+    '    - locator resolved to <select id="new-game-mode">…</select>',
+    '  - attempting select option action',
+    '    2 × waiting for element to be visible and enabled',
+    '      - element is not visible',
+    '    - retrying select option action',
+    '    - waiting 20ms',
+    '    2 × waiting for element to be visible and enabled',
+    '      - element is not visible',
+    '    - retrying select option action',
+    '      - waiting 100ms',
+    '    20 × waiting for element to be visible and enabled',
+    '       - element is not visible',
+    '     - retrying select option action',
+    '       - waiting 500ms'
+  ],
+  name: 'TimeoutError'
+}
+
+Node.js v22.23.1

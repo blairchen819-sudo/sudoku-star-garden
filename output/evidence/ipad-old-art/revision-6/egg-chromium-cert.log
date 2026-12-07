@@ -1,0 +1,117 @@
+(node:80325) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Browser errors occurred:
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
+console.error: An SSL certificate error occurred when fetching the script. ()
++ actual - expected
+
++ [
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()',
++   'console.error: An SSL certificate error occurred when fetching the script. ()'
++ ]
+- []
+
+    at file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/node_modules/.ipad-egg-memory-chromium.mjs:1351:10 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()',
+    'console.error: An SSL certificate error occurred when fetching the script. ()'
+  ],
+  expected: [],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.1

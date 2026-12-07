@@ -1,0 +1,30 @@
+(node:78656) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796613090060 1 true false egg 2 observation 1
+v22 family controller and caches: {"controller":"http://127.0.0.1:50443/play/offline-worker.js","caches":["star-garden-private-shell:9a1a3b318f7b91324d85436f163e93b39efb9df8c0cdc82b9751df520b8e621e"]}
+v22 root controller and caches: {"controller":null,"caches":["star-garden-private-shell:9a1a3b318f7b91324d85436f163e93b39efb9df8c0cdc82b9751df520b8e621e"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796526701381,"presented":["5x5-open:1:1-6-7-8:↓→→"],"cleared":[[1,6,7,8]]},"seen":["5x5-open:21:21-22-17-18:→↑→","5x5-open:1:1-6-7-8:↓→→"],"observation":["egg-obs-07"]}
+remote ahead before ordinary refresh: 2
+network 1796613091224 GET /family/
+network 1796613091285 GET /parent-entry.js
+network 1796613091316 GET /play/offline-worker.js
+family worker 1796613091324 installing
+network 1796613091335 GET /play/media/constellations/credits.html
+normal portal saved 12 cards, repeats, seed and pending before entering family; controller: {"controller":null,"caches":["star-garden-private-shell:9a1a3b318f7b91324d85436f163e93b39efb9df8c0cdc82b9751df520b8e621e","star-garden-private-shell:240cf4157bca3ce7403acc235b812732b34ef2a20a9f223ae77329b49064fc40"]}
+network 1796613091387 GET /functions/v1/family/game/play-state
+v22 sibling replaced the account cache after portal backup, before worker activation
+family worker 1796613092047 installed
+family worker 1796613092050 activating
+family worker 1796613093059 activated
+network 1796613093107 GET /functions/v1/family/game/play-state
+network 1796613093130 GET /functions/v1/family/game/play-state
+network 1796613093270 GET /functions/v1/family/game/play-state
+network 1796613093276 GET /functions/v1/family/game/play-state
+controller and candidate cache observed 1796613093370 {"controller":"http://127.0.0.1:50443/play/offline-worker.js","caches":["star-garden-private-shell:240cf4157bca3ce7403acc235b812732b34ef2a20a9f223ae77329b49064fc40"]}
+upgrade retention readback 1796613093625 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796526701381,"presented":["5x5-open:1:1-6-7-8:↓→→"],"cleared":[[1,6,7,8]]},"seen":["5x5-open:21:21-22-17-18:→↑→","5x5-open:1:1-6-7-8:↓→→"],"observation":["egg-obs-07"]},"controller":"http://127.0.0.1:50443/play/offline-worker.js","caches":["star-garden-private-shell:240cf4157bca3ce7403acc235b812732b34ef2a20a9f223ae77329b49064fc40"]}
+network 1796613094097 GET /functions/v1/family/game/play-state
+network 1796613094118 GET /functions/v1/family/game/play-state
+portal: same URL, no new sign-in, old pending settled once and backup consumed once

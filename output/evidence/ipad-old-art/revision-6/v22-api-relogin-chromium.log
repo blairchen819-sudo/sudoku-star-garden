@@ -1,0 +1,19 @@
+(node:79081) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+v22 family controller and caches: {"controller":"http://127.0.0.1:50726/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:50726/","star-garden-private-shell:36c6942ed3bd208d5dfc8b240973e223335dcb78344d1e9cc50752206405f594"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:50726/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:50726/","star-garden-private-shell:36c6942ed3bd208d5dfc8b240973e223335dcb78344d1e9cc50752206405f594"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+controller and candidate cache observed 1796613105236 {"controller":"http://127.0.0.1:50726/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:50726/","star-garden-private-shell:ff588b98fc2cd4cc4f80f8901aee4908d64b39b6ca2a02a33d11b4190fb0cd13"]}
+one ordinary refresh plus worker handoff: [
+  '/play/#sudoku',
+  '/play/?shell=ff588b98fc2cd4cc4f80f8901aee4908d64b39b6ca2a02a33d11b4190fb0cd13#sudoku',
+  '/play/#sudoku'
+]
+candidate family controller and caches: {"controller":"http://127.0.0.1:50726/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:50726/","star-garden-private-shell:ff588b98fc2cd4cc4f80f8901aee4908d64b39b6ca2a02a33d11b4190fb0cd13"]}
+candidate Orion uses public SHA-256 after one normal reload; v22 grant and operational save preserved
+mislabeled JSON · original local relogin flow · sibling open and epoch still unchanged
+gateway code/message · original local relogin flow · sibling open and epoch still unchanged
+gateway message · original local relogin flow · sibling open and epoch still unchanged
+status phrase with unfinished body · original local relogin flow · sibling open and epoch still unchanged

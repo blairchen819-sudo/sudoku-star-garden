@@ -34,13 +34,6 @@ try {
         onEvent: value => window.events.push(value),
         onFinish: value => window.results.push(value),
       };
-      if (game === 'egg') {
-        const { planEgg } = await import('/egg-delivery.js');
-        const { mountEggDelivery } = await import('/egg-delivery-view.js');
-        const plan = planEgg(args);
-        mountEggDelivery(root, plan, options);
-        return plan;
-      }
       if (game === 'insect') {
         const { planInsect } = await import('/insect-light.js');
         const { mountInsectLight } = await import('/insect-light-view.js');
@@ -61,7 +54,6 @@ try {
   const named = name => page.getByRole('button', { name, exact: true });
   const events = () => page.evaluate(() => window.events);
   const results = () => page.evaluate(() => window.results);
-  const moves = { up: '↑ 向上', down: '↓ 向下', left: '← 向左', right: '→ 向右' };
   for (const difficulty of ['low', 'high']) {
     const firstDate = '2026-12-05';
     const first = await mount('egg', { mode: 'observation', difficulty, date: firstDate });
@@ -152,7 +144,7 @@ try {
   assert.ok((await events()).some(event => event.event_type === 'hint'));
   assert.ok((await events()).some(event => event.event_type === 'item_interrupted'));
   assert.deepEqual(errors, []);
-  console.log('PASS headless WebKit · matched egg routes · insect teaching, errors and interruption · detective touch/keyboard endpoints');
+  console.log('PASS headless WebKit · insect teaching, errors and interruption · detective touch/keyboard endpoints');
 } finally {
   await browser.close();
 }

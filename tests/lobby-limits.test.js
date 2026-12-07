@@ -15,10 +15,11 @@ test('daily protection is shared across mode and difficulty, keeps original day 
     const observed = reserveStart(family, game, 'observation', beforeMidnight, game + ':o', { difficulty: 'low' });
     assert.ok(observed);
     observed.end_reason = 'manual_exit';
-    assert.equal(remainingStarts(family, game, beforeMidnight, 'practice'), game === 'insect-light' ? 1 : 2);
+    const onePlay = game === 'egg-delivery' || game === 'insect-light';
+    assert.equal(remainingStarts(family, game, beforeMidnight, 'practice'), onePlay ? 1 : 2);
     assert.equal(reserveStart(family, game, 'observation', beforeMidnight, game + ':other'), null);
     reserveStart(family, game, 'practice', beforeMidnight, game + ':1', { difficulty: 'high' });
-    if (game === 'insect-light') {
+    if (onePlay) {
       assert.equal(remainingStarts(family, game, beforeMidnight, 'practice'), 0);
       assert.equal(reserveStart(family, game, 'practice', beforeMidnight, game + ':2'), null);
     } else {
@@ -28,7 +29,8 @@ test('daily protection is shared across mode and difficulty, keeps original day 
     assert.equal(reserveStart(family, game, 'practice', beforeMidnight, game + ':3'), null);
     assert.equal(reserveStart(family, game, 'observation', midnight, game + ':o'), observed);
     assert.equal(observed.started_shanghai_date, '2026-12-05');
-    assert.equal(remainingStarts(family, game, midnight, 'practice'), game === 'insect-light' ? 1 : 3);
+    assert.equal(remainingStarts(family, game, midnight, 'practice'),
+      game === 'egg-delivery' || game === 'insect-light' ? 1 : 3);
   }
   family.protection.settings['insect-light'] = { dailyLimit: 1, paused: false };
   reserveStart(family, 'insect-light', 'observation', midnight, 'insect:strict-obs');

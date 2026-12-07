@@ -22,7 +22,7 @@ function fixture(t) {
   const game = store.auth(grant.token, 'game');
   store.setLimit(parent, profile, 'dino-ten', { daily_limit: 2, observation_limit: 1, paused: false });
   store.start(game, { game: 'dino-ten', mode: 'observation', round_id: 'dino-1', signature: '1+2+3+4+5+6+7' });
-  store.start(game, { game: 'egg-delivery', mode: 'observation', round_id: 'egg-1', difficulty: 'low' });
+  store.start(game, { game: 'egg-delivery', mode: 'observation', round_id: 'egg-1', difficulty: 'step-3' });
   store.start(game, { game: 'sudoku', mode: 'play', round_id: 'sudoku-1' });
   store.submit(game, [{
     round_id: 'sudoku-1', event_id: 'fixture-event', seq: 1, phase: 'practice', category: 'play',

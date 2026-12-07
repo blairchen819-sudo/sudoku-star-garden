@@ -77,7 +77,7 @@ async function run() {
   await mkdir(evidence, { recursive: true });
   const browser = await { chromium, webkit }[engine].launch({ headless: true });
   const log = [];
-  const cacheName = `star-garden-offline-v17-insect-light:${origin}/`;
+  const cacheName = `star-garden-offline-v18-egg-insect:${origin}/`;
   const note = text => { log.push(text); console.log(text); };
   const rarities = new Set(STAR_WEIGHTS.filter(card => card.weight === 5).map(card => card.id));
   const catalog = await loadLibrary('warmup');
@@ -181,15 +181,21 @@ async function run() {
     await no.locator('#lobby:visible').waitFor();
     assert.equal((await saved(no)).constellationsV2, undefined);
     for (const mode of ['observation', 'practice']) {
-      await no.locator('#lobby a[href="#egg-delivery"]').click();
+      await no.locator('#lobby a[href="#number-detective"]').click();
       await no.locator('#new-game-mode').selectOption(mode);
       await no.locator('#new-game-options button[type=submit]').click();
-      const route = await no.locator('.edu-egg-card').innerText();
-      assert.match(route, /路线卡：向/);
-      for (const direction of route.split('：')[1].split(' · ')) {
-        await no.getByRole('button', { name: new RegExp(direction + '$') }).click();
+      const play = no.locator('#new-game-play');
+      await play.locator('h3').waitFor();
+      const round = (await saved(no)).protection.rounds.filter(row => row.game === 'number-detective').at(-1);
+      for (const question of round.plan.questions) {
+        if (question.type === 'number-line') {
+          await play.getByRole('slider').fill(String(question.target));
+          await play.getByRole('button', { name: '确认位置', exact: true }).click();
+        } else {
+          await play.getByRole('button', { name: String(question.answer), exact: true }).click();
+        }
       }
-      await no.getByText(mode === 'observation' ? '恐龙蛋送到了！' : /本局完成，获得 \d+ 分。/).waitFor();
+      await play.getByText(mode === 'observation' ? '本局完成。' : /本局完成，获得 \d+ 分。/).waitFor();
       assert.equal((await saved(no)).constellationsV2, undefined);
       if (mode === 'observation') assert.equal((await saved(no)).score, before.score);
       await no.locator('#choose-lobby').click();
@@ -443,7 +449,7 @@ async function run() {
         const cache = await caches.open(name);
         return (await cache.keys()).map(request => new URL(request.url).pathname);
       }, cacheName);
-      assert.equal(cacheEntries.length, 149);
+      assert.equal(cacheEntries.length, 154);
       assert.ok(cacheEntries.includes(creditsPath));
       assert.ok(!cacheEntries.includes(canonicalCreditsPath));
       const path = { cacheName, creditsPath };
@@ -499,7 +505,7 @@ async function run() {
         note('PASS Sites credits online cache-miss follows the canonical route; offline album and card-back links return HTML');
       }
       await context.close();
-      note(`PASS Sites fresh install reports ready with 149 cache entries and settles ${card ?? 'no card'} once across reload and re-entry`);
+      note(`PASS Sites fresh install reports ready with ${cacheEntries.length} cache entries and settles ${card ?? 'no card'} once across reload and re-entry`);
     }
 
     const uncontrolled = await browser.newContext({ serviceWorkers: 'block' });

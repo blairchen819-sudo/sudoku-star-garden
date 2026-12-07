@@ -5,7 +5,7 @@ import { planEgg } from './egg-delivery.js';
 import { insectSettledAt, insectSignature, planInsect, recomputeInsectLevels, settleExpiredInsect } from './insect-light.js';
 import { INSECT_BANK_VERSION } from './library/insect-sequences.js';
 import { planDetective } from './number-detective.js';
-import { mountEggDelivery } from './egg-delivery-view.js';
+import { mountEggDelivery, setupEggMemory } from './egg-delivery-view.js';
 import { mountInsectLight } from './insect-light-view.js';
 import { mountNumberDetective } from './number-detective-view.js';
 import { recordCompletion } from './rewards.js';
@@ -95,6 +95,28 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   const owner = localId();
   if (!privateGame) prepareOfflineGames();
   const savedRound = id => getFamily().protection.rounds.find(row => row.round_id === id);
+  const legacyEggRound = family => family.protection.rounds.findLast(row =>
+    row.game === 'egg-delivery' && row.plan?.bank_version === 'egg-1' && !row.end_reason &&
+    (!privateGame || row.imported_play || privateGame.canResume(row.round_id)));
+  const useLegacyEgg = () => route === 'egg-delivery' && (current?.game === 'egg-delivery' || Boolean(legacyEggRound(getFamily())));
+  let eggActive = false;
+  const showEggMemory = () => {
+    if (eggActive) return eggMemory?.refresh();
+    eggActive = true;
+    eggMemory?.activate();
+  };
+  const eggClock = privateGame && (!privateGame.account || privateGame.collecting) ? activeClock(() =>
+    location.hash === '#egg-delivery' && !privateGame.offline() && !privateGame.quota('egg-delivery').paused &&
+    !gameSetting(getFamily(), 'egg-delivery').paused && !eggMemory?.isObservationPaused?.()) : null;
+  const eggMemory = setupEggMemory({
+    getFamily,
+    update,
+    now,
+    privateGame,
+    startMessage,
+    onQuotaChange: () => refresh(),
+    onObservationEvent: event => (eggClock ? timeRendererEvent(eggClock, event) : event),
+  });
 
   function settleExpiredIfNeeded() {
     const family = getFamily();
@@ -137,7 +159,11 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       }
     }
     if (Object.hasOwn(newGames, route)) {
-      if (route === 'insect-light') {
+      if (route === 'egg-delivery' && !useLegacyEgg()) {
+        get('new-game').hidden = true;
+        get('egg-memory').hidden = false;
+        showEggMemory();
+      } else if (route === 'insect-light') {
         const family = getFamily();
         const at = now();
         const done = finishedInsectToday(family, at);
@@ -148,6 +174,10 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         if (newQuota.textContent !== label) newQuota.textContent = label;
         if (current && !current.id) current.controller?.setTodayDone?.(done);
       } else {
+        if (route === 'egg-delivery') {
+          get('egg-memory').hidden = true;
+          get('new-game').hidden = false;
+        }
         const error = startMessage(getFamily(), route, now(), mode.value);
         const remaining = remainingStarts(getFamily(), route, now(), mode.value);
         const label = error || `当前模式今日剩余 ${remaining} 次开局。`;
@@ -190,15 +220,24 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       dismiss();
       if (route === 'dino' && privateGame) void exitDino();
       if (route === 'sudoku') void suspendSudoku();
+      if (route === 'egg-delivery' && eggActive) {
+        eggActive = false;
+        eggMemory?.deactivate();
+      }
       detach();
       notice.textContent = '';
       route = next;
-      if (Object.hasOwn(newGames, route)) void recover();
+      if (route === 'egg-delivery' && !useLegacyEgg()) {
+        showEggMemory();
+      } else if (Object.hasOwn(newGames, route)) {
+        void recover();
+      }
     }
     get('lobby').hidden = route !== 'lobby';
     get('sudoku').hidden = route !== 'sudoku';
     get('dino').hidden = route !== 'dino';
-    get('new-game').hidden = !Object.hasOwn(newGames, route);
+    get('egg-memory').hidden = route !== 'egg-delivery' || useLegacyEgg();
+    get('new-game').hidden = !Object.hasOwn(newGames, route) || (route === 'egg-delivery' && !useLegacyEgg());
     get('new-game').dataset.game = Object.hasOwn(newGames, route) ? route : '';
     form.hidden = route === 'insect-light';
     get('choose-lobby').hidden = route === 'lobby';
@@ -209,17 +248,25 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
 
   get('choose-lobby').addEventListener('click', () => { location.hash = 'lobby'; });
   window.addEventListener('hashchange', navigate);
-  window.addEventListener('pagehide', detach);
+  window.addEventListener('pagehide', () => {
+    detach();
+    eggMemory?.suspend();
+  });
   window.addEventListener('pageshow', event => {
-    if (event.persisted && Object.hasOwn(newGames, route)) void recover();
+    if (!event.persisted) return;
+    if (route === 'egg-delivery' && !useLegacyEgg()) eggMemory?.recover();
+    else if (Object.hasOwn(newGames, route)) void recover();
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !current && Object.hasOwn(newGames, route)) void recover();
+    if (document.hidden) return;
+    if (route === 'egg-delivery' && !useLegacyEgg()) eggMemory?.refresh();
+    else if (!current && Object.hasOwn(newGames, route)) void recover();
   });
   window.addEventListener('storage', refresh);
   window.addEventListener('family-sync', () => {
     refresh();
-    if (Object.hasOwn(newGames, route)) void recover();
+    if (route === 'egg-delivery' && !useLegacyEgg()) eggMemory?.recover();
+    else if (Object.hasOwn(newGames, route)) void recover();
   });
   window.setInterval(refresh, 250);
   mode.addEventListener('change', refresh);
@@ -227,8 +274,9 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     if (!event.metaKey && !event.ctrlKey) requestAnimationFrame(() => get('choose-lobby').focus());
   }));
 
-  const openRound = (family, game) => family.protection.rounds.findLast(row =>
-    row.game === game && row.plan && !row.end_reason && (!privateGame || row.imported_play || privateGame.canResume(row.round_id)));
+  const openRound = (family, game) => game === 'egg-delivery' ? legacyEggRound(family)
+    : family.protection.rounds.findLast(row =>
+      row.game === game && row.plan && !row.end_reason && (!privateGame || row.imported_play || privateGame.canResume(row.round_id)));
 
   function closeController(active) {
     if (current !== active) return;

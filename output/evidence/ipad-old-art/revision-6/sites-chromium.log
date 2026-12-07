@@ -1,0 +1,6 @@
+PASS Sites credits online cache-miss follows the canonical route; offline album and card-back links return HTML
+PASS Sites fresh install reports ready with 154 cache entries and settles constellation-aql once across reload and re-entry
+PASS Sites fresh install reports ready with 154 cache entries and settles no card once across reload and re-entry
+PASS Sites uncontrolled online credits link lands at the canonical URL
+PASS Sites negative library-redirect rejects install and removes the incomplete cache
+PASS Sites negative wrong-credits rejects install and removes the incomplete cache

@@ -1,0 +1,26 @@
+(node:77076) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796613045820 1 true false egg 2 observation 1
+v22 family controller and caches: {"controller":"http://127.0.0.1:65389/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:65389/","star-garden-private-shell:9548a936b02c195371238a6ee0c1227e2e77c8f1d8abae9bbf8d9a0ddb427f8a"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:65389/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:65389/","star-garden-private-shell:9548a936b02c195371238a6ee0c1227e2e77c8f1d8abae9bbf8d9a0ddb427f8a"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796526649000,"presented":["5x5-open:22:22-17-16-11:↑←↑"],"cleared":[[22,17,16,11]]},"seen":["5x5-open:0:0-5-6-1:↓→↑","5x5-open:22:22-17-16-11:↑←↑"],"observation":["egg-obs-07"]}
+remote ahead before ordinary refresh: 2
+network 1796613049243 GET /functions/v1/family/game/play-state
+account write 1796613049249 2 false false egg 2 observation 1
+network 1796613049289 GET /functions/v1/family/game/play-state
+network 1796613050799 GET /play/offline-worker.js
+family worker 1796613050814 installing
+network 1796613050820 GET /play/media/constellations/credits.html
+family worker 1796613054641 installed
+family worker 1796613054648 activating
+family worker 1796613055662 activated
+controller and candidate cache observed 1796613055707 {"controller":"http://127.0.0.1:65389/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:65389/","star-garden-private-shell:bba357aa80464fbf35ae9249042be15d097c1743dfbfbb3fd7b959a87f67fe1c"]}
+network 1796613055749 GET /functions/v1/family/game/play-state
+network 1796613055759 GET /functions/v1/family/game/play-state
+network 1796613055792 GET /functions/v1/family/game/play-state
+network 1796613055799 GET /functions/v1/family/game/play-state
+upgrade retention readback 1796613056457 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":0,"repeats":0,"seed":false,"pending":false,"inFlight":true,"loginRequests":1},"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796526649000,"presented":["5x5-open:22:22-17-16-11:↑←↑"],"cleared":[[22,17,16,11]]},"seen":["5x5-open:0:0-5-6-1:↓→↑","5x5-open:22:22-17-16-11:↑←↑"],"observation":["egg-obs-07"]},"controller":"http://127.0.0.1:65389/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:65389/","star-garden-private-shell:bba357aa80464fbf35ae9249042be15d097c1743dfbfbb3fd7b959a87f67fe1c"]}
+BLOCKED: direct /play/ with a newer server revision loses unarchived local stars

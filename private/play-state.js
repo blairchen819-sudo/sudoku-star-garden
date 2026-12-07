@@ -2,15 +2,16 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { exportPlaySave, readFamily } from '../dist/family.js';
 import { preloadLibraries } from '../dist/library.js';
+import { parseSeenSignature } from '../dist/library/egg-routes.js';
 import { LEVELS } from '../dist/puzzles.js';
 import { puzzleForRound } from '../dist/progress.js';
 import { DINO_DAILY_COMPLETE_ROUNDS, DINO_ROUND_POINTS } from '../dist/dino.js';
 import { setGift, setGiftActive, monthKey, weekKey, monthlyProgress, redemptionOffer, redeemGift } from '../dist/rewards.js';
 import { recomputeInsectLevels, shanghaiDayEnd } from '../dist/games-common.js';
+import { dayMs, games, id, isUtc, requireThat, shape, shanghaiDate } from './events.js';
 
 const LEGACY_INSECT_BANK = 'insect-1';
 const LEGACY_INSECT_POINTS = 10;
-import { games, id, isUtc, requireThat, shape, shanghaiDate } from './events.js';
 import { flow } from './sql-flow.js';
 
 if ((await preloadLibraries()).some(result => result.status === 'rejected')) throw new Error('Cannot load play save catalogs');
@@ -58,6 +59,117 @@ function appended(previous, next, key, identity) {
 
 const redemptionKey = entry => entry.id || [entry.giftId, entry.at, entry.cost].join(':');
 
+function mergeEggOntoPrior(prior, incoming) {
+  const priorCompletions = new Map(ledger(prior.rewards, 'completions').map(entry => [entry.roundId, entry]));
+  const priorRedemptions = new Map(ledger(prior.rewards, 'redemptions').map(entry => [redemptionKey(entry), entry]));
+  const newEggCompletions = [];
+  for (const entry of ledger(incoming.rewards, 'completions')) {
+    if (entry.source !== 'egg-delivery') {
+      if (!equal(priorCompletions.get(entry.roundId), entry)) return null;
+      continue;
+    }
+    if (priorCompletions.has(entry.roundId)) {
+      requireThat(equal(priorCompletions.get(entry.roundId), entry), 'ledger_history_changed', 409);
+    } else {
+      newEggCompletions.push(entry);
+    }
+  }
+  for (const entry of ledger(incoming.rewards, 'redemptions')) {
+    if (!equal(priorRedemptions.get(redemptionKey(entry)), entry)) return null;
+  }
+  const priorRounds = new Map(prior.protection.rounds.map(row => [row.round_id, row]));
+  for (const [level, board] of Object.entries(incoming.rounds ?? {})) {
+    if (!board) continue;
+    const priorBoard = prior.rounds?.[level];
+    if (priorBoard?.id === board.id) {
+      if (!equal(board, priorBoard)) return null;
+    } else if (!priorRounds.has(board.id)) {
+      const clues = puzzleForRound(level, board)?.clues;
+      const untouched = clues && !board.completed && board.marks.every(mark => !mark) &&
+        board.values.every((value, idx) => !value || (value === clues[idx] && Boolean(clues[idx])));
+      if (!untouched) return null;
+    }
+  }
+  for (const [key, draw] of Object.entries(incoming.dino?.album?.draws ?? {})) {
+    if (!equal(prior.dino?.album?.draws?.[key], draw)) return null;
+  }
+  if (incoming.dino?.run) {
+    const sameRun = equal(incoming.dino.run, prior.dino?.run);
+    const finishedOnPrior = Boolean(priorRounds.get(incoming.dino.run.id)?.end_reason);
+    if (!sameRun && !finishedOnPrior) return null;
+  }
+  for (const row of incoming.protection.rounds) {
+    if (row.game === 'egg-delivery') continue;
+    const prev = priorRounds.get(row.round_id);
+    if (!prev) return null;
+    if (row.end_reason && prev.end_reason !== row.end_reason) return null;
+    if (row.snapshot && prev.snapshot && !equal(row.snapshot, prev.snapshot) && !prev.end_reason) return null;
+  }
+
+  const incomingEggRounds = incoming.protection.rounds.filter(row => row.game === 'egg-delivery' && row.mode !== 'observation');
+  const settledId = incoming.egg?.last?.roundId ?? null;
+  const snapSettled = settledId ? incomingEggRounds.find(row => row.round_id === settledId && row.end_reason) : null;
+  const prevSettled = settledId ? priorRounds.get(settledId) : null;
+  if (snapSettled && prevSettled?.end_reason) {
+    requireThat(prevSettled.end_reason === snapSettled.end_reason &&
+      equal(prevSettled.summary, snapSettled.summary), 'round_already_ended', 409);
+  }
+  const hasNewSettlement = Boolean(snapSettled && !prevSettled?.end_reason);
+  const activeId = incoming.egg?.daily && !incoming.egg.daily.settled ? incoming.egg.daily.roundId : null;
+  const snapActive = activeId ? incomingEggRounds.find(row => row.round_id === activeId && !row.end_reason) : null;
+  const prevActive = activeId ? priorRounds.get(activeId) : null;
+  const hasNewActive = Boolean(snapActive && !prevActive?.end_reason &&
+    (!prior.egg?.daily || (prior.egg.daily.roundId === activeId && !prior.egg.daily.settled &&
+      !equal(prior.egg.daily, incoming.egg.daily))));
+  if (!hasNewSettlement && !hasNewActive) return null;
+  if (newEggCompletions.length > 1 ||
+      (newEggCompletions.length === 1 && (!hasNewSettlement || newEggCompletions[0].roundId !== settledId))) {
+    return null;
+  }
+  for (const row of incomingEggRounds) {
+    if ((hasNewSettlement && row.round_id === settledId) || (hasNewActive && row.round_id === activeId)) continue;
+    const prev = priorRounds.get(row.round_id);
+    if (!prev || (row.end_reason && prev.end_reason !== row.end_reason)) return null;
+  }
+
+  const merged = structuredClone(prior);
+  merged.egg ??= structuredClone(incoming.egg);
+  merged.egg.taught = Boolean(prior.egg?.taught || incoming.egg?.taught);
+  merged.egg.seen ??= {};
+  for (const [len, list] of Object.entries(incoming.egg?.seen ?? {})) {
+    merged.egg.seen[len] = [...new Set([...(merged.egg.seen[len] ?? []), ...list])];
+  }
+  const upsertRound = nextRow => {
+    const idx = merged.protection.rounds.findIndex(row => row.round_id === nextRow.round_id);
+    if (idx >= 0) merged.protection.rounds[idx] = structuredClone(nextRow);
+    else merged.protection.rounds.push(structuredClone(nextRow));
+  };
+  if (hasNewSettlement) {
+    upsertRound(snapSettled);
+    if (merged.egg.daily?.roundId === settledId) {
+      merged.egg.daily = incoming.egg.daily?.roundId === settledId ? structuredClone(incoming.egg.daily) : null;
+    }
+    requireThat(merged.egg.last?.day !== incoming.egg.last.day || merged.egg.last?.roundId === settledId, 'daily_limit', 409);
+    if (!merged.egg.last || incoming.egg.last.day > merged.egg.last.day) {
+      merged.egg.last = structuredClone(incoming.egg.last);
+    }
+    if (newEggCompletions.length === 1) {
+      const entry = structuredClone(newEggCompletions[0]);
+      const month = monthKey(entry.at);
+      merged.rewards.months[month] ??= { completions: [], redemptions: [] };
+      merged.rewards.months[month].completions.push(entry);
+    }
+  }
+  if (hasNewActive) {
+    upsertRound(snapActive);
+    merged.egg.daily = structuredClone(incoming.egg.daily);
+  }
+  return {
+    snapshot: merged,
+    settledLast: hasNewSettlement ? structuredClone(incoming.egg.last) : null,
+  };
+}
+
 export function playState({ get, run, clock, limits, profileFor, setLimit, commitSudoku }) {
   function rowFor(profile) {
     return get('SELECT revision, snapshot, import_hash FROM play_state WHERE profile_id = ?', profile);
@@ -77,7 +189,7 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       snapshot: value => Boolean(value && typeof value === 'object'),
     });
     requireThat(Object.keys(body).length === 3);
-    const snapshot = project(body.snapshot, false);
+    let snapshot = project(body.snapshot, false);
     const signature = hash(body);
     const receipt = yield get('SELECT request_hash, revision FROM play_operations WHERE profile_id = ? AND operation_id = ?',
       profile, body.operation_id);
@@ -89,10 +201,17 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     const revision = row?.revision ?? 0;
     const prior = row ? JSON.parse(row.snapshot) : blank();
     snapshot.protection.settings = prior.protection.settings;
+    let rebasedEggLast = null;
     if (body.revision !== revision) {
-      requireThat(equal(prior, snapshot), 'save_conflict', 409);
-      yield run('INSERT INTO play_operations VALUES (?, ?, ?, ?)', profile, body.operation_id, signature, revision);
-      return { revision, duplicate: true };
+      if (equal(prior, snapshot)) {
+        yield run('INSERT INTO play_operations VALUES (?, ?, ?, ?)', profile, body.operation_id, signature, revision);
+        return { revision, duplicate: true };
+      }
+      requireThat(body.revision < revision, 'save_conflict', 409);
+      const merged = mergeEggOntoPrior(prior, snapshot);
+      requireThat(merged, 'save_conflict', 409);
+      snapshot = merged.snapshot;
+      rebasedEggLast = merged.settledLast;
     }
     requireThat(equal(prior.rewards.gifts, snapshot.rewards.gifts) &&
       equal(prior.dino.settings, snapshot.dino.settings), 'parent_settings_required', 403);
@@ -120,6 +239,67 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     requireThat([...priorRounds.keys()].every(id => nextRounds.has(id)), 'round_history_changed', 409);
     if (snapshot.dino.run) requireThat(nextRounds.get(snapshot.dino.run.id)?.game === 'dino-ten', 'unreserved_play_round', 409);
 
+    const priorEgg = prior.egg ?? null;
+    const nextEgg = snapshot.egg ?? null;
+    if (priorEgg) {
+      requireThat(nextEgg && (!priorEgg.taught || nextEgg.taught), 'round_history_changed', 409);
+      for (const [len, list] of Object.entries(priorEgg.seen ?? {})) {
+        const nextSet = new Set(nextEgg.seen?.[len] ?? []);
+        requireThat(list.every(sig => nextSet.has(sig)), 'round_history_changed', 409);
+      }
+      if (priorEgg.last) {
+        requireThat(nextEgg.last && nextEgg.last.day >= priorEgg.last.day, 'ledger_history_changed', 409);
+        if (nextEgg.last.day === priorEgg.last.day) {
+          requireThat(equal(priorEgg.last, nextEgg.last), 'ledger_history_changed', 409);
+        }
+      }
+      if (priorEgg.daily && nextEgg.daily && priorEgg.daily.roundId === nextEgg.daily.roundId) {
+        requireThat(nextEgg.daily.day === priorEgg.daily.day &&
+          nextEgg.daily.bestPassed >= priorEgg.daily.bestPassed &&
+          (priorEgg.daily.presented ?? []).every((sig, idx) => nextEgg.daily.presented?.[idx] === sig) &&
+          (priorEgg.daily.cleared ?? []).every((walk, idx) => equal(walk, nextEgg.daily.cleared?.[idx])) &&
+          (!priorEgg.daily.settled || (nextEgg.daily.settled && nextEgg.daily.outcomePoints === priorEgg.daily.outcomePoints)),
+        'round_history_changed', 409);
+      }
+    }
+    const checkedLast = rebasedEggLast ?? (nextEgg?.last && !equal(priorEgg?.last, nextEgg.last) ? nextEgg.last : null);
+    if (checkedLast) {
+      const lastRound = nextRounds.get(checkedLast.roundId);
+      const count = checkedLast.bestPassed === 0 ? 0 : checkedLast.bestPassed - 2;
+      requireThat(lastRound?.game === 'egg-delivery' && lastRound.mode !== 'observation' &&
+        lastRound.started_shanghai_date === checkedLast.day &&
+        Array.isArray(checkedLast.presented) && checkedLast.presented.length >= count && checkedLast.presented.length <= count + 1 &&
+        Array.isArray(checkedLast.cleared) && checkedLast.cleared.length === count &&
+        checkedLast.cleared.every((walk, idx) => equal(walk, parseSeenSignature(checkedLast.presented?.[idx])?.cells)),
+      'invalid_settlement', 409);
+      const priorDaily = priorEgg?.daily?.roundId === checkedLast.roundId ? priorEgg.daily.presented ?? [] : [];
+      checkedLast.presented.forEach((sig, index) => {
+        const key = String(index + 3);
+        requireThat(nextEgg.seen?.[key]?.includes(sig) &&
+          (!priorEgg?.seen?.[key]?.includes(sig) || priorDaily[index] === sig), 'invalid_settlement', 409);
+      });
+      if (priorEgg?.daily?.roundId === checkedLast.roundId) {
+        requireThat(priorDaily.every((sig, idx) => checkedLast.presented[idx] === sig) &&
+          (priorEgg.daily.cleared ?? []).every((walk, idx) => equal(walk, checkedLast.cleared[idx])),
+        'round_history_changed', 409);
+      }
+    }
+    if (nextEgg?.daily && !nextEgg.daily.settled) {
+      const dailyRound = nextRounds.get(nextEgg.daily.roundId);
+      requireThat(dailyRound?.game === 'egg-delivery' && dailyRound.mode !== 'observation' &&
+        !dailyRound.imported_play && dailyRound.started_shanghai_date === nextEgg.daily.day, 'unreserved_play_round', 409);
+      const priorDaily = priorEgg?.daily?.roundId === nextEgg.daily.roundId ? priorEgg.daily.presented ?? [] : [];
+      nextEgg.daily.presented.forEach((sig, index) => {
+        const key = String(index + 3);
+        requireThat(nextEgg.seen?.[key]?.includes(sig) &&
+          (!priorEgg?.seen?.[key]?.includes(sig) || priorDaily[index] === sig), 'invalid_settlement', 409);
+      });
+      const clearedCount = nextEgg.daily.bestPassed === 0 ? 0 : nextEgg.daily.bestPassed - 2;
+      requireThat(Array.isArray(nextEgg.daily.cleared) && nextEgg.daily.cleared.length === clearedCount &&
+        nextEgg.daily.cleared.every((walk, idx) => equal(walk, parseSeenSignature(nextEgg.daily.presented[idx])?.cells)),
+      'invalid_settlement', 409);
+    }
+
     const earned = appended(prior.rewards, snapshot.rewards, 'completions', entry => entry.roundId);
     const spent = appended(prior.rewards, snapshot.rewards, 'redemptions', redemptionKey);
     const beforeAlbum = prior.dino.album;
@@ -146,6 +326,15 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     }
     requireThat(equal(afterAlbum.counts, counted), 'album_history_changed', 409);
     let sudokuPoints = 0;
+    const settledEggDays = new Set([
+      ...prior.protection.rounds
+        .filter(row => row.game === 'egg-delivery' && row.mode !== 'observation' &&
+          row.end_reason === 'completed' && row.started_shanghai_date)
+        .map(row => row.started_shanghai_date),
+      ...ledger(prior.rewards, 'completions')
+        .filter(entry => entry.source === 'egg-delivery')
+        .map(entry => shanghaiDate(new Date(entry.at).toISOString())),
+    ]);
     for (const entry of earned) {
       const round = nextRounds.get(entry.roundId);
       const { game } = round ?? {};
@@ -156,6 +345,58 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       }
       const acceptance = clock();
       const quota = yield limits(profile);
+      if (game === 'egg-delivery') {
+        const legacyEgg = priorRounds.has(entry.roundId) && round.plan?.bank_version === 'egg-1';
+        if (legacyEgg) {
+          requireThat(!quota.games[game].paused, 'game_paused', 409);
+          requireThat(monthKey(entry.at) === monthKey(acceptance) && entry.at <= acceptance + 5000 &&
+            (!round.deadline || acceptance <= round.deadline), 'settlement_expired', 409);
+          requireThat(entry.source === game && entry.points === 10 && round.summary?.points === 10, 'invalid_settlement', 409);
+        } else {
+          const trusted = yield get('SELECT * FROM play_rounds WHERE profile_id = ? AND round_id = ?', profile, onlineRoundId(entry.roundId));
+          const acceptanceDay = shanghaiDate(new Date(acceptance).toISOString());
+          // A challenge settled offline is booked on its trusted start day when
+          // the device returns within the offline queue window.
+          const late = Boolean(trusted) && acceptanceDay > trusted.day;
+          if (!late) requireThat(!quota.games[game].paused, 'game_paused', 409);
+          requireThat(trusted && !round.imported_play && round.mode !== 'observation' &&
+            !priorRounds.get(entry.roundId)?.end_reason, 'invalid_settlement', 409);
+          requireThat(entry.at <= acceptance + 5000 &&
+            (!trusted.started_at_utc || entry.at >= Date.parse(trusted.started_at_utc) - 1000) &&
+            shanghaiDate(new Date(entry.at).toISOString()) === trusted.day &&
+            acceptance < Date.parse(trusted.day + 'T00:00:00+08:00') + 8 * dayMs, 'settlement_expired', 409);
+          const eggLast = rebasedEggLast?.roundId === entry.roundId ? rebasedEggLast : snapshot.egg?.last;
+          const best = eggLast?.bestPassed;
+          requireThat(entry.source === game && eggLast?.roundId === entry.roundId && eggLast.day === trusted.day &&
+            Number.isInteger(best) && best >= 3 && entry.points === best && eggLast.points === best &&
+            round.summary?.points === best && round.summary?.bestPassed === best &&
+            Array.isArray(eggLast.passedLengths) && eggLast.passedLengths.length === best - 2 &&
+            eggLast.passedLengths.every((len, idx) => len === idx + 3), 'invalid_settlement', 409);
+          // Each passed level is bound to a route first shown in this challenge
+          // and its recorded full cell walk.
+          const presented = eggLast.presented;
+          const cleared = eggLast.cleared;
+          requireThat(Array.isArray(presented) && presented.length >= best - 2 && presented.length <= best - 1 &&
+            Array.isArray(cleared) && cleared.length === best - 2, 'invalid_settlement', 409);
+          const priorDaily = priorEgg?.daily?.roundId === entry.roundId ? priorEgg.daily.presented ?? [] : [];
+          presented.forEach((sig, index) => {
+            const key = String(index + 3);
+            requireThat(snapshot.egg.seen?.[key]?.includes(sig) &&
+              (!priorEgg?.seen?.[key]?.includes(sig) || priorDaily[index] === sig), 'invalid_settlement', 409);
+            if (index < cleared.length) {
+              requireThat(equal(cleared[index], parseSeenSignature(sig)?.cells), 'invalid_settlement', 409);
+            }
+          });
+          if (priorEgg?.daily?.roundId === entry.roundId) {
+            requireThat(priorDaily.every((sig, idx) => presented[idx] === sig) &&
+              (priorEgg.daily.cleared ?? []).every((walk, idx) => equal(walk, cleared[idx])),
+              'round_history_changed', 409);
+          }
+          requireThat(!settledEggDays.has(trusted.day), 'daily_limit', 409);
+          settledEggDays.add(trusted.day);
+        }
+        continue;
+      }
       if (game === 'insect-light' && (round.end_reason === 'timeout' || round.end_reason === 'parent_pause')) {
         if (round.end_reason === 'parent_pause') {
           const before = priorRounds.get(entry.roundId)?.plan;

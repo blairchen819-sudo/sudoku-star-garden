@@ -1,0 +1,14 @@
+(node:79664) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796613119940 1 true false egg 2 observation 1
+v22 family controller and caches: {"controller":"http://127.0.0.1:51219/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:51219/","star-garden-private-shell:f19800f57242779c1ce5892b7fc5168a68741f033e842817d8a5799d2a06e4c1"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:51219/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:51219/","star-garden-private-shell:f19800f57242779c1ce5892b7fc5168a68741f033e842817d8a5799d2a06e4c1"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796526732489,"presented":["5x5-open:10:10-11-12-17:→→↓"],"cleared":[[10,11,12,17]]},"seen":["5x5-open:6:6-7-12-11:→↓←","5x5-open:10:10-11-12-17:→→↓"],"observation":["egg-obs-07"]}
+remote ahead before ordinary refresh: 2
+network 1796613120424 GET /functions/v1/family/game/play-state
+account write 1796613120426 2 false false egg 2 observation 1
+network 1796613120432 GET /functions/v1/family/game/play-state
+network 1796613120451 GET /functions/v1/family/game/play-state
+v22-only refresh 1796613120459 {"oldStarsRetained":false,"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796526732489,"presented":["5x5-open:10:10-11-12-17:→→↓"],"cleared":[[10,11,12,17]]},"seen":["5x5-open:6:6-7-12-11:→↓←","5x5-open:10:10-11-12-17:→→↓"],"observation":["egg-obs-07"]},"v22FamilyOnly":true,"controller":"http://127.0.0.1:51219/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:51219/","star-garden-private-shell:f19800f57242779c1ce5892b7fc5168a68741f033e842817d8a5799d2a06e4c1"]}

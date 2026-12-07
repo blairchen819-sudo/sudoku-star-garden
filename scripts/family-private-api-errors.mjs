@@ -7,7 +7,7 @@ import playwright from 'playwright';
 import { exportPlaySave, readFamily } from '../dist/play/family.js';
 
 const engine = process.argv[2] ?? 'webkit';
-const base = '22456caa6f9c716a9c6bed8a24d8c24c53e0fec5';
+const base = 'c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2';
 const dist = new URL('../dist/', import.meta.url);
 const archived = new Map(['client.js', 'account-sync.js', 'events.js'].map(file => [file,
   execFileSync('git', ['show', base + ':dist/' + file], { cwd: new URL('../', import.meta.url) })]));
@@ -67,8 +67,8 @@ const server = createServer(async (request, response) => {
     return response.writeHead(status, { 'Content-Type': type }).end(raw);
   }
   if (!/^\/[\w./-]+\.js$/.test(path) || path.includes('..')) return response.writeHead(404).end();
-  const useArchive = path.startsWith('/v21/');
-  const file = path.slice(useArchive ? '/v21/'.length : 1);
+  const useArchive = path.startsWith('/v22/');
+  const file = path.slice(useArchive ? '/v22/'.length : 1);
   try {
     const source = useArchive ? archived.get(file) : await readFile(new URL(file, dist));
     if (!source) return response.writeHead(404).end();
@@ -123,7 +123,7 @@ try {
     return { errors, conflicts };
   }, { names: Object.keys(faults), prefix, authority });
 
-  const before = await compare('/v21');
+  const before = await compare('/v22');
   const after = await compare('');
   for (const [name, actual] of Object.entries(after.errors)) {
     const { apiCode, ...shape } = actual;
@@ -144,7 +144,7 @@ try {
       assert.equal(shape.typed, true);
       assert.equal(shape.status, status);
     }
-    console.log(engine, name, 'matches v21', JSON.stringify(actual));
+    console.log(engine, name, 'matches v22', JSON.stringify(actual));
   }
   assert.equal(after.errors.slowWithoutReason.message, 'http_error');
   assert.deepEqual(after.errors.directLoginNull, after.errors.directLogin);

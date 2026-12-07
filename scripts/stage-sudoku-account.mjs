@@ -1,7 +1,13 @@
+const indent = (text, by) => text.split('\n').map(line => line ? by + line : line).join('\n');
+
 export function accountTransform(file, source, edit) {
   edit((before, after) => {
-    if (source.split(before).length !== 2) throw new Error('Review the account patch against ' + file + ': ' + before);
-    source = source.replace(before, () => after);
+    // A patch also applies when the whole block moved one nesting level deeper.
+    const exact = source.split(before).length;
+    const [from, to] = exact === 2 ? [before, after]
+      : exact === 1 && source.split(indent(before, '  ')).length === 2 ? [indent(before, '  '), indent(after, '  ')] : [];
+    if (!from) throw new Error('Review the account patch against ' + file + ': ' + before);
+    source = source.replace(from, () => to);
   });
   return source;
 }
@@ -12,10 +18,13 @@ export function stageAccountSudoku(source) {
   const v14 = source.includes('function startPrivateSudoku(roundId)');
   // Per-question Dino rounds need two distinct combinations before the next question.
   const twoCombinations = source.includes('const answered = run?.questions[prior?.questions.length - 1];');
-  return accountTransform('game.js', source, replace => patchGame(replace, v14, twoCombinations));
+  return accountTransform('game.js', source, replace => patchGame(replace, v14, twoCombinations, source));
 }
 
-function patchGame(replace, v14, twoCombinations) {
+function patchGame(replace, v14, twoCombinations, source) {
+  // Star-card board actions may return a pending draw and restore the selected cell after it.
+  const restoresSelection = source.includes('if (result?.then) return result.then(restoreSelection);');
+  const undoMove = source.includes("  return applyMove(true, '已撤销刚才的操作。', 'undo');") ? 'return applyMove' : 'applyMove';
   replace('function allowSudoku(round) {', `let sudokuView = 0;
 let openingSudoku = false;
 window.addEventListener('hashchange', () => { sudokuView++; });
@@ -24,16 +33,18 @@ window.addEventListener('pagehide', () => { sudokuView++; });
 function writeFirstAccountMove(action) {
   const previous = game;
   const saved = rawSave;
+  let result;
   game = structuredClone(game);
   if (allowSudoku(activeRound(), true)) {
     openingSudoku = true;
-    try { action(); }
+    try { result = action(); }
     finally { openingSudoku = false; }
   }
   if (rawSave === saved) {
     game = previous;
     render();
   }
+  return result;
 }
 
 function allowSudoku(round, deferSave = false) {`);
@@ -45,7 +56,20 @@ function allowSudoku(round, deferSave = false) {`);
       '    if (error || privateGame.atomicSudoku) return error;\n    await write(() => {');
     replace('  const index = selected;\n  const apply = () => write(() => {',
       '  const index = selected;\n  const view = sudokuView;\n  const apply = () => write(() => {\n    if (privateGame?.atomicSudoku && (view !== sudokuView || location.hash !== "#sudoku")) return;');
-    replace(`    if (canAct() && (sudokuReservation(roundId) || allowSudoku(activeRound()))) {
+    if (restoresSelection) {
+      replace(`    if (canAct() && (sudokuReservation(roundId) || allowSudoku(activeRound()))) {
+      syncSudokuAccess();
+      const result = action();
+      if (result?.then) return result.then(restoreSelection);
+    }`, `    if (canAct()) {
+      const result = sudokuReservation(roundId) ? action()
+        : privateGame?.atomicSudoku ? writeFirstAccountMove(action)
+        : allowSudoku(activeRound()) ? action() : undefined;
+      syncSudokuAccess();
+      if (result?.then) return result.then(restoreSelection);
+    }`);
+    } else {
+      replace(`    if (canAct() && (sudokuReservation(roundId) || allowSudoku(activeRound()))) {
       syncSudokuAccess();
       action();
     }`, `    if (canAct()) {
@@ -54,6 +78,7 @@ function allowSudoku(round, deferSave = false) {`);
       else if (allowSudoku(activeRound())) action();
       syncSudokuAccess();
     }`);
+    }
   } else {
     replace('function syncSudokuStart() {', 'let sudokuPreview;\nfunction syncSudokuStart() {');
     replace('const waiting = ready && !round.award && !sudokuReservation(round.id);',
@@ -110,14 +135,14 @@ const dinoClock = collecting ? activeClock(() => evidenceEligible('dino-ten', '#
   replace(`  const index = undoEdit(activeRound());
   if (index === null) return;
   selected = index;
-  applyMove(true, '已撤销刚才的操作。', 'undo');`, `  const round = activeRound();
+  ${undoMove}(true, '已撤销刚才的操作。', 'undo');`, `  const round = activeRound();
   const undoBefore = [...round.undo];
   const previousUndo = undoBefore.length;
   const index = undoEdit(round);
   if (index === null) return;
   const changedCells = undoBefore.slice(round.undo.length).reverse().map(entry => entry.index);
   selected = index;
-  applyMove(true, '已撤销刚才的操作。', 'undo', changedCells, { previousUndo });`);
+  ${undoMove}(true, '已撤销刚才的操作。', 'undo', changedCells, { previousUndo });`);
   replace("  say(wrong ? '带下划线的格子需要再看看。' : '目前填的都对，继续填空格吧！');",
     "  say(wrong ? '带下划线的格子需要再看看。' : '目前填的都对，继续填空格吧！');\n  sudokuTrace?.check(round, wrong);");
   replace(`    if (replace(game, level)) {
@@ -246,6 +271,15 @@ export function stageAccountPlay(file, source) {
     if (privateGame?.account && privateGame.collecting) active.clock = activeClock(() =>
       location.hash === '#' + game && !privateGame.offline() && !privateGame.quota(game).paused &&
       !gameSetting(getFamily(), game).paused);`);
+    if (source.includes('onObservationEvent: event => event')) {
+      // Device grants exist only with consent; account grants carry it in collecting.
+      replace('  const eggMemory = setupEggMemory({', `  const eggClock = privateGame && (!privateGame.account || privateGame.collecting) ? activeClock(() =>
+    location.hash === '#egg-delivery' && !privateGame.offline() && !privateGame.quota('egg-delivery').paused &&
+    !gameSetting(getFamily(), 'egg-delivery').paused && !eggMemory?.isObservationPaused?.()) : null;
+  const eggMemory = setupEggMemory({`);
+      replace('onObservationEvent: event => event,',
+        'onObservationEvent: event => (eggClock ? timeRendererEvent(eggClock, event) : event),');
+    }
   });
   return source;
 }

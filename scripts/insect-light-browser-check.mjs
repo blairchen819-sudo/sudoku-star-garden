@@ -427,7 +427,7 @@ async function runPublicMatrix(engine) {
     await legacyPage.locator('#star-album-close').click();
     for (const [route, sel] of [
       ['#dino', '#dino-two'],
-      ['#egg-delivery', '#new-game-options button'],
+      ['#egg-delivery', '#egg-primary'],
       ['#number-detective', '#new-game-options button'],
     ]) {
       await legacyPage.locator('#choose-lobby').click();

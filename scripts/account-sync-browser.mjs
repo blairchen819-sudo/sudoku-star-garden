@@ -304,12 +304,20 @@ try {
     await page.locator('#dino-submit').click();
     await back(page);
     await open(page, 'egg-delivery');
-    await start(page);
-    await play(page).getByRole('button', { name: '↑ 向上' }).waitFor();
-    const egg = (await state(page)).protection.rounds.findLast(row => row.game === 'egg-delivery');
-    const direction = { up: '↑ 向上', right: '→ 向右', down: '↓ 向下', left: '← 向左' };
-    for (const step of egg.plan.route.steps) await button(page, direction[step]).click();
-    await waitSave(page, 'egg-delivery', 'end');
+    await page.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await page.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await page.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    // The family server clock runs in real time, so wait out the 6-second preview.
+    await page.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk', null, { timeout: 15000 });
+    // A first-level miss settles today's challenge at 0 points.
+    const route = (await state(page)).egg.daily.route;
+    const miss = [route[0] + 1, route[0] - 1, route[0] + 5, route[0] - 5].find(cell => cell >= 0 && cell < 25 &&
+      Math.abs(cell % 5 - route[0] % 5) + Math.abs(Math.floor(cell / 5) - Math.floor(route[0] / 5)) === 1 && cell !== route[1]);
+    for (let step = 0; step < 3; step++) {
+      await page.locator(`#egg-board .tile[data-cell="${step % 2 ? route[0] : miss}"]`).click();
+    }
+    await page.waitForFunction(() => JSON.parse(syntheticGame.storage.getItem()).protection.rounds
+      .findLast(row => row.game === 'egg-delivery')?.end_reason === 'failed');
     assert.ok(await sync(page));
     await back(page);
     await open(page, 'insect-light');
