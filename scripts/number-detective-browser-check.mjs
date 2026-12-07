@@ -1107,26 +1107,54 @@ async function edgeSettlementChecks(browser, engine) {
     await stalePage.locator('#game-login [name=password]').fill('Synthetic-Play-Pass-1!');
     await stalePage.locator('#game-login button').click();
     await stalePage.locator('#private-status').getByText('家庭档案已同步 · 行为采集关闭').waitFor();
-    await waitPhase(stalePage, 'ready'); // stalePage picked up Round 3 at Level 2 ready (2 pts)
-    await follow(stalePage);
-    await stalePage.evaluate(() => syntheticGame.sync());
+    await waitPhase(stalePage, 'ready'); // stalePage took Round 3 over at Level 2 ready (2 pts)
+    const takenOver = store.accountRead(store.auth(store.accountSession(parentAuth, profile.id).token, 'game')).revision;
 
-    // Active tab finishes Round 3 first (2 pts).
-    await stalePage.clock.runFor(500);
-    await follow(stalePage);
-    await tap(stalePage, '结束本局');
-    await stalePage.locator('dialog.detective-sheet').getByRole('button', { name: '结束并结算' }).tap();
-    await waitPhase(stalePage, 'done');
-    await stalePage.evaluate(() => syntheticGame.sync());
-
-    // Earlier tab (still holding Round 3 open before settlement) also tries to finish the same Round 3 ->
-    // conflicts cleanly, adopts authoritative settled save, Round 3 credited ONCE.
-    await reopened.clock.runFor(1_000);
+    // The earlier tab finishes Round 3 first from its older copy: refused, and it does not take the round back.
+    const refusedSettlements = [];
+    reopened.on('request', request => {
+      if (request.method() === 'PUT' && request.url().endsWith('/game/play-state') &&
+          request.postDataJSON()?.snapshot?.protection?.rounds?.some(row => row.round_id === round3Id && row.end_reason)) {
+        refusedSettlements.push({ token: request.headers()['x-sudoku-game-grant'], body: request.postDataJSON() });
+      }
+    });
+    const beforeEarlier = statuses.length;
+    await reopened.clock.runFor(500);
     await follow(reopened);
     await tap(reopened, '结束本局');
     await reopened.locator('dialog.detective-sheet').getByRole('button', { name: '结束并结算' }).tap();
     await waitPhase(reopened, 'done');
     await reopened.evaluate(() => syntheticGame.sync());
+    assert.deepEqual(statuses.slice(beforeEarlier).filter(item => item.method === 'PUT').map(item => item.status), [409]);
+    assert.match(await reopened.locator('#private-status').textContent(), /其他设备或家长先更新/);
+    serverState = store.accountRead(store.auth(store.accountSession(parentAuth, profile.id).token, 'game'));
+    assert.equal(serverState.revision, takenOver, 'the refused tab does not write the round back to itself');
+    assert.equal(detectiveRounds(serverState.snapshot).at(-1).end_reason ?? null, null);
+
+    // The tab that took over finishes Round 3 (2 pts), credited once.
+    await stalePage.clock.runFor(1_000);
+    await follow(stalePage);
+    await tap(stalePage, '结束本局');
+    await stalePage.locator('dialog.detective-sheet').getByRole('button', { name: '结束并结算' }).tap();
+    await waitPhase(stalePage, 'done');
+    await stalePage.evaluate(() => syntheticGame.sync());
+    serverState = store.accountRead(store.auth(store.accountSession(parentAuth, profile.id).token, 'game'));
+    assert.deepEqual(completions(serverState.snapshot).map(entry => [entry.roundId, entry.points]),
+      [['sudoku:history', 900], [round1Id, 20], [round2Id, 2], [round3Id, 2]]);
+
+    // Replaying the refused settlement after Round 3 settled does not credit it again.
+    assert.equal(refusedSettlements.length, 1);
+    const lateRetry = await ctx.request.fetch(edgeOrigin + '/functions/v1/family/game/play-state', {
+      method: 'PUT',
+      headers: {
+        apikey: 'sb_publishable_synthetic_edge',
+        'content-type': 'application/json',
+        origin: siteOrigin,
+        'x-sudoku-game-grant': refusedSettlements[0].token,
+      },
+      data: { ...refusedSettlements[0].body, operation_id: 'late-retry-' + engine },
+    });
+    assert.equal(lateRetry.status(), 409);
     serverState = store.accountRead(store.auth(store.accountSession(parentAuth, profile.id).token, 'game'));
     assert.deepEqual(completions(serverState.snapshot).map(entry => [entry.roundId, entry.points]),
       [['sudoku:history', 900], [round1Id, 20], [round2Id, 2], [round3Id, 2]]);

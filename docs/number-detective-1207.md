@@ -30,7 +30,7 @@
 
 客户端把每次比较的结果追加记录在 `round.trays.attempts`（关号、两盘数量、所选一侧、加分时填的两个数）。服务器用 `recomputeTrays` 从这些记录重算分数，不采信客户端申报的分数。记录只能追加，不能改写。暂停期间存档不能让这一局的可得分（已存记录加上待选加分那一关）超过暂停前，暂停结算以暂停前已保存的记录为上限。同一局只入账一次，重送同一操作或第二台设备重送都不会重复记分。逐次作答仍由客户端申报，服务器只核验它与关卡规则、分数和最短用时一致。最短用时按每次比较 0.5 秒计，不按完整看图时间计：看图时切走或刷新会提前盖盘，这时的作答也要能结算。到期结算允许设备时钟比服务器快 5 秒以内，与其他结算的时间容差相同。
 
-家庭端 `account-sync.js` 在上一笔 `pending` 已在服务器提交但因刷新或网络中断丢失响应、刷新后重试收到 `{ duplicate: true }` 时，会先把本地 `revision` 推进到已确认版本并更新 `base`，再读取远端快照区分「恰好只是本笔操作已提交」（`comparable` 一致时安全将 `revision` 对齐远端并继续发送排队的 `draft` 待结算）与「期间确有其他设备或家长并发修改」（保留已确认旧 `revision` 交由服务端冲突保护处理，绝不盲目覆盖更新的远端快照，也绝不采纳低于已确认版本的旧快照）。在行为采集关闭（`collect: false`）的家庭会话中，若真实冲突回退到尚未结束的远端局，`game-link.js` 的 `attachSaved` 会向服务端复核并清除本页残留的 `ended` 标记，`lobby-host.js` 在 `family-sync` 收到可续玩局时立即接上该局。
+家庭端 `account-sync.js` 只在回执版本恰为冻结 `pending` 版本 + 1 时直接推进本地 `revision` 与 `base`：这表示本笔操作就提交在它所基于的版本上，包括刷新或网络中断丢失响应后重试收到的 `{ duplicate: true }`，排队的 `draft`（如 20 分结算）随后按新版本发送。其余回执（服务器把本笔彩蛋进度合并到其他设备更新之后，或重放得到这样的合并回执）一律保留旧 `revision`，只有远端快照与本笔提交 `comparable` 一致时才对齐远端；否则由服务端原有过期写保护处理排队改动，不会用合并后的版本号覆写其他设备的数独进度或笔记，也不采纳低于本地版本的旧快照。在行为采集关闭（`collect: false`）的家庭会话中，若真实冲突回退到尚未结束的远端局，`game-link.js` 的 `attachSaved` 会向服务端复核并清除本页残留的 `ended` 标记，使该局仍可续玩。另一台设备已接手（`resume_owner`）的托盘局，被接手页的结算会被拒并提示，不会在后台同步时把局抢回；接手的设备照常结算，只入账一次。
 
 ## 发布顺序与换版保档
 
@@ -50,9 +50,9 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元与服务端 | `npm test` | 221 通过，0 失败，7 个 PostgreSQL 用例按原设计跳过（含刷新前 `pending` 已提交重试返回 `duplicate: true` 时保留排队 20 分 `draft`、区分真实并发修改与拒收更旧快照确定性单测） |
+| 单元与服务端 | `npm test` | 223 通过，0 失败，7 个 PostgreSQL 用例按原设计跳过（含刷新前 `pending` 已提交重试返回 `duplicate: true` 时保留排队 20 分 `draft`、区分真实并发修改与拒收更旧快照；另一设备写普通笔记后彩蛋合并回执直接返回或丢失后重放，本机棋盘 `draft` 仍按旧版本提交被拒、笔记保留） |
 | 产物一致性 | `node scripts/stage-play.mjs`、`node scripts/play-manifest.mjs`、`cmp` 核对 `account-sync.js` / `events.js` / `game-link.js` / `portal.js` | 全部一致，`differs: []` |
-| 托盘玩法 + v22 换版 + 生产形态 Edge 结算 | `node scripts/number-detective-browser-check.mjs`（Chromium、WebKit） | 全 14 项通过；新增 `directFamily + publicGame + 采集关闭 + 提交后网络返回延迟` 生产形态实测：第 1 关刷新保 2 分、十关 20/20 立即刷新零 `409` 入账、结算期间离开页面重进不丢待结算、同局重放与双端重结只入账一次 |
+| 托盘玩法 + v22 换版 + 生产形态 Edge 结算 | `node scripts/number-detective-browser-check.mjs`（Chromium、WebKit） | 全 14 项通过；新增 `directFamily + publicGame + 采集关闭 + 提交后网络返回延迟` 生产形态实测：第 1 关刷新保 2 分、十关 20/20 立即刷新零 `409` 入账、结算期间离开页面重进不丢待结算、同局重放只入账一次；第三局被另一标签页接手后，原页先结算被 `409` 拒绝且不回抢，接手页结算 +2 只入账一次，原页被拒请求重放仍为 `409` |
 | 续玩与私库离线 | `node scripts/new-games-resume-browser.mjs`、`node scripts/private-offline-resume-browser.mjs`（Chromium、WebKit） | 全部通过 |
 | 家庭多设备同步 | `node scripts/account-sync-browser.mjs chromium` 与 `webkit` | 两台设备换机续玩、离线事件幂等、回执丢失重放只记一次、两天五款游戏流水全部通过 |
 | Edge 编译检查 | `node scripts/stage-supabase-direct.mjs && deno check --node-modules-dir=none --no-lock supabase/functions/family/index.ts` | 0 错误通过 |

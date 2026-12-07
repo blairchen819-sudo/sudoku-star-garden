@@ -168,21 +168,22 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
         put(record);
       }
       try {
-        const { revision, duplicate } = await request('/game/play-state', 'PUT', record.pending);
+        const { revision } = await request('/game/play-state', 'PUT', record.pending);
         if (stopped) return;
-        const rebased = revision !== record.pending.revision + 1 || duplicate;
         const latest = read();
-        if (rebased) {
-          const confirmed = Math.max(latest.revision, revision);
-          put({ ...latest, revision: confirmed, pending: null, base: record.pending.snapshot });
+        // A receipt one past the frozen revision means this operation itself
+        // committed on that revision, even when it is a replay after a lost response.
+        if (revision === record.pending.revision + 1) {
+          put({ ...latest, revision, pending: null, base: record.pending.snapshot });
+        } else {
+          // Rebased onto another device's save: keep the stale revision so the
+          // server still guards newer local edits, unless they apply to it unchanged.
+          put({ ...latest, pending: null });
           const remote = await request('/game/play-state');
           if (stopped) return;
-          if (remote.revision >= confirmed &&
-              (!hasUpdates(read()) || equalJson(comparable(record.pending.snapshot), comparable(remote.snapshot)))) {
+          if (!hasUpdates(read()) || equalJson(comparable(record.pending.snapshot), comparable(remote.snapshot))) {
             await adopt(remote, undefined, true);
           }
-        } else {
-          put({ ...latest, revision, pending: null, base: record.pending.snapshot });
         }
       } catch (error) {
         if (![400, 409, 413].includes(error.status)) throw error;

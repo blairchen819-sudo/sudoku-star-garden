@@ -455,7 +455,7 @@ test('accountSync distinguishes own committed pending from real concurrent write
 
   // 2. Real concurrent modification boundary:
   //    Device A commits opA (rev 3 -> 4) with lost receipt while queuing draftA; meanwhile parent/other device commits rev 5.
-  //    On reload, opA returns { revision: 4, duplicate: true } while GET returns rev 5 (divergent dino.settings).
+  //    On reload, opA returns { revision: 4, duplicate: true } while GET returns rev 5 (another device's tray round).
   //    Device A must NOT blind-stamp rev 5 onto draftA; it sends draftA at rev 4, hits conflict boundary, and keeps rev 5 intact.
   start(store, dev, 'nd-concurrent');
   advance(5_000);
