@@ -462,7 +462,7 @@ export function setupEggMemory({
     const serverToday = serverCalendarDay(at, family);
     const epochMatch = privateGame?.epoch == null || held.epoch == null || held.epoch === privateGame.epoch;
     const localHeld = Boolean(typeof held.id === 'string' && privateGame?.hasReservation?.(held.id));
-    const targetDay = localHeld ? localToday : serverToday;
+    const targetDay = privateGame?.offline?.() ? localToday : serverToday;
     // An unconfirmed pre-midnight tap whose request reached the server just after
     // midnight still recovers today's single challenge when today's quota is 0.
     const midnightSpan = !localHeld && !held.confirmed && typeof held.day === 'string' &&
@@ -532,9 +532,14 @@ export function setupEggMemory({
         if (currentDailyView(fam, t)) return null;
         const message = !privateGame && startMessage(fam, EGG_GAME, t, 'practice');
         if (message) return message;
-        // The server's booking day wins. A booking on the day that has just
-        // ended here is refused; one on the server's next day is played on it.
-        if (reservedDay && reservedDay < effectiveToday(t, fam)) return '已到新的一天，请重新点开始。';
+        // The server's booking day wins. A booking on a day that has already
+        // ended (locally or on the server) is refused; one on the server's
+        // next day is played on it.
+        const serverDay = privateGame && !privateGame.offline?.() ? serverCalendarDay(t, fam) : null;
+        if (reservedDay && (reservedDay < effectiveToday(t, fam) || (serverDay && reservedDay < serverDay))) {
+          privateGame?.consumeReservation?.(roundId);
+          return '已到新的一天，请重新点开始。';
+        }
         if (reservedDay && reservedDay > shanghaiDate(t)) acknowledgedServerDay = reservedDay;
         const startAt = Number.isFinite(trustedStartAt) ? trustedStartAt : t;
         const targetDay = reservedDay ?? shanghaiDate(startAt);

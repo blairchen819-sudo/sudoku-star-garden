@@ -159,6 +159,8 @@ async function reloadCuttingRequests(page, waitUntil) {
   allowOfflineNetErrors = true;
   try {
     await page.reload({ waitUntil });
+    // WebKit reports the aborted fetch on the turn after reload resolves.
+    await page.waitForTimeout(300);
   } finally {
     allowOfflineNetErrors = allowed;
   }
@@ -181,6 +183,22 @@ async function wrongNeighborOnBoard(page, route) {
     Math.abs((c % 5) - (start % 5)) + Math.abs(Math.floor(c / 5) - Math.floor(start / 5)) === 1 &&
     c !== route[1]);
   return bad;
+}
+
+// The success title is painted in the same turn as the save. A click that
+// lands while that save still holds the action lock is ignored, so retry
+// until the next preview actually opens.
+async function openNextDailyLevel(page, len) {
+  const label = `挑战 ${len} 步`;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await page.locator('#egg-primary', { hasText: label }).click();
+    const opened = await page.waitForFunction(() => {
+      const phase = document.querySelector('#egg-board')?.dataset.phase;
+      return phase === 'preview' || phase === 'walk';
+    }, null, { timeout: 2000 }).then(() => true).catch(() => false);
+    if (opened) return;
+  }
+  throw new Error(`Next level did not open: ${label}`);
 }
 
 async function playDailyLevel(page, { pass = true, expectedDurationMs }) {
@@ -287,7 +305,7 @@ try {
     await page.locator('#egg-primary', { hasText: '开始看路线' }).click();
     await playDailyLevel(page, { pass: true, expectedDurationMs: 6000 }); // 3
     for (let len = 4; len <= 9; len++) {
-      await page.locator('#egg-primary', { hasText: `挑战 ${len} 步` }).click();
+      await openNextDailyLevel(page, len);
       const expectedDurationMs = len <= 6 ? 6000 : len * 1000;
       await playDailyLevel(page, { pass: true, expectedDurationMs });
     }
@@ -352,7 +370,7 @@ try {
     await page.locator('#egg-primary', { hasText: '今日挑战' }).click();
     await page.locator('#egg-primary', { hasText: '开始看路线' }).click();
     for (let len = 3; len <= 11; len++) {
-      if (len > 3) await page.locator('#egg-primary', { hasText: `挑战 ${len} 步` }).click();
+      if (len > 3) await openNextDailyLevel(page, len);
       await playDailyLevel(page, { pass: true, expectedDurationMs: len <= 6 ? 6000 : len * 1000 });
     }
     assert.equal(await page.locator('#egg-primary').textContent(), '挑战 12 步');
@@ -1185,6 +1203,63 @@ try {
       afterGateway502.held.id, '502 gateway error and reload recover the same challenge');
     await pageA.evaluate(() => syntheticGame.sync());
     await pageA.goto('about:blank');
+
+    // Slow device loses yesterday's booking receipt just before server midnight,
+    // then another device books today's challenge: reloading while still 30s slow
+    // must refuse yesterday's expired booking instead of starting its preview,
+    // discard the stale held ID, and reflect today's occupied quota.
+    simNow = Date.parse('2026-12-19T15:59:55.000Z');
+    await pageA.clock.setSystemTime(simNow - 30_000);
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.evaluate(() => { globalThis.dropRoundReceipts = 1; });
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.getByText('私库暂时无法开局，请联网后再试。').waitFor();
+    const yesterdayLost = await pageA.evaluate(() => ({
+      held: JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'egg-held-start')),
+      available: syntheticGame.quota('egg-delivery', 'play').available,
+    }));
+    assert.equal(yesterdayLost.held?.day, '2026-12-19');
+    assert.equal(yesterdayLost.available, 0);
+    simNow += 10_000; // Server enters 2026-12-20 00:00:05 Shanghai.
+    await pageB.clock.setSystemTime(simNow);
+    await openPrivateAccount(pageB, false);
+    const bookedTodayOnB = await pageB.evaluate(async () => {
+      const id = '00000000000000000000000000000020';
+      const error = await syntheticGame.reserve(id, 'egg-delivery', { mode: 'play', bankVersion: 'egg-memory-v1' });
+      return { error, day: syntheticGame.roundDay(id), available: syntheticGame.quota('egg-delivery', 'play').available };
+    });
+    assert.deepEqual(bookedTodayOnB, { error: null, day: '2026-12-20', available: 0 });
+    allowOfflineNetErrors = true;
+    await pageB.goto('about:blank');
+    allowOfflineNetErrors = false;
+    await pageA.clock.setSystemTime(simNow - 30_000); // Device A is still 30s behind (2026-12-19 23:59:35).
+    await reloadCuttingRequests(pageA, 'domcontentloaded');
+    await pageA.locator('#private-shell:not([hidden])').waitFor();
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.locator('#egg-notice').getByText('已到新的一天，请重新点开始。').waitFor();
+    const staleRejected = await pageA.evaluate(id => ({
+      phase: document.querySelector('#egg-board').dataset.phase,
+      daily: JSON.parse(syntheticGame.storage.getItem()).egg?.daily?.day ?? null,
+      knownBookingDay: syntheticGame.roundDay(id),
+      serverDay: syntheticGame.serverDay(),
+      held: JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'egg-held-start')),
+    }), yesterdayLost.held.id);
+    assert.equal(staleRejected.knownBookingDay, '2026-12-19');
+    assert.equal(staleRejected.serverDay, '2026-12-20');
+    assert.equal(staleRejected.phase, 'ready', 'yesterday booking must not enter preview');
+    assert.equal(staleRejected.daily, null, 'yesterday booking must not create daily state');
+    assert.equal(staleRejected.held, null, 'yesterday held start must be discarded');
+    await pageA.locator('#egg-secondary', { hasText: '返回' }).click();
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).waitFor();
+    assert.equal(await pageA.locator('#egg-primary').isEnabled(), false, 'today entry reflects Device B occupying today');
+    allowOfflineNetErrors = true;
+    await pageA.goto('about:blank');
+    allowOfflineNetErrors = false;
 
     // Verify revoked consent hides observation button!
     const { token: revokeTok } = await (await ctxA.request.post(privateUrl + '/api/login', { data: roles[0] })).json();
