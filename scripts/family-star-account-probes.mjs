@@ -33,7 +33,7 @@ try {
   await page.goto('http://127.0.0.1:' + server.address().port + '/fixture');
   const outcome = await page.evaluate(async () => {
     const { createAccountSync } = await import('/account-sync.js');
-    const { clearProfileQueues, localGrantClosed, profilePrefix } = await import('/client.js');
+    const { backupFamilyStars, clearProfileQueues, localGrantClosed, profilePrefix, starBackupKey } = await import('/client.js');
     const { readFamily, serializeFamily } = await import('/play/family.js');
     const { setupFamilyStars } = await import('/play/family-stars.js');
     const healthy = readFamily(null, true);
@@ -91,10 +91,31 @@ try {
     fresh.clear();
     const unversionedRevokeCleared = localStorage.getItem(album) === null;
     const siblingUntouched = localStorage.getItem(sibling) === siblingData && localStorage.getItem(b) === oldRecord;
+    const pending = 'fixture-unconfirmed-old-round';
+    const saved = { ...snapshot, constellations: { ...previousAlbum.base, seed: previousSeed, pending: [pending] } };
+    localStorage.setItem(a, JSON.stringify({ epoch: newGrant.epoch, revision: 7, local: JSON.stringify(saved) }));
+    const backup = starBackupKey(a);
+    backupFamilyStars(localStorage);
+    const archived = JSON.parse(localStorage.getItem(backup));
+    // An old tab can replace the account snapshot while the separate portal copy is present.
+    localStorage.setItem(a, JSON.stringify({ epoch: newGrant.epoch, revision: 8, local: JSON.stringify(snapshot) }));
+    const resumed = sync(a, newGrant);
+    const restored = setupFamilyStars(a,
+      { account: true, accountEpoch: newGrant.epoch, readStars: resumed.readStars, clearStars: resumed.clearStars }, () => {});
+    restored.refresh(healthy);
+    const keptPending = JSON.parse(localStorage.getItem(album)).base.pending;
+    const backupConsumed = localStorage.getItem(backup) === null;
+    localStorage.setItem(a, JSON.stringify({ epoch: newGrant.epoch, revision: 7, local: JSON.stringify(saved) }));
+    backupFamilyStars(localStorage);
+    const staysConsumed = localStorage.getItem(backup) === null;
+    localStorage.setItem(backup, JSON.stringify(archived));
+    clearProfileQueues(localStorage, newGrant.profile, { epoch: newGrant.epoch + 1 });
+    const revokedBackup = localStorage.getItem(backup) === null;
     return {
       beforeRepair, recovered, local, snapshot, calls, notices, adopt, rendered, newEpoch: newAlbum.epoch,
       discardedSeed: newAlbum.seed !== previousSeed, oldClosePreservesNew, epochCleared, oldClosed, newOpen,
       revokeCleared, unversionedCleared, unversionedRevokeCleared, siblingUntouched,
+      archived, keptPending, pending, backupConsumed, staysConsumed, revokedBackup,
     };
   });
   assert.deepEqual(outcome.beforeRepair, { legacy: undefined, confirmed: {}, pending: {} });
@@ -107,6 +128,11 @@ try {
   assert.equal(outcome.newEpoch, 4);
   for (const field of ['discardedSeed', 'oldClosePreservesNew', 'epochCleared', 'oldClosed', 'newOpen',
     'revokeCleared', 'unversionedCleared', 'unversionedRevokeCleared', 'siblingUntouched']) assert.equal(outcome[field], true, field);
+  assert.deepEqual(Object.keys(outcome.archived).sort(), ['epoch', 'legacy']);
+  assert.equal(outcome.archived.epoch, 4);
+  assert.deepEqual(outcome.keptPending, [outcome.pending]);
+  for (const field of ['backupConsumed', 'staysConsumed', 'revokedBackup']) assert.equal(outcome[field], true, field);
+  console.log(engine + ': only same-epoch legacy card fields archived, pending survives one-time consumption, revoke purges backup');
   console.log(engine + ': malformed inner JSON recovered at the same remote revision without a write');
   console.log(engine + ': new epoch hides old cards and seed, epoch change and revocation remove the copy, other profile untouched');
 } finally {

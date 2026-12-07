@@ -1,4 +1,5 @@
 import { exportPlaySave, localId, readFamily } from '/play/family.js';
+import { localGrantClosed, starBackupKey } from './client.js';
 
 function equalJson(left, right) {
   if (left === right) return true;
@@ -40,7 +41,14 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     } catch { /* A damaged cache must be rehydrated from the server. */ }
     return empty;
   };
-  const put = record => localStorage.setItem(key, JSON.stringify(record));
+  const albumKey = key + ':constellations';
+  const backupKey = starBackupKey(key);
+  const active = () => !stopped && !localGrantClosed(localStorage, grant);
+  function privateCopy(copyKey) {
+    const copy = cachedSnapshot(localStorage.getItem(copyKey));
+    return copy?.epoch === grant.epoch ? copy : undefined;
+  }
+  const put = record => { if (active()) localStorage.setItem(key, JSON.stringify(record)); };
   const storage = {
     getItem: () => read().local,
     setItem(_, raw, { sudokuOpening = false, starRoundId } = {}) {
@@ -59,7 +67,8 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     },
   };
   function starState(record, local = cachedSnapshot(record.local)) {
-    return { legacy: local?.constellations ?? record.starHistory, confirmed: record.starConfirmed ?? {},
+    return { legacy: local?.constellations ?? record.starHistory ?? privateCopy(backupKey)?.legacy ??
+      privateCopy(albumKey)?.base, confirmed: record.starConfirmed ?? {},
       pending: record.starPending ?? {} };
   }
 
@@ -88,6 +97,8 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   }
 
   function clearStars(ids) {
+    if (!active()) return;
+    if (privateCopy(backupKey)) localStorage.removeItem(backupKey);
     const record = read();
     const confirmed = { ...record.starConfirmed };
     if (!ids.some(id => Object.hasOwn(confirmed, id))) return;
@@ -102,7 +113,7 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
 
   async function adopt(remote, failure, equivalent = false) {
     await beforeAdopt(remote.snapshot);
-    if (stopped) return;
+    if (!active()) return;
     const current = read();
     if (equivalent && (current.draft || current.openings?.length)) {
       // Edits made during the request still need to be sent.
@@ -125,11 +136,11 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   }
 
   async function exchange() {
-    while (!stopped) {
+    while (active()) {
       let record = read();
       if (!hasUpdates(record)) {
         const remote = await request('/game/play-state');
-        if (stopped) return;
+        if (!active()) return;
         record = read();
         if (!hasUpdates(record) && (!cachedSnapshot(record.local) || remote.revision > record.revision)) await adopt(remote);
         // A local opening may arrive during the remote read. Its events
@@ -145,7 +156,7 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
       }
       try {
         const { revision } = await request('/game/play-state', 'PUT', record.pending);
-        if (stopped) return;
+        if (!active()) return;
         const latest = read();
         const acceptedStars = confirmStars(latest, record.pending.snapshot);
         put({ ...latest, ...acceptedStars, revision, pending: null });
@@ -171,9 +182,10 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   function clear() {
     stopped = true;
     if (read() !== empty) localStorage.removeItem(key);
-    const albumKey = key + ':constellations';
-    const albumEpoch = cachedSnapshot(localStorage.getItem(albumKey))?.epoch;
-    if (!Number.isSafeInteger(albumEpoch) || albumEpoch <= grant.epoch) localStorage.removeItem(albumKey);
+    for (const copyKey of [albumKey, backupKey]) {
+      const epoch = cachedSnapshot(localStorage.getItem(copyKey))?.epoch;
+      if (!Number.isSafeInteger(epoch) || epoch <= grant.epoch) localStorage.removeItem(copyKey);
+    }
   }
   return { storage, sync, clear, readStars, clearStars, notice: () => notice, pending: () => hasUpdates(read()) };
 }

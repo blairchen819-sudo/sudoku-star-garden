@@ -25,7 +25,8 @@ export function setupFamilyStars(saveKey, privateGame, onOpen) {
     const epoch = privateGame.account ? privateGame.accountEpoch : undefined;
     const { base, seed, ledger } = saved?.epoch === epoch ? saved ?? {} : {};
     const accountStars = privateGame.readStars?.();
-    const legacy = base ?? normalizeStarAlbum(accountStars?.legacy ?? family.constellations);
+    const source = accountStars?.legacy ?? family.constellations;
+    const legacy = base ?? normalizeStarAlbum(source);
     const authoritativeSeed = seed ?? validStarSeed(legacy.seed) ?? randomStarSeed();
     const prior = ledger ?? { pending: [], counts: {}, draws: {}, last: null };
     const confirmed = accountStars?.confirmed ?? {};
@@ -48,7 +49,13 @@ export function setupFamilyStars(saveKey, privateGame, onOpen) {
       }
       return { ...weightedDrawForLedger(authoritativeSeed, id, current, legacy), at };
     });
-    const snapshot = JSON.stringify({ epoch, base: legacy, seed: authoritativeSeed, ledger: result.ledger });
+    const legacyPending = new Set([...(base?.pending ?? []),
+      ...(privateGame.account && Array.isArray(source?.pending) ? source.pending : [])]);
+    const savedBase = normalizeStarAlbum(legacy);
+    const stillPending = [...legacyPending].filter(id => !Object.hasOwn(result.ledger.draws, id));
+    if (stillPending.length) savedBase.pending = stillPending;
+    const snapshot = JSON.stringify({ epoch, base: savedBase, seed: authoritativeSeed, ledger: result.ledger });
+    if (privateGame.closed?.()) return new Map();
     if (raw !== snapshot) localStorage.setItem(albumKey, snapshot);
     privateGame.clearStars?.(Object.keys(confirmed));
     album = combinedStarAlbum({ ...family, constellations: legacy, constellationsV2: starLedgerProjection(result.ledger) });

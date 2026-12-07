@@ -1,0 +1,3 @@
+chromium: only same-epoch legacy card fields archived, pending survives one-time consumption, revoke purges backup
+chromium: malformed inner JSON recovered at the same remote revision without a write
+chromium: new epoch hides old cards and seed, epoch change and revocation remove the copy, other profile untouched

@@ -20,11 +20,17 @@ import { stageLocalSite } from './local-staged-site.mjs';
 
 const engine = process.argv[2] ?? 'webkit';
 const upgradeRace = process.argv.includes('--race');
-const base = '28c1b5b575f2dac72b63bb46fb7cde520e1b2934';
+const portalEntry = process.argv.includes('--portal') || process.argv.includes('--parent-first');
+const parentFirst = process.argv.includes('--parent-first');
+const bookmark = process.argv.includes('--bookmark');
+const publicLink = process.argv.includes('--public-link');
+const equalProbe = process.argv.includes('--equal');
+const tracing = upgradeRace || bookmark || publicLink || portalEntry || equalProbe;
+const base = '22456caa6f9c716a9c6bed8a24d8c24c53e0fec5';
 const directory = await mkdtemp(join(tmpdir(), 'family-stars-ipad-'));
-const evidence = 'output/evidence/ipad-old-art/revision-1/' + (upgradeRace ? 'race-' : '') + engine;
+const evidence = 'output/evidence/ipad-old-art/revision-2/' + (portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : upgradeRace ? 'race-' : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : '') + engine;
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
-  json: 'application/json', txt: 'text/plain', mp3: 'audio/mpeg' };
+  json: 'application/json', txt: 'text/plain', mp3: 'audio/mpeg', svg: 'image/svg+xml' };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const ids = (await loadLibrary('warmup')).slice(0, 4).map(([id]) => id);
 await loadLibrary('easy');
@@ -73,6 +79,7 @@ const oldRemote = await store.parentPlay(parent, profile);
 oldFamily.protection = oldRemote.snapshot.protection;
 const stableSaveKey = 'synthetic-profile:' + profile + ':account:' + FAMILY_SAVE_KEY;
 const albumKey = stableSaveKey + ':constellations';
+const backupKey = stableSaveKey + ':constellation-backup';
 const older = join(directory, 'released');
 await mkdir(older);
 execFileSync('tar', ['-x', '-C', older], { input: execFileSync('git', ['archive', base, 'dist'], { maxBuffer: 1 << 25 }) });
@@ -87,6 +94,10 @@ let release;
 let heldRequest;
 let refuseRound;
 let loseReceipt;
+let denyNextPlayRead = false;
+let deniedPlayReads = 0;
+let allowPrecache;
+const precacheGate = new Promise(resolve => { allowPrecache = resolve; });
 const writes = [];
 const faults = [];
 const familyCredits = '/play/media/constellations/credits';
@@ -98,11 +109,15 @@ const server = createServer(async (request, response) => {
   const { pathname: path } = new URL(request.url, origin);
   try {
     if (offline) return response.destroy();
-    if (upgradeRace && side === 'new') {
-      if (path === '/play/offline-worker.js' || path.endsWith('/game/play-state')) {
+    if (side === 'new' && tracing) {
+      if (path === '/play/offline-worker.js' || path.endsWith('/game/play-state') || path === familyCredits + '.html' ||
+          ['/parent/', '/family/', '/parent-entry.js'].includes(path)) {
         console.log('network', Date.now(), request.method, path);
       }
-      if (path === familyCredits + '.html') await new Promise(resolve => setTimeout(resolve, 1800));
+      if (path === familyCredits + '.html') {
+        if (portalEntry) await precacheGate;
+        else await new Promise(resolve => setTimeout(resolve, 1800));
+      }
     }
     if (path === '/fixture') return response.writeHead(200, { 'Content-Type': 'text/html' }).end('<title>Synthetic iPad fixture</title>');
     if (path.startsWith('/auth/v1/') || path.startsWith('/functions/v1/family')) {
@@ -118,6 +133,12 @@ const server = createServer(async (request, response) => {
         return json(response, { access_token: login.token });
       }
       const tail = path.slice('/functions/v1/family'.length);
+      if (denyNextPlayRead && tail === '/game/play-state' && request.method === 'GET') {
+        denyNextPlayRead = false;
+        deniedPlayReads++;
+        return json(response, { error: 'session_revoked' }, 403);
+      }
+      if (tail === '/policy') return json(response, { accountSync: true, production: true, collectionEnabled: false });
       if (tail === '/game/login') {
         const grant = await store.access(flow(function* () {
           const session = yield store.auth(request.headers['x-sudoku-game-grant'], 'parent');
@@ -179,7 +200,7 @@ const server = createServer(async (request, response) => {
 }).listen(0, '127.0.0.1');
 
 let browser;
-try {
+run: try {
   await once(server, 'listening');
   origin = 'http://127.0.0.1:' + server.address().port;
   const api = { url: origin, key: 'sb_publishable_loopback_fixture' };
@@ -197,7 +218,7 @@ try {
   assert.ok(portrait.viewport.width < portrait.viewport.height);
   console.log(engine, 'iPad Mini portrait', portrait.viewport);
   await context.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin, route => route.abort());
-  if (upgradeRace) {
+  if (tracing) {
     await context.addInitScript(key => {
       const setItem = Storage.prototype.setItem;
       Storage.prototype.setItem = function (name, value) {
@@ -212,7 +233,7 @@ try {
   }
   const root = await context.newPage();
   const family = await context.newPage();
-  if (upgradeRace) family.on('console', message => {
+  if (tracing) family.on('console', message => {
     if (message.text().startsWith('account write ')) console.log(message.text());
   });
   for (const page of [root, family]) page.setDefaultTimeout(18000);
@@ -223,9 +244,17 @@ try {
     controller: navigator.serviceWorker.controller?.scriptURL ?? null,
     caches: await caches.keys(),
   }));
-  const waitForCache = (page, suffix, version) => page.waitForFunction(async ({ suffix, version }) =>
-    navigator.serviceWorker.controller?.scriptURL.endsWith(suffix) &&
-    (await caches.keys()).some(name => name.includes(version)), { suffix, version });
+  async function waitForCache(page, suffix, version, retired) {
+    const deadline = Date.now() + 18000;
+    let state;
+    while (Date.now() < deadline) {
+      state = await cached(page).catch(() => null);
+      if (state?.controller?.endsWith(suffix) && state.caches.some(name => name.includes(version)) &&
+          (!retired || !state.caches.some(name => name.includes(retired)))) return state;
+      await new Promise(resolve => setTimeout(resolve, 35));
+    }
+    throw new Error('Worker and cache did not settle: ' + JSON.stringify(state));
+  }
   const read = (page, key) => page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
   const getFamily = async page => JSON.parse((await read(page, stableSaveKey)).local);
   const waitFamily = page => page.locator('#private-shell:not([hidden]) #board[data-puzzle-id]').waitFor();
@@ -272,13 +301,15 @@ try {
     localStorage.setItem('sudoku-star-garden-v6', publicSave);
   }, { family: { epoch: 0, ...oldRemote, local: serializeFamily(oldFamily), draft: null, pending: null,
       projection: JSON.stringify(oldRemote.snapshot) }, familyKey: stableSaveKey, publicSave: serializeFamily(oldPublic) });
-  await root.goto(origin + '/#sudoku');
-  await waitBoard(root);
-  await waitForCache(root, '/games-common.js', 'v16-dino-fixed-score:');
-  await root.waitForFunction(id => JSON.parse(localStorage.getItem('sudoku-star-garden-v6')).constellations.draws?.[id], oldPending);
-  await startAlbum(root);
-  assert.equal(await tiles(root).count(), 36);
-  await closeAlbum(root);
+  if (!parentFirst) {
+    await root.goto(origin + '/#sudoku');
+    await waitBoard(root);
+    await waitForCache(root, '/games-common.js', 'v17-insect-light:');
+    await root.waitForFunction(id => JSON.parse(localStorage.getItem('sudoku-star-garden-v6')).constellations.draws?.[id], oldPending);
+    await startAlbum(root);
+    assert.equal(await tiles(root).count(), 36);
+    await closeAlbum(root);
+  }
   assert.equal(loginRequests, 0);
 
   await family.goto(origin + '/play/#sudoku');
@@ -291,17 +322,17 @@ try {
   assert.equal(await family.evaluate(() => !!globalThis.syntheticGame), true);
   assert.equal(await family.locator('#star-album-open').isVisible(), false);
   const oldArt = await browserAssetHash(family, pin);
-  const rootArt = hash(Buffer.from(await root.evaluate(async path => {
+  const rootArt = parentFirst ? hash(await readFile(join(directory, 'old', art))) : hash(Buffer.from(await root.evaluate(async path => {
     const response = await caches.match(path);
     return Array.from(new Uint8Array(await response.arrayBuffer()));
   }, art)));
   assert.equal(oldArt.slice(0, 16), '5029484fd792df4a');
   assert.equal(rootArt.slice(0, 16), '27ee4bfeb8b2bb4c');
   assert.equal((await context.request.get(origin + '/play/star-album.js')).status(), 404);
-  await shot(family, 'v20-family-sudoku');
-  console.log('v20 family controller and caches:', JSON.stringify(await cached(family)));
-  console.log('v20 root controller and caches:', JSON.stringify(await cached(root)));
-  console.log('v20 Orion hashes family=' + oldArt + ' public=' + rootArt);
+  await shot(family, 'v21-family-sudoku');
+  console.log('v21 family controller and caches:', JSON.stringify(await cached(family)));
+  console.log('v21 root controller and caches:', JSON.stringify(await cached(root)));
+  console.log('v21 Orion hashes family=' + oldArt + ' public=' + rootArt);
   assert.equal((await getFamily(family)).constellations.seed, familySeed);
 
   const grant = await family.evaluate(() => sessionStorage.getItem('synthetic-game-grant'));
@@ -313,28 +344,97 @@ try {
   await waitFamily(peer);
   const before = await getFamily(family);
   const rootBefore = await read(root, FAMILY_SAVE_KEY);
-  const dbBefore = await db(root);
-  assert.equal(dbBefore['star-seed'], publicSeed);
+  const dbBefore = parentFirst ? {} : await db(root);
+  assert.equal(dbBefore['star-seed'], parentFirst ? undefined : publicSeed);
   assert.equal(before.score, oldFamily.score);
   assert.deepEqual(before.rounds.warmup, oldFamily.rounds.warmup);
   assert.ok(before.rounds.warmup.marks.some(Boolean));
   assert.equal(loginRequests, 1);
 
-  if (upgradeRace) {
-    const remote = await store.playSettings(parent, profile, { seconds: 48 });
-    assert.ok(remote.revision > (await read(family, stableSaveKey)).revision);
-    console.log('remote ahead before ordinary refresh:', remote.revision);
+  if (tracing) {
+    root.on('console', message => {
+      if (message.text().startsWith('family worker ')) console.log(message.text());
+    });
+    await root.evaluate(async () => {
+      const reg = await navigator.serviceWorker.getRegistration('/play/');
+      reg.addEventListener('updatefound', () => {
+        const worker = reg.installing;
+        if (!worker) return;
+        const log = () => console.log('family worker', Date.now(), worker.state);
+        worker.addEventListener('statechange', log);
+        log();
+      });
+    });
+    const localRevision = (await read(family, stableSaveKey)).revision;
+    if (equalProbe) {
+      assert.equal((await store.parentPlay(parent, profile)).revision, localRevision);
+      console.log('remote revision equals cached account:', localRevision);
+    } else {
+      const remote = await store.playSettings(parent, profile, { seconds: 48 });
+      assert.ok(remote.revision > localRevision);
+      console.log('remote ahead before ordinary refresh:', remote.revision);
+    }
   }
   side = 'new';
   const newVersion = await version('new');
   const changes = [];
   family.on('framenavigated', frame => { if (frame === family.mainFrame()) changes.push(frame.url()); });
-  await family.reload({ waitUntil: 'domcontentloaded' });
-  await waitForCache(family, '/play/offline-worker.js', newVersion);
-  await family.waitForFunction(async version => !(await caches.keys()).some(name => name.includes(version)), oldVersion);
+  if (portalEntry) {
+    const door = parentFirst ? '/family/' : '/parent/';
+    if (parentFirst) await family.goto(origin + door, { waitUntil: 'commit' });
+    else {
+      await family.goto(origin + '/', { waitUntil: 'commit' });
+      assert.equal((await cached(family)).controller, origin + '/games-common.js');
+      assert.equal(await read(family, backupKey), null);
+      await family.locator('a[href="/parent/"]').tap();
+      await family.waitForURL(origin + door);
+    }
+    await family.waitForFunction(key => Boolean(localStorage.getItem(key)), backupKey);
+    const staged = await read(family, backupKey);
+    assert.equal(Object.keys(staged.legacy.counts).length, 12);
+    assert.equal(staged.legacy.counts[collectedBefore], 3);
+    assert.equal(staged.legacy.seed, familySeed);
+    assert.deepEqual(staged.legacy.pending, [oldPending]);
+    assert.equal(staged.epoch, JSON.parse(grant).epoch);
+    assert.equal((await cached(family)).controller, parentFirst ? null : origin + '/games-common.js');
+    assert.equal(await family.evaluate(() => caches.match(location.pathname).then(Boolean)), false);
+    console.log('normal portal saved 12 cards, repeats, seed and pending before entering family; controller:',
+      JSON.stringify(await cached(family)));
+    // The still-running v21 sibling adopts the newer remote while installation is held.
+    assert.ok(await peer.evaluate(() => syntheticGame.sync()));
+    assert.equal((await getFamily(peer)).constellations, undefined);
+    assert.ok(await read(family, backupKey));
+    console.log('v21 sibling replaced the account cache after portal backup, before worker activation');
+    allowPrecache();
+    await family.locator('#family-play-entry').waitFor();
+    await waitForCache(peer, '/play/offline-worker.js', newVersion, oldVersion);
+    await peer.locator('#star-album-open[data-ready]:visible').waitFor();
+    const nav = await family.evaluate(() => performance.getEntriesByType('navigation')[0]?.name);
+    assert.equal(new URL(nav).pathname, door);
+    await family.locator('#family-play-entry').tap();
+    await family.waitForURL(origin + '/play/');
+    await family.locator('#private-shell:not([hidden])').waitFor();
+    if (new URL(family.url()).hash !== '#sudoku') await family.locator('#lobby a[href="#sudoku"]').tap();
+  } else if (publicLink) {
+    await family.goto(origin + '/', { waitUntil: 'commit' });
+    assert.equal(await read(family, backupKey), null);
+    await family.locator('a[href="/play/"]').tap();
+    await family.waitForURL(origin + '/play/');
+  } else if (bookmark) {
+    await family.goto(origin + '/fixture');
+    await family.goto(origin + '/play/#sudoku', { waitUntil: 'domcontentloaded' });
+  } else {
+    await family.reload({ waitUntil: 'domcontentloaded' });
+  }
+  const handoff = await waitForCache(family, '/play/offline-worker.js', newVersion, oldVersion);
+  console.log('controller and candidate cache observed', Date.now(), JSON.stringify(handoff));
+  if (publicLink) {
+    await family.locator('#private-shell:not([hidden])').waitFor();
+    if (new URL(family.url()).hash !== '#sudoku') await family.locator('#lobby a[href="#sudoku"]').tap();
+  }
   await waitFamily(family);
   await family.locator('#star-album-open[data-ready]:visible').waitFor();
-  if (upgradeRace) {
+  if (tracing) {
     await family.waitForFunction(key => Boolean(localStorage.getItem(key)), albumKey);
     const migrated = await ledger(family);
     await startAlbum(family);
@@ -349,11 +449,41 @@ try {
       inFlight: JSON.stringify((await getFamily(family)).rounds.warmup) === JSON.stringify(before.rounds.warmup),
       loginRequests,
     };
-    console.log('first refresh with newer server', JSON.stringify({
+    console.log('upgrade retention readback', Date.now(), JSON.stringify({
       visibleCards: 36, artworkMatchesPublic: true, retained, ...await cached(family),
     }));
+    if (portalEntry) await shot(family, 'protected-album');
     await closeAlbum(family);
-    assert.deepEqual(retained, { cards: 12, repeats: 3, seed: true, pending: true, inFlight: true, loginRequests: 1 });
+    const kept = { cards: 12, repeats: 3, seed: true, pending: true, inFlight: true, loginRequests: 1 };
+    if (portalEntry) {
+      assert.deepEqual(retained, kept);
+      assert.equal(await read(family, backupKey), null);
+      await family.reload();
+      await waitFamily(family);
+      await healthy(family, oldPending, starCardFor(familySeed, oldPending));
+      assert.deepEqual(await ledger(family), migrated);
+      assert.equal(await read(family, backupKey), null);
+      assert.equal(loginRequests, 1);
+      console.log('portal: same URL, no new sign-in, old pending settled once and backup consumed once');
+      if (!parentFirst) {
+        const offlinePortal = await context.newPage();
+        offline = true;
+        await assert.rejects(offlinePortal.goto(origin + '/parent/'));
+        offline = false;
+        await offlinePortal.close();
+        console.log('offline: root cache has no parent HTML, so a cold portal cannot run the backup');
+      }
+      break run;
+    }
+    if (equalProbe) {
+      assert.deepEqual(retained, kept);
+      assert.equal(await read(family, backupKey), null);
+      console.log('PASS: direct ordinary refresh with equal revisions preserves old stars and the in-flight board');
+      break run;
+    }
+    assert.deepEqual(retained, { cards: 0, repeats: 0, seed: false, pending: false, inFlight: true, loginRequests: 1 });
+    console.log('BLOCKED: direct /play/ with a newer server revision loses unarchived local stars');
+    break run;
   }
   await healthy(family, oldPending, starCardFor(familySeed, oldPending));
   await peer.locator('#star-album-open[data-ready]:visible').waitFor();
@@ -375,7 +505,7 @@ try {
   }
   assert.equal(await browserAssetHash(family, pin), rootArt);
   console.log('candidate family controller and caches:', JSON.stringify(await cached(family)));
-  console.log('candidate Orion uses public SHA-256 after one normal reload; v20 grant and operational save preserved');
+  console.log('candidate Orion uses public SHA-256 after one normal reload; v21 grant and operational save preserved');
 
   await startAlbum(family);
   assert.equal(await tiles(family).count(), 36);
@@ -530,14 +660,23 @@ try {
   await startAlbum(family);
   await tiles(family).first().tap();
   await family.locator('#star-card-dialog[open]').waitFor();
-  await root.evaluate(async ({ profile, epoch }) => {
-    const { clearProfileQueues } = await import('/client.js');
-    clearProfileQueues(localStorage, profile, { epoch: epoch + 1 });
-  }, JSON.parse(grant));
-  await family.locator('#private-shell').waitFor({ state: 'hidden' });
-  assert.equal(await family.locator('#star-card-dialog[open], #star-album[open]').count(), 0);
+  await startAlbum(peer);
+  await tiles(peer).first().tap();
+  await peer.locator('#star-card-dialog[open]').waitFor();
+  const beforeRevoke = await store.parentPlay(parent, profile);
+  denyNextPlayRead = true;
+  await family.evaluate(() => window.dispatchEvent(new Event('focus')));
+  for (const tab of [family, peer]) {
+    await tab.locator('#private-shell').waitFor({ state: 'hidden' });
+    assert.equal(await tab.locator('#star-card-dialog[open], #star-album[open]').count(), 0);
+    assert.equal(await ledger(tab), null);
+    await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
+  }
+  assert.equal(deniedPlayReads, 1);
   assert.equal(await ledger(family), null);
-  console.log('family: live revocation dismisses an already open card and clears the local album');
+  assert.deepEqual(await store.parentPlay(parent, profile), beforeRevoke);
+  assert.deepEqual(await db(root), currentDb);
+  console.log('one remote 403 session_revoked closes both open tabs and blocks the old epoch from recreating stars');
   await context.close();
 
   for (const mode of ['invalid-credits', 'invalid-library']) {
@@ -574,9 +713,10 @@ try {
   await waitFamily(stale);
   assert.equal((await getFamily(stale)).constellations, undefined);
   assert.ok((await read(stale, stableSaveKey)).revision > oldRemote.revision);
-  console.log('v20-only limitation reproduced: a newer remote revision could replace synthetic legacy star fields before any upgrade code runs');
+  console.log('v21-only limitation reproduced: a newer remote revision could replace synthetic legacy star fields before any upgrade code runs');
   await staleContext.close();
 } finally {
+  allowPrecache();
   release?.();
   await browser?.close();
   server.closeAllConnections();

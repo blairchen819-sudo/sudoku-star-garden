@@ -1,0 +1,23 @@
+FAIL seedAbort: locator.waitFor: Timeout 10000ms exceeded.
+Call log:
+[2m  - waiting for locator('#status').getByText(/发现了星座卡/) to be visible[22m
+
+    at firstOpenSeedless (/Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/node_modules/.ipad-v21/scripts/star-cards-v11-regressions.mjs:385:55)
+    at async seedAbort (/Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/node_modules/.ipad-v21/scripts/star-cards-v11-regressions.mjs:736:5)
+    at async file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/node_modules/.ipad-v21/scripts/star-cards-v11-regressions.mjs:747:7
+seedAbort FAIL locator.waitFor: Timeout 10000ms exceeded.
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: seedAbort FAIL locator.waitFor: Timeout 10000ms exceeded.
+    at file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/node_modules/.ipad-v21/scripts/star-cards-v11-regressions.mjs:763:8 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+
+Node.js v22.23.1

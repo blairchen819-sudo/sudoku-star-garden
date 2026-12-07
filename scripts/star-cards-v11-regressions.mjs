@@ -31,7 +31,7 @@ const evidence = new URL('../output/evidence/star-cards-36/', import.meta.url);
 await mkdir(evidence, { recursive: true });
 const only = process.env.STAR_REGRESSION?.split(',');
 
-const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg', txt: 'text/plain' };
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', svg: 'image/svg+xml', mp3: 'audio/mpeg', txt: 'text/plain' };
 let held = null;
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://loopback').pathname;

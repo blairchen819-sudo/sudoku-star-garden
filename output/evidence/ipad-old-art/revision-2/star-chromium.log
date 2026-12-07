@@ -1,0 +1,16 @@
+PASS Sites credits online cache-miss follows the canonical route; offline album and card-back links return HTML
+PASS Sites fresh install reports ready with 149 cache entries and settles constellation-aql once across reload and re-entry
+PASS Sites fresh install reports ready with 149 cache entries and settles no card once across reload and re-entry
+PASS Sites uncontrolled online credits link lands at the canonical URL
+PASS Sites negative library-redirect rejects install and removes the incomplete cache
+PASS Sites negative wrong-credits rejects install and removes the incomplete cache
+PASS C5 375×812 grid, detail, draw, touch/keyboard/focus and read-only save
+PASS C5 320×800 grid, detail, draw, touch/keyboard/focus and read-only save
+PASS C5 820×1180 grid, detail, draw, touch/keyboard/focus and read-only save
+PASS C5 768×1024 grid, detail, draw, touch/keyboard/focus and read-only save
+PASS C6 no award for incomplete, full wrong board, exit, or completed observation and other practice games
+PASS C6/C7 old pending, deferred no-card, rare repeat, reopen, mixed modules, Dino, parent and redemptions
+PASS native concurrent final digit: one score and no weighted award while v18 is online
+PASS C7 candidate directly upgrades a v18 save and applies the legacy rule to the old pending card
+PASS C7 v18 → v15 cache update keeps old Sudoku, queued input, Dino and family in place; new page reloads offline
+PASS no star save data in 3028 loopback requests, no external requests or page errors

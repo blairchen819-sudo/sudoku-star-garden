@@ -2,6 +2,52 @@
 
 W2-261206-19B4E082。比对基线 `28c1b5b575f2dac72b63bb46fb7cde520e1b2934`，即 Sites v20 和协调者确认的 family Edge v10。所有浏览器请求限于合成环境的 127.0.0.1 回环入口。分支 `feat/edu-star-cards-ipad-1206` 只在本工作树提交。
 
+## 修订 2 · v21／family Edge v11
+
+**家长门户的普通入口保档和双标签撤权均通过双引擎。直接打开或刷新 /play/ 仍有阻断。** 本次对照为 22456caa6f9c716a9c6bed8a24d8c24c53e0fec5。先以合并提交 2943d7a4026097e2404dea06dfb77fd88ecbd11b 并入 v21，保留 a5a0ff1ba79a483a2a92e029ef672b7ab3e7bc8e 与前两轮证据。所有浏览器均为 127.0.0.1 合成档，无头 iPad Mini 768 × 1024。
+
+### 合并与制品
+
+显式冲突只有 dist/play/offline-worker.js 的清单头。采用 v21 清单，保留其三枚昆虫 SVG，再生成家庭 36 张资源条目，沿用候选 Worker 正文内的窄版权 307 和 #sudoku 接管。99 项静态清单版本为 ec0c0b00dd96dcd35081c0c4747ead70924cdb5a4ff6c62d10bbe7fa8c00914e。自动合并的 dist/game-link.js 保留 v21 昆虫限次与旧局续玩，scripts/stage-supabase-direct.mjs 保留 v21 的传统 staging 输入和候选静态 Sites 路径。公开页、公开游戏、公开 Worker v17 和版权页的窄 307 规则与 v21 字节一致。 [静态清单](revision-2/manifest.log)
+
+### 直接刷新与其他普通入口
+
+v21 家庭 controller 为 /play/offline-worker.js，普通导航启动链仍从其旧缓存返回。候选接管后 controller 脚本地址一致，CacheStorage 版本变化。旧档含 12 张、猎户座 3 张、原种子、旧待抽和在途盘。新远端从修订 1 升至 2。双引擎均在候选 Worker 首次请求之前发生旧档换档。延后版权预取 1.8 秒记录安装与接管顺序。
+
+| 场景 | 引擎 | 时序（毫秒） | 家庭缓存（缩写） |
+| --- | --- | --- | --- |
+| 新远端 | WebKit | 本机覆盖 0，脚本首次请求 +879，开始安装 +881，安装完成 +2747，激活 +2747，候选控制器及新缓存读回 +2777 | 5e4b1d80372f → e8136113d57c |
+| 新远端 | Chromium | 本机覆盖 0，脚本首次请求 +1595，开始安装 +1598，安装完成 +3467，激活 +4486，候选控制器及新缓存读回 +4536 | 20e5b828fd7e → ad6623aca14b |
+| 修订相等 | WebKit | 无覆盖。以首次请求为 0，开始安装 +5，安装完成 +1869，激活 +1870，候选控制器及新缓存读回 +1899 | c5dca526dc24 → e0557bcdfa7d |
+| 修订相等 | Chromium | 无覆盖。以首次请求为 0，开始安装 +7，安装完成 +1878，激活 +2893，候选控制器及新缓存读回 +2929 | 359acee784e3 → b5d98de1713b |
+
+修订相等时，普通刷新一次保留旧 12 张、重复数 3、种子、旧待抽和在途盘。新远端时，普通刷新、书签式导航，以及从 v21 公开首页「使用家庭玩法账号」直接进入均显示新图，但收藏 0、重复 0、种子和旧待抽丢失。在途盘保留、没有重登。Playwright 的书签式导航模拟相同 URL，iPadOS 主屏 App 的生命周期尚未实测。 [刷新相等 WebKit](revision-2/equal-webkit.log) · [刷新相等 Chromium](revision-2/equal-chromium.log) · [刷新竞态 WebKit](revision-2/race-webkit.log) · [刷新竞态 Chromium](revision-2/race-chromium.log) · [书签 WebKit](revision-2/bookmark-webkit.log) · [书签 Chromium](revision-2/bookmark-chromium.log) · [公开直达 WebKit](revision-2/public-link-webkit.log) · [公开直达 Chromium](revision-2/public-link-chromium.log)
+
+### 已实现的普通门户路径
+
+从现有公开首页点「家长私库」，或打开现有 /parent/ 或 /family/，再点「家庭玩法账号」。若家长门户在更新前已打开，在线刷新门户一次。已有根 Worker 时，门户在根作用域内，但 v21 /games-common.js 的精确清单不含门户文档或启动脚本，实际 GET 到达网络。两引擎也在从未打开公开页的上下文直接打开 /family/，controller 为 null，备份和迁移同样成功。公开首页本身由 v21 的 v17 Worker 命中旧缓存，候选保持公开游戏和 Edge 共用 Worker 原字节。无需更新根缓存才能进入新门户。
+
+门户先把有限的星座字段写入带档案前缀和 epoch 的本机键，再对作用域精确为 /play/ 的注册调用 update()。正常更新在入口可点前完成。准备超过 5 秒时入口恢复可用，已成功备份仍由后续候选消费。双引擎故意暂停候选安装，让另一张旧家庭标签在备份后采用更高远端修订并清除旧字段。放行安装后进入原 /play/，仍保留 12 张、重复数 3、原种子、旧待抽和在途盘，继续使用同一会话。本机账本写入后消费备份，刷新不重复发卡。缺少已确认积分的旧待抽保存在同 epoch 本机册，补证后沿用旧规则。星座字段未进入请求、远端或家长快照。 [门户 WebKit](revision-2/portal-webkit.log) · [门户 Chromium](revision-2/portal-chromium.log) · [截图](revision-2/portal-webkit/protected-album.png) · [无公开 Worker WebKit](revision-2/parent-first-webkit.log) · [无公开 Worker Chromium](revision-2/parent-first-chromium.log)
+
+门槛是门户拿到候选页面和脚本、本机可写、旧字段在门户开始备份时仍存在。用户只需正常打开门户一次，再进家庭。双引擎证明冷启动离线时即使有公开根缓存，门户也无法加载。旧家庭标签若在门户备份前已换档，已消失的字段无法恢复。直接书签或主屏路径没有门户的先行备份。
+
+### 一次远端撤权关闭两标签
+
+修前独立复验记录了第一标签收到 403 后，第二标签重建同 epoch 的空册和新种子。候选在共用家庭请求层识别明确的 403 session_revoked，先写档案 epoch 作废标记，再清本机记录与备份。其他标签读取标记并关闭卡片和图鉴。异步回执与星座写入检查相同的授权状态，一般 401/403 沿用原处理。双引擎只收到一次远端 403，两张已打开卡背的标签均关闭，随后触发焦点也未重建，家长快照与公开 IDB 不变。账户探针验证新 epoch 不消费旧备份、已迁移的档案不重复创建备份、撤权清理备份及另一档案逐字节不变。 [修前 WebKit](revision-2/handoff-multi-webkit.log) · [修前 Chromium](revision-2/handoff-multi-chromium.log) · [修后 WebKit](revision-2/family-webkit.log) · [修后 Chromium](revision-2/family-chromium.log) · [账户 WebKit](revision-2/account-webkit.log) · [账户 Chromium](revision-2/account-chromium.log)
+
+### 直接入口的两种后续方案评估
+
+- 专用同源迁移入口。增加家庭 Worker 作用域外的静态文档和网络可加载的启动脚本，复用门户的 epoch 备份、Worker 更新和家庭消费。用户在同浏览器打开专用地址一次，再进入现有 /play/。回退移除入口和链接，保留已迁移账本。旧标签抢先覆盖、离线和本机写入失败仍会阻断。用 --parent-first 的无公开缓存和远端领先场景可复核同一原理。本候选没有增加专用地址。
+- 服务端控制旧换档。最小范围涉及 private/public-game.js 的授权 GET /game/play-state 路由与 CORS 白名单、supabase/functions/family/index.ts 的临时窗口配置、以及候选家庭页的迁移就绪信号。旧客户端的健康换档响应需暂缓，兼容客户端获得原权威投影并沿用原授权与修订检查。用户仍可从原地址刷新。回退关闭临时窗口即可恢复原 GET。暂缓会延后跨设备与家长更新，就绪信号不得让旧客户端误认为已取得权威档案。复核方式是在 --race 的更高修订下，用合成本机代理持住首个健康 GET 至本机迁移落盘，再放行原响应。此次没有实施该协议或 Edge 变更。
+
+### 回归与部署范围
+
+四个星座单测 33 个、昆虫单测 11 个通过。完整 npm test 与 v21 逐项相同，199 项中 192 通过、7 默认跳过、0 失败。普通家庭升级、账户探针、公开星座含 307、v11 含 seedAbort、恐龙固定 5 分各 10 项、昆虫完整矩阵均双引擎通过。v21 新增 SVG，原 v11 浏览器夹具未声明 SVG MIME，原 v21 归档单跑 seedAbort 也失败。只补该夹具的 image/svg+xml 后全量及独立 seedAbort 均通过。 [npm 对照](revision-2/npm-v21-comparison.log) · [昆虫矩阵](revision-2/insect-browser.log) · [v21 旧夹具](revision-2/v21-seed-svg-baseline.log) · [新夹具 WebKit](revision-2/v11-fixed-webkit.log) · [新夹具 Chromium](revision-2/v11-fixed-chromium.log)
+
+Sites 变动限于家庭静态层及既有家长门户。Edge 对照 37 模块、集合和逐文件哈希相同，模块清单 SHA-256 两边均为 40272073f1f6ab0e33432bb30744aa69be44f13002d32893c90a99626f19ab1d，Deno check 通过，完整 _generated 目录 diff -qr 零差异，supabase/、private/ 及迁移差分为空。Peter 提供的在服平台哈希为 fffe482be08c0052cad6417123e8e87cd880fce06dbdc6daa23555806ebca6b7，本机验的是加载模块及生成文件。差分把备份限制在普通门户，把恢复落到既有家庭本机账本，撤权复用既有 epoch 标记。未推送、未发布、未接触真实档案。 [Edge 校验](revision-2/edge.log) · [逐文件 SHA-256](revision-2/edge-loaded-modules.sha256) · [生成目录对照](revision-2/generated-diff.log)
+
+**风险**。实际 iPad 从直接入口启动且高修订先被旧代码采用时，可能丢失仅存本机的旧册。实际入口和 iPadOS 调度待实机验收。
+
 ## 修订 1 独立复验回执
 
 以 `971e4fb5368ed3f0bf470d00e62957ed5cc87e26` 为修订起点。**损坏 JSON 与 epoch 清理已修，首次刷新竞态仍为发布 BLOCKER。** 以下所有读写和故障注入仅用 127.0.0.1 合成数据。

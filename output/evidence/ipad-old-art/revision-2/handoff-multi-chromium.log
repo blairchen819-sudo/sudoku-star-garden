@@ -1,0 +1,27 @@
+(node:62428) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796574539999 1 true false
+v20 family controller and caches: {"controller":"http://127.0.0.1:57398/play/offline-worker.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:57398/","star-garden-private-shell:507aa9086d78208da173d812bcb5b27d2fbd8f0852eeb8e03f73fe09157cf57c"]}
+v20 root controller and caches: {"controller":"http://127.0.0.1:57398/games-common.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:57398/","star-garden-private-shell:507aa9086d78208da173d812bcb5b27d2fbd8f0852eeb8e03f73fe09157cf57c"]}
+v20 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+query URLs reach candidate; ordinary document and scripts remain v20; new same-origin path reads same storage without running game
+network 1796574540675 GET /functions/v1/family/game/play-state
+network 1796574540679 GET /functions/v1/family/game/play-state
+first reload before any candidate activation {"baselineOnly":false,"equalRevision":true,"oldRevision":1,"remoteRevision":1,"hadPendingOutbox":false,"beforeCards":12,"remainingCards":12,"ledger":null,"writes":0,"controller":"http://127.0.0.1:57398/play/offline-worker.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:57398/","star-garden-private-shell:507aa9086d78208da173d812bcb5b27d2fbd8f0852eeb8e03f73fe09157cf57c"]}
+network 1796574542219 GET /play/offline-worker.js
+network 1796574543363 GET /functions/v1/family/game/play-state
+network 1796574543369 GET /functions/v1/family/game/play-state
+network 1796574543397 GET /functions/v1/family/game/play-state
+network 1796574543404 GET /functions/v1/family/game/play-state
+network 1796574543567 GET /functions/v1/family/game/play-state
+account write 1796574543569 2 false true
+account write 1796574543570 2 false true
+account write 1796574543579 3 false false
+stale v20 adapter can replace account wrapper but leaves the migrated epoch ledger byte-identical
+network 1796574543703 GET /functions/v1/family/game/play-state
+remote revocation detected in first tab, still-open peer recreated album {"epoch":0,"base":{"collectionId":"star-sudoku-constellations","counts":{},"draws":{},"last":null},"seed":"375dc3e5ea62e5e4bca44a548422e523","ledger":{"pending":[],"counts":{},"draws":{},"last":null}}
+network 1796574543737 GET /functions/v1/family/game/play-state
+synthetic API session_revoked closes open dialogs and removes scoped album; parent snapshot and public IDB unchanged
+candidate active {"equalRevision":true,"cards":12,"oldSeed":true,"oldPendingDraw":true,"repeat":3,"loginRequests":1,"inFlightPreserved":true,"controller":"http://127.0.0.1:57398/play/offline-worker.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:57398/","star-garden-private-shell:9700165847384c253679041372c453b3fe2f453b9014c256bbd67ffe175846f8"]}

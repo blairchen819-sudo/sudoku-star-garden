@@ -124,14 +124,25 @@ async function launch(status) {
   const closed = () => revoked || localGrantClosed(localStorage, grant) || Date.parse(grant.expires_at) <= Date.now() ||
     (grant.paired && JSON.parse(localStorage.getItem(pairedGrantKey) ?? 'null')?.queue_scope !== grant.queue_scope);
 
+  async function sendWhileAuthorized(path, method, body) {
+    try { return await send(path, method, body); }
+    catch (error) {
+      if (grant.account && error.status === 403 && error.message === 'session_revoked') {
+        clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch + 1 });
+        revoke();
+      }
+      throw error;
+    }
+  }
+
   async function request(path, method, body) {
     if (directFamily() && path === '/game/play-state' && method === 'PUT') body = { ...body, epoch: grant.epoch };
-    if (!grant.account || !retryableSyncRequest(path)) return send(path, method, body);
+    if (!grant.account || !retryableSyncRequest(path)) return sendWhileAuthorized(path, method, body);
     // Save writes and event batches keep their original IDs and payloads when a receipt is lost.
     let retry = 0;
     try {
       for (;;) {
-        try { return await send(path, method, body); }
+        try { return await sendWhileAuthorized(path, method, body); }
         catch (error) {
           if ((!interruptedRequest(error) && error.message !== 'store_busy') || retry === retryDelays.length || !navigator.onLine || closed()) throw error;
           if (retry === 0 && retrying++ === 0) {
@@ -247,11 +258,7 @@ async function launch(status) {
     if ([401, 403].includes(error.status)) {
       queue.discard();
       clearGameGrant(grant);
-      if (grant.account && error.message === 'session_revoked') {
-        clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch + 1 });
-        status.textContent = '会话已撤回，旧待送改动已丢弃。请返回家长私库。';
-        return;
-      }
+      if (revoked) return;
     }
     if (!networkFailed(error) || !grantStorage.getItem(pauseKey)) {
       status.textContent = grant.account && ![401, 403].includes(error.status) && !networkFailed(error)
@@ -283,6 +290,7 @@ async function launch(status) {
   }
   const pendingStarts = new Set();
   function revoke() {
+    if (revoked) return;
     revoked = true;
     accountSync?.clear();
     queue.discard();
