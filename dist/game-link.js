@@ -313,6 +313,7 @@ async function launch(status) {
     return rounds.get(id);
   }
   const pendingStarts = new Set();
+  const refusedStarts = new Map();
   function revoke() {
     revoked = true;
     accountSync?.clear();
@@ -667,7 +668,11 @@ async function launch(status) {
         if (accountSync) await accountSync.sync();
         if (await reserveHeld()) return null;
         if (offline) return '私库离线 · 今日离家额度不足，或此模式需要联网。';
-        const result = await request('/game/rounds', 'POST', ticket);
+        refusedStarts.delete(localId);
+        const result = await request('/game/rounds', 'POST', ticket).catch(error => {
+          if (error.status != null) refusedStarts.set(localId, error.message);
+          throw error;
+        });
         if (result.provisional && directFamily() && game === 'sudoku') {
           sudokuPreviews.clear();
           sudokuPreviews.set(localId, result);
@@ -700,6 +705,8 @@ async function launch(status) {
       if (!state || closed()) throw new Error('round_not_found');
       return request('/game/rounds/' + state.round.round_id + '/dino-seen', 'POST', { signature });
     },
+    // The server's answer when it refused this start; null when no answer arrived.
+    startRefusal: id => refusedStarts.get(id) ?? null,
     roundPlan: id => rounds.get(id)?.plan,
     roundDay: id => getRound(id)?.day ?? null,
     roundStartedAt: id => getRound(id)?.startedAt ?? null,

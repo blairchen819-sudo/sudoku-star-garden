@@ -95,7 +95,7 @@ function attachErrorGuard(page, problems) {
       if (text.includes('Content Security Policy')) return;
       if (allowExpected409 && text.includes('409')) return;
       if (allowOfflineNetErrors && /Failed to load resource|access control checks|offline|127\.0\.0\.1/i.test(text)) return;
-      problems.push(`console.error: ${text}`);
+      problems.push(`console.error: ${text} (${msg.location()?.url ?? page.url()})`);
     }
   });
 }
@@ -153,11 +153,22 @@ async function advanceTime(page, ms) {
   await page.clock.runFor(ms);
 }
 
+// WebKit logs a fetch that an intentional reload cuts off; the page itself handles it.
+async function reloadCuttingRequests(page, waitUntil) {
+  const allowed = allowOfflineNetErrors;
+  allowOfflineNetErrors = true;
+  try {
+    await page.reload({ waitUntil });
+  } finally {
+    allowOfflineNetErrors = allowed;
+  }
+}
+
 async function reloadKeepingClock(page, waitUntil = 'domcontentloaded') {
   const exactNow = await page.evaluate(() => Date.now()).catch(() => simNow);
   simNow = Math.max(simNow, exactNow);
   await page.clock.setSystemTime(simNow);
-  await page.reload({ waitUntil });
+  await reloadCuttingRequests(page, waitUntil);
   const afterNow = await page.evaluate(() => Date.now()).catch(() => simNow);
   if (afterNow < simNow) await page.clock.setSystemTime(simNow);
   else simNow = afterNow;
@@ -657,6 +668,7 @@ try {
     assert.ok(raceBody.events.some(e => e.event_type === 'step'), 'the in-flight step is kept in the closed round');
 
     // A start the server booked just before midnight is not played as the next day's challenge.
+    await pageA.goto('about:blank');
     await setPageTime(pageA, Date.parse('2026-12-06T15:59:50.000Z'));
     await openPrivateAccount(pageA, false);
     await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
@@ -683,6 +695,7 @@ try {
     // Reverse midnight skew: when the server is already on Dec 9 (00:00:05) while the
     // device clock is 30s slow (23:59:35 Dec 8), the first click plays the server's
     // Dec 9 booking and settles 3 points cleanly.
+    await pageA.goto('about:blank');
     simNow = Date.parse('2026-12-08T16:00:05.000Z'); // 00:00:05 Dec 9 on server
     await pageA.clock.setSystemTime(Date.parse('2026-12-08T15:59:35.000Z')); // 23:59:35 Dec 8 on device (30s slow)
     await openPrivateAccount(pageA, false);
@@ -841,7 +854,7 @@ try {
     }));
     assert.equal(bookedBeforeReload.calls.length, 1);
     assert.equal(bookedBeforeReload.daily, null);
-    await pageA.reload({ waitUntil: 'domcontentloaded' });
+    await reloadCuttingRequests(pageA, 'domcontentloaded');
     await pageA.locator('#private-shell:not([hidden])').waitFor();
     await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
     await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
@@ -850,6 +863,236 @@ try {
     await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
     const resumedRoundId = await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.roundId);
     assert.equal(resumedRoundId, bookedBeforeReload.calls[0], 'reload after save failure reuses the booked start');
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.goto('about:blank');
+
+    // A challenge picked up on another device holds, with no preview, walk or
+    // settlement, until that device has a verified server clock (offline, then
+    // online with the measurement failing), and then resumes in its real phase.
+    simNow = Date.parse('2026-12-12T02:00:00.000Z');
+    await setPageTime(pageA, simNow);
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    const pickedUp = await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily);
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.goto('about:blank');
+
+    simNow += 2000;
+    await pageB.clock.setSystemTime(simNow + 30_000); // Device B runs 30 s fast.
+    await openPrivateAccount(pageB, false);
+    await pageB.evaluate(() => {
+      globalThis.measuredClock = { clockOffset: syntheticGame.clockOffset, ensureClockOffset: syntheticGame.ensureClockOffset };
+      syntheticGame.clockOffset = () => null;
+      syntheticGame.ensureClockOffset = async () => null;
+      location.hash = '#egg-delivery';
+    });
+    const clockHold = () => pageB.evaluate(() => {
+      const daily = JSON.parse(syntheticGame.storage.getItem()).egg.daily;
+      return {
+        phase: document.querySelector('#egg-board').dataset.phase,
+        title: document.querySelector('#egg-title').textContent,
+        hint: document.querySelector('#egg-hint').textContent,
+        retry: !document.querySelector('#egg-primary').hidden && document.querySelector('#egg-primary').textContent,
+        shown: document.querySelectorAll('#egg-board .arrow, #egg-board img.nest, #egg-board [data-neighbor]').length,
+        saved: { phase: daily.phase, path: daily.path.length, anchorDevice: daily.anchorDevice, settled: daily.settled },
+      };
+    });
+    await pageB.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'clock');
+    simNow += 10_000;
+    await pageB.clock.runFor(10_000);
+    await pageB.locator(`#egg-board .tile[data-cell="${pickedUp.route[1]}"]`).click({ force: true });
+    let hold = await clockHold();
+    assert.deepEqual({ phase: hold.phase, title: hold.title, shown: hold.shown, saved: hold.saved }, {
+      phase: 'clock', title: '先核对时间', shown: 0,
+      saved: { phase: 'preview', path: 1, anchorDevice: pickedUp.anchorDevice, settled: false },
+    }, 'an unmeasured clock shows no expired preview and saves no walk or settlement');
+
+    allowOfflineNetErrors = true;
+    await ctxB.setOffline(true);
+    await pageB.evaluate(() => dispatchEvent(new Event('offline')));
+    await pageB.locator('#private-status').getByText(/设备离线/).waitFor();
+    simNow += 2100;
+    await pageB.clock.runFor(2100);
+    hold = await clockHold();
+    assert.equal(hold.phase, 'clock');
+    assert.match(hold.hint, /离线/);
+    assert.equal(hold.retry, false, 'no retry is offered while offline');
+    await ctxB.setOffline(false);
+    allowOfflineNetErrors = false;
+    await pageB.evaluate(() => dispatchEvent(new Event('online')));
+    await pageB.evaluate(() => syntheticGame.sync());
+    await pageB.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    simNow += 2100;
+    await pageB.clock.runFor(2100);
+    hold = await clockHold();
+    assert.equal(hold.phase, 'clock', 'a failed online measurement keeps the hold');
+    assert.equal(hold.retry, '重新核对');
+    assert.equal(hold.saved.settled, false);
+
+    await pageB.evaluate(() => Object.assign(syntheticGame, measuredClock));
+    await pageB.locator('#egg-primary', { hasText: '重新核对' }).click();
+    await pageB.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'walk');
+    const resumedDaily = await pageB.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily);
+    assert.notEqual(resumedDaily.anchorDevice, pickedUp.anchorDevice, 'Device B anchors once its clock is verified');
+    await assertWalkDOMHidden(pageB);
+    for (let i = 1; i < pickedUp.route.length; i++) {
+      await pageB.locator(`#egg-board .tile[data-cell="${pickedUp.route[i]}"]`).click();
+    }
+    await pageB.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '送到啦！');
+    await pageB.locator('#egg-secondary', { hasText: '结束今天' }).click();
+    await pageB.locator('#egg-sheet-confirm', { hasText: '结束并结算' }).click();
+    await pageB.waitForFunction(() => document.querySelector('#egg-title')?.textContent === '今天结束啦');
+    await pageB.evaluate(() => syntheticGame.sync());
+    await pageB.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    const pickedUpSettled = await pageB.evaluate(roundId => {
+      const snap = JSON.parse(syntheticGame.storage.getItem());
+      return { last: snap.egg.last, credits: snap.rewards.months['2026-12'].completions.filter(c => c.roundId === roundId) };
+    }, pickedUp.roundId);
+    assert.equal(pickedUpSettled.last.roundId, pickedUp.roundId);
+    assert.ok(Math.abs(pickedUpSettled.last.at - simNow) < 2000, 'the settlement is stamped on the server clock');
+    assert.deepEqual(pickedUpSettled.credits.map(c => c.points), [3], 'the resumed challenge settles once on the family account');
+    await pageB.goto('about:blank');
+
+    // The server books a start but its receipt is lost, then the page reloads:
+    // the next tap asks for the same start and plays it instead of hitting the day limit.
+    await pageA.addInitScript(() => {
+      const realFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input.url;
+        if (globalThis.dropRoundReceipts > 0 && init?.method === 'POST' && /\/api\/game\/rounds$/.test(url)) {
+          globalThis.dropRoundReceipts--;
+          await realFetch(input, init);
+          throw new TypeError('Load failed');
+        }
+        return realFetch(input, init);
+      };
+    });
+    simNow = Date.parse('2026-12-13T02:00:00.000Z');
+    await setPageTime(pageA, simNow);
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.evaluate(() => { globalThis.dropRoundReceipts = 1; });
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.getByText('私库暂时无法开局，请联网后再试。').waitFor();
+    const lostReceipt = await pageA.evaluate(() => ({
+      daily: JSON.parse(syntheticGame.storage.getItem()).egg.daily,
+      held: JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'egg-held-start')),
+      available: syntheticGame.quota('egg-delivery', 'play').available,
+    }));
+    assert.equal(lostReceipt.daily, null);
+    assert.ok(lostReceipt.held?.id, 'the start ID is kept before the booking request');
+    assert.equal(lostReceipt.available, 0, 'the server booked the start whose receipt was lost');
+    await reloadKeepingClock(pageA);
+    await pageA.locator('#private-shell:not([hidden])').waitFor();
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    assert.equal(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.roundId),
+      lostReceipt.held.id, 'a lost receipt and a reload recover the same challenge');
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.goto('about:blank');
+
+    // The receipt arrives, but the page reloads before the first save.
+    simNow = Date.parse('2026-12-14T02:00:00.000Z');
+    await setPageTime(pageA, simNow);
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.evaluate(() => {
+      const reserve = syntheticGame.reserve;
+      syntheticGame.reserve = async (...args) => {
+        await reserve.apply(syntheticGame, args);
+        sessionStorage.setItem('bookedBeforeSave', args[0]);
+        location.reload();
+        return new Promise(() => {});
+      };
+    });
+    const reloaded = pageA.waitForEvent('load');
+    allowOfflineNetErrors = true; // The forced reload cuts off requests still in flight.
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await reloaded;
+    allowOfflineNetErrors = false;
+    if (await pageA.evaluate(() => Date.now()) < simNow) await pageA.clock.setSystemTime(simNow);
+    await pageA.locator('#private-shell:not([hidden])').waitFor();
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    const bookedUnsaved = await pageA.evaluate(() => ({
+      booked: sessionStorage.getItem('bookedBeforeSave'),
+      held: JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'egg-held-start'))?.id,
+      daily: JSON.parse(syntheticGame.storage.getItem()).egg.daily,
+    }));
+    assert.ok(bookedUnsaved.booked);
+    assert.equal(bookedUnsaved.held, bookedUnsaved.booked);
+    assert.equal(bookedUnsaved.daily, null);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    assert.equal(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.roundId),
+      bookedUnsaved.booked, 'a reload before the first save recovers the same challenge');
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.goto('about:blank');
+
+    // A booked start that is held for reuse is not consumed while the parent has paused the game.
+    const parentLimits = async paused => {
+      const { token } = await (await ctxA.request.post(privateUrl + '/api/login', { data: roles[0] })).json();
+      const headers = { Authorization: `Bearer ${token}` };
+      const current = await (await ctxA.request.get(`${privateUrl}/api/profiles/${profId}/limits`, { headers })).json();
+      const { daily_limit, observation_limit } = current.games['egg-delivery'];
+      const res = await ctxA.request.put(`${privateUrl}/api/profiles/${profId}/limits/egg-delivery`, {
+        headers, data: { daily_limit, observation_limit, paused },
+      });
+      assert.equal(res.status(), 200);
+    };
+    simNow = Date.parse('2026-12-15T02:00:00.000Z');
+    await setPageTime(pageA, simNow);
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.exposeFunction('rewindForPause', () => pageA.clock.setSystemTime(Date.parse('2026-12-15T01:50:00.000Z')));
+    await pageA.evaluate(() => {
+      const reserve = syntheticGame.reserve;
+      syntheticGame.reserve = async (...args) => {
+        const result = await reserve.apply(syntheticGame, args);
+        syntheticGame.reserve = reserve;
+        await rewindForPause();
+        return result;
+      };
+    });
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.getByText('设备时间往回调了，请家长核对时间。').waitFor();
+    const heldForPause = await pageA.evaluate(() => {
+      const id = JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'egg-held-start'))?.id;
+      return { id, reserved: syntheticGame.hasReservation(id), daily: JSON.parse(syntheticGame.storage.getItem()).egg.daily };
+    });
+    assert.ok(heldForPause.id && heldForPause.reserved && heldForPause.daily === null);
+    await parentLimits(true);
+    simNow = Date.parse('2026-12-15T02:00:05.000Z');
+    await pageA.clock.setSystemTime(simNow);
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.locator('#egg-notice').getByText('这款游戏已由家长暂停。').waitFor();
+    const pausedHold = await pageA.evaluate(id => ({
+      held: JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'egg-held-start'))?.id,
+      reserved: syntheticGame.hasReservation(id),
+      daily: JSON.parse(syntheticGame.storage.getItem()).egg.daily,
+    }), heldForPause.id);
+    assert.deepEqual(pausedHold, { held: heldForPause.id, reserved: true, daily: null },
+      'the parent pause is checked before a held booking is consumed, and the booking is kept');
+    await parentLimits(false);
+    await reloadKeepingClock(pageA);
+    await pageA.locator('#private-shell:not([hidden])').waitFor();
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    assert.equal(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.roundId),
+      heldForPause.id, 'after the parent resumes, the held booking is played');
     await pageA.evaluate(() => syntheticGame.sync());
     await pageA.goto('about:blank');
 
@@ -880,7 +1123,7 @@ try {
   }
 
   assert.deepEqual(problems, [], `Browser errors occurred:\n${problems.join('\n')}`);
-  console.log('PASS headless iPad WebKit verification (768x1024, 820x1180, 1024x768, legacy upgrade and egg-1 handover, 3->10->9pts, 120s walk timeout, 11->12, first-fail 0, 32-day dedup, private account concurrency/offline/observation/consent)');
+  console.log('PASS headless iPad WebKit verification (768x1024, 820x1180, 1024x768, legacy upgrade and egg-1 handover, 3->10->9pts, 120s walk timeout, 11->12, first-fail 0, 32-day dedup, private account concurrency/offline/observation/consent, unverified-clock hold, lost-receipt and pre-save reload recovery, parent pause before reuse)');
 } finally {
   await browser.close();
   await new Promise(resolve => publicHttp.close(resolve));

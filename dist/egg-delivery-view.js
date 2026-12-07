@@ -35,6 +35,10 @@ import { gameSetting, localId, remainingStarts, reserveStart } from './family.js
 
 const get = id => document.getElementById(id);
 
+const PARENT_PAUSED_NOTICE = '这款游戏已由家长暂停。';
+const CLOCK_WAIT_NOTICE = '这台设备要先联网核对时间，核对好就能接着玩。';
+const CLOCK_RETRY_MS = 10_000;
+
 function assetImage(name, className) {
   const image = new Image();
   image.src = `./media/egg/${name}.svg`;
@@ -75,8 +79,7 @@ export function setupEggMemory({
   const root = get('egg-memory');
   if (!root) return null;
   setEggDevice(eggDeviceId());
-  let anchorTried = null;
-  let offsetTried = null;
+  let clockAttempt = null;
   const currentOffset = () => privateGame ? (privateGame.clockOffset?.() ?? null) : 0;
   const update = (change, options) => writeFamily((family, at, rollback) => {
     anchorEggDaily(family, currentOffset());
@@ -458,6 +461,7 @@ export function setupEggMemory({
     await runSerialized(async () => {
       const at = now();
       const rollMsg = await update((family, t) => {
+        if (needsEggAnchor(family.egg?.daily)) return CLOCK_WAIT_NOTICE;
         rollEggDaily(family, t);
         return null;
       }, { checkpoint: false });
@@ -467,6 +471,10 @@ export function setupEggMemory({
       }
       if (privateGame) await privateGame.refreshQuota?.();
       const family = getFamily();
+      if (gameSetting(family, EGG_GAME).paused) {
+        setNotice(PARENT_PAUSED_NOTICE);
+        return;
+      }
       const held = heldStart(family);
       const blocked = !held && startMessage(family, EGG_GAME, at, 'practice');
       if (blocked) {
@@ -474,6 +482,9 @@ export function setupEggMemory({
         return;
       }
       const roundId = held ?? localId();
+      // The ID is kept before booking so a lost receipt or a reload before the
+      // first save asks the server for the same start again.
+      if (privateGame && !held) holdStart(roundId, effectiveToday(at, family));
       // Only skip reserve when an unconsumed start reservation is still held;
       // otherwise re-acquire the reservation idempotently from the server or slot.
       if (privateGame && !(held && privateGame.hasReservation?.(held))) {
@@ -482,6 +493,9 @@ export function setupEggMemory({
           bankVersion: EGG_MEMORY_BANK_VERSION,
         });
         if (error) {
+          // A paused game keeps its booking for when the parent resumes it.
+          const refusal = privateGame.startRefusal?.(roundId);
+          if (refusal && refusal !== 'game_paused') holdStart(null);
           setNotice(error);
           await privateGame.sync?.();
           return;
@@ -502,6 +516,7 @@ export function setupEggMemory({
         const startAt = Number.isFinite(trustedStartAt) ? trustedStartAt : t;
         const targetDay = reservedDay ?? shanghaiDate(startAt);
         if (fam.egg?.last?.day === targetDay) return '今天的挑战已经开始或结束了。';
+        if (gameSetting(fam, EGG_GAME).paused) return PARENT_PAUSED_NOTICE;
         const reserved = reserveStart(fam, EGG_GAME, 'practice', startAt, roundId, {
           plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
         });
@@ -539,6 +554,7 @@ export function setupEggMemory({
       let pendingEnd = null;
       const msg = await update((family, t, rollback) => {
         if (rollback) return '设备时间往回调了，请家长核对时间。';
+        if (needsEggAnchor(family.egg?.daily)) return CLOCK_WAIT_NOTICE;
         if (rollEggDaily(family, t)) return '已跨到新的一天，昨天已按最高步数结算。';
         if (gameSetting(family, EGG_GAME).paused) return '这款游戏已由家长暂停。';
         const outcome = startEggLevel(family, t, { length: nextLength });
@@ -569,6 +585,7 @@ export function setupEggMemory({
     await runSerialized(async () => {
       let pendingEnd = null;
       const msg = await update((family, t) => {
+        if (needsEggAnchor(family.egg?.daily)) return CLOCK_WAIT_NOTICE;
         if (rollEggDaily(family, t)) return null;
         const daily = family.egg?.daily;
         if (!daily || daily.settled) return null;
@@ -602,6 +619,7 @@ export function setupEggMemory({
         let pendingEnd = null;
         await update((family, t) => {
           const daily = family.egg?.daily;
+          if (needsEggAnchor(daily)) return null;
           const settled = expireEggDaily(family, t);
           if (settled) {
             pendingEnd = {
@@ -631,6 +649,7 @@ export function setupEggMemory({
     await runSerialized(async () => {
       let resumedWalkCell = -1;
       await update((family, t) => {
+        if (needsEggAnchor(family.egg?.daily)) return null;
         if (rollEggDaily(family, t)) return null;
         toggleEggPause(family, paused, t);
         if (!paused && family.egg?.daily?.phase === 'walk') {
@@ -835,6 +854,7 @@ export function setupEggMemory({
       let pendingEnd = null;
       const msg = await update((family, t, rollback) => {
         if (rollback) return '设备时间往回调了，请家长核对时间。';
+        if (needsEggAnchor(family.egg?.daily)) return CLOCK_WAIT_NOTICE;
         if (gameSetting(family, EGG_GAME).paused) return '这款游戏已由家长暂停。';
         const res = walkEggStep(family, cell, t);
         if (!res) return null;
@@ -890,6 +910,23 @@ export function setupEggMemory({
     }
   }
 
+  function measureClock(daily, at) {
+    if (clockAttempt?.running) return;
+    if (clockAttempt?.roundId === daily.roundId && Math.abs(at - clockAttempt.at) < CLOCK_RETRY_MS) return;
+    const offset = currentOffset();
+    if (!Number.isFinite(offset) && (!privateGame || privateGame.offline?.())) return;
+    const attempt = { roundId: daily.roundId, at, running: true };
+    clockAttempt = attempt;
+    const measured = Number.isFinite(offset) ? Promise.resolve(offset) : privateGame.ensureClockOffset?.();
+    void Promise.resolve(measured)
+      .then(value => Number.isFinite(value) ? update(() => null) : null)
+      .catch(() => null)
+      .finally(() => {
+        attempt.running = false;
+        render();
+      });
+  }
+
   function render() {
     if (!active || disposed) return;
     clearTimeout(timer);
@@ -898,22 +935,11 @@ export function setupEggMemory({
     const today = effectiveToday(at, family);
 
     const picked = family.egg?.daily;
-    if (needsEggAnchor(picked)) {
-      const offset = currentOffset();
-      if (Number.isFinite(offset) && anchorTried !== picked.roundId) {
-        anchorTried = picked.roundId;
-        void update(() => null).then(() => render());
-        return;
-      }
-      if (!Number.isFinite(offset) && privateGame && !privateGame.offline?.() && offsetTried !== picked.roundId) {
-        offsetTried = picked.roundId;
-        void privateGame.ensureClockOffset?.()
-          .then(measured => Number.isFinite(measured) ? update(() => null) : null)
-          .then(() => render());
-        return;
-      }
-    }
-    if (family.egg?.daily && family.egg.daily.day !== shanghaiDate(eggTrustedNow(family.egg.daily, at))) {
+    // A challenge picked up from another device stays on hold, with no route
+    // shown and nothing settled, until its times can be moved onto this clock.
+    const clockWait = needsEggAnchor(picked);
+    if (clockWait) measureClock(picked, at);
+    if (!clockWait && picked && picked.day !== shanghaiDate(eggTrustedNow(picked, at))) {
       void update((f, t) => {
         rollEggDaily(f, t);
         return null;
@@ -1111,6 +1137,35 @@ export function setupEggMemory({
     }
 
     // Daily mode
+    if (clockWait) {
+      localReady = false;
+      replayIndex = null;
+      drawBoard({ layout: picked.layout ?? '5x5-open', route: [], path: [], paused: true, blocked: true }, 'clock', -1);
+      setProgress(0, 0);
+      setMeter('今天已走对', `${picked.bestPassed} 步`);
+      setAction(ui.primary);
+      setAction(ui.secondary);
+      setAction(ui.pause);
+      ui.observe.hidden = true;
+      const offline = !privateGame || privateGame.offline?.();
+      if (parentPaused) {
+        setHeading('今日挑战', '家长已暂停', '目前由家长暂停这款游戏，其他玩法仍可继续。');
+      } else {
+        setHeading('今日挑战', '先核对时间', offline
+          ? '这台设备离线了。联网核对好时间，就能接着玩。'
+          : '正在和家庭档案核对时间，好了就能接着玩。');
+        if (!offline) {
+          setAction(ui.primary, '重新核对', () => {
+            clockAttempt = null;
+            render();
+          });
+          if (clockAttempt?.running) ui.primary.disabled = true;
+        }
+      }
+      timer = setTimeout(render, 2000);
+      return;
+    }
+
     const daily = currentDailyView(family, at);
     const timeoutAt = eggDailyTimeoutAt(daily);
     if (timeoutAt !== null && at >= timeoutAt && !expiring) {
