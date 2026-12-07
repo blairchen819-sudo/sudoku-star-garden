@@ -1,0 +1,534 @@
+// Headless browser acceptance for the ten-level tray Number Detective (Chromium and WebKit, touch).
+// Usage: node scripts/number-detective-browser-check.mjs [chromium|webkit|all]
+// Public entry on a static dist/ server, family entry on the in-memory synthetic server.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium, webkit } from 'playwright';
+import { FAMILY_SAVE_KEY, readFamily, reserveStart, serializeFamily } from '../dist/family.js';
+import { planDetective, TRAY_LEVELS } from '../dist/number-detective.js';
+import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
+import { openStore } from '../private/store.js';
+import { privateServer } from '../private/server.js';
+import { roles, seedSynthetic } from '../private/seed.js';
+
+const requested = process.argv[2] ?? 'all';
+const engines = requested === 'all' ? ['chromium', 'webkit'] : [requested];
+const launchers = { chromium, webkit };
+const dist = new URL('../dist/', import.meta.url);
+const evidence = new URL('../output/evidence/number-detective/', import.meta.url);
+await mkdir(evidence, { recursive: true });
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp', mp3: 'audio/mpeg',
+  svg: 'image/svg+xml', txt: 'text/plain', json: 'application/json' };
+const game = 'number-detective';
+const noon = Date.parse('2026-12-07T04:00:00.000Z'); // 12:00 Beijing, 2026-12-07
+const results = [];
+
+const site = createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';
+  if (!/^[\w./-]+$/.test(path) || path.includes('..')) return res.writeHead(404).end();
+  try {
+    const body = await readFile(new URL(path, dist));
+    res.writeHead(200, { 'Content-Type': types[path.split('.').at(-1)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' })
+      .end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+}).listen(0, '127.0.0.1');
+await once(site, 'listening');
+const publicBase = `http://127.0.0.1:${site.address().port}/`;
+
+// Playwright's screenshot injects a style that the site's CSP refuses in WebKit.
+const shooting = new WeakSet();
+async function shot(page, path) {
+  shooting.add(page);
+  try {
+    await page.screenshot({ path });
+    await new Promise(resolve => setTimeout(resolve, 50));
+  } finally {
+    shooting.delete(page);
+  }
+}
+
+function watched(page, label, errors) {
+  page.setDefaultTimeout(15_000);
+  page.on('pageerror', error => {
+    errors.push(`${label}: ${error.message}`);
+    if (process.env.VERBOSE) console.error(label, error.stack);
+  });
+  page.on('console', message => {
+    if (shooting.has(page) && /Refused to apply a stylesheet/.test(message.text())) return;
+    if (message.type() === 'error' && !/Failed to load resource/.test(message.text())) {
+      errors.push(`${label}: ${message.text()}`);
+      if (process.env.VERBOSE) console.error(label, page.url(), new Error('console').stack);
+    }
+  });
+}
+
+const shell = page => page.locator('.detective-shell');
+async function waitPhase(page, phase) {
+  try {
+    await page.locator(`.detective-shell[data-phase="${phase}"]`).waitFor();
+  } catch (error) {
+    const state = await page.evaluate(() => [document.querySelector('.detective-level')?.textContent, document.querySelector('.detective-shell')?.dataset.phase,
+      document.querySelector('.detective-title')?.textContent, document.querySelector('#new-game-notice')?.textContent]);
+    throw new Error(`waiting for ${phase}, page shows ${JSON.stringify(state)}`, { cause: error });
+  }
+}
+// Buttons ignore taps for a moment after the screen changes.
+// Saves finish on the page clock, and the shell ignores taps for a moment after a new screen.
+const tap = async (page, name) => {
+  const button = shell(page).getByRole('button', { name, exact: true });
+  for (let step = 0; step < 40 && !(await button.isVisible()); step += 1) await page.clock.runFor(100);
+  await page.clock.runFor(400);
+  await button.tap();
+};
+const tray = (page, side) => page.locator(`.detective-tray[data-side="${side}"]`);
+const scoreOf = async page => Number(await page.locator('.detective-score strong').textContent());
+const title = page => page.locator('.detective-title').textContent();
+
+async function noOverflow(page, label) {
+  const { scroll, width, sideBySide } = await page.evaluate(() => {
+    const [left, right] = [...document.querySelectorAll('.detective-tray')].map(node => node.getBoundingClientRect());
+    return { scroll: document.documentElement.scrollWidth, width: innerWidth,
+      sideBySide: !left || !right || (Math.abs(left.top - right.top) < 2 && left.right <= right.left) };
+  });
+  assert.ok(scroll <= width, `${label}: no horizontal overflow (${scroll} > ${width})`);
+  assert.ok(sideBySide, `${label}: the trays stay side by side`);
+}
+
+// Plays the open level through the visible trays only.
+async function playLevel(page, outcome, { expectedLevel, reloadWhileWatching = false, doubleTap = false, started = false } = {}) {
+  if (!started) await tap(page, '开始看线索');
+  await waitPhase(page, 'watch');
+  const counts = await page.evaluate(() => [...document.querySelectorAll('.detective-tray')]
+    .map(node => node.querySelectorAll('.detective-piece').length));
+  const rule = TRAY_LEVELS[expectedLevel - 1];
+  assert.ok(counts.every(count => count >= rule.min && count <= rule.max), `level ${expectedLevel} counts ${counts}`);
+  assert.notEqual(counts[0], counts[1]);
+  assert.equal((await page.locator('.detective-count').allTextContents()).join(''), '', 'no counts before answering');
+  assert.doesNotMatch(await page.locator('.detective-stage').innerText(), new RegExp(`(^|\\D)(${counts[0]}|${counts[1]}) 个`));
+  assert.equal(await page.locator('.detective-countdown strong').textContent(), String(rule.watchMs / 1000));
+  assert.match(await page.locator('.detective-level').textContent(), new RegExp(`第 ${expectedLevel} / 10 关`));
+  if (reloadWhileWatching) {
+    await page.clock.runFor(1000);
+    await page.reload();
+    await waitPhase(page, 'compare');
+  } else {
+    await page.clock.runFor(1000);
+    assert.equal(await page.locator('.detective-countdown strong').textContent(), String(Math.ceil((rule.watchMs - 1000) / 1000)));
+    await page.clock.runFor(rule.watchMs);
+    await waitPhase(page, 'compare');
+  }
+  assert.equal(await page.locator('.detective-piece').count(), 0, 'both trays are covered');
+  assert.equal(await page.locator('.detective-countdown').isVisible(), false, 'the countdown leaves once covered');
+  const winner = counts[0] > counts[1] ? 0 : 1;
+  const before = await scoreOf(page);
+  if (outcome === 'wrong') {
+    await tray(page, 1 - winner).tap();
+    await waitPhase(page, 'reveal');
+    assert.equal(await title(page), '再看一眼');
+    assert.deepEqual(await page.locator('.detective-count').allTextContents(), counts.map(count => `${count} 个`));
+    assert.equal(await scoreOf(page), before);
+    await tap(page, '再试这关');
+    await waitPhase(page, 'ready');
+    return { counts, points: 0 };
+  }
+  if (doubleTap) {
+    const box = await tray(page, winner).boundingBox();
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  } else {
+    await tray(page, winner).tap();
+  }
+  await waitPhase(page, 'offer');
+  assert.equal(await scoreOf(page), before + 1, 'a right comparison is +1 once');
+  if (outcome === 'skip') {
+    await tap(page, '跳过加分');
+  } else {
+    await tap(page, '挑战加分');
+    await waitPhase(page, 'numbers');
+    const pad = page.locator('.detective-pad');
+    await pad.getByRole('button', { name: String(counts[0]), exact: true }).tap();
+    const right = outcome === 'half' ? (counts[1] === 20 ? 19 : counts[1] + 1) : counts[1];
+    await pad.getByRole('button', { name: String(right), exact: true }).tap();
+    await page.clock.runFor(400);
+    await shell(page).getByRole('button', { name: '提交两盘答案', exact: true }).dblclick();
+  }
+  await waitPhase(page, 'reveal');
+  const points = outcome === 'exact' ? 2 : 1;
+  assert.equal(await scoreOf(page), before + points);
+  assert.equal(await title(page), { skip: '这一关拿到 1 分', half: '比较答对，保留 1 分', exact: '两盘都对，再加 1 分！' }[outcome]);
+  assert.deepEqual(await page.locator('.detective-count').allTextContents(), counts.map(count => `${count} 个`));
+  await tap(page, expectedLevel === 10 ? '查看本局成绩' : '下一关');
+  return { counts, points };
+}
+
+async function save(page, family = false) {
+  return page.evaluate(([key, family]) => JSON.parse(family ? syntheticGame.storage.getItem() : localStorage.getItem(key)),
+    [FAMILY_SAVE_KEY, family]);
+}
+const completions = state => Object.values(state.rewards.months).flatMap(month => month.completions);
+const redemptions = state => Object.values(state.rewards.months).flatMap(month => month.redemptions);
+const detectiveRounds = state => state.protection.rounds.filter(row => row.game === game);
+
+function historySave(at) {
+  const family = readFamily(null, true);
+  setGift(family.rewards, null, '合成贴纸', 50);
+  recordCompletion(family.rewards, 'sudoku:history', 900, at - 7_200_000, 'sudoku');
+  assert.equal(redeemGift(family.rewards, redemptionOffer(monthlyProgress(family.rewards, at), family.rewards.gifts[0]),
+    at - 3_600_000, 'redeem:history'), null);
+  return family;
+}
+
+async function publicChecks(browser, engine) {
+  const errors = [];
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+  const page = await context.newPage();
+  watched(page, `${engine} public`, errors);
+  await page.clock.install({ time: noon });
+  await page.goto(publicBase);
+  await page.evaluate(([key, raw]) => localStorage.setItem(key, raw), [FAMILY_SAVE_KEY, serializeFamily(historySave(noon))]);
+  await page.goto(publicBase + '#number-detective');
+  await page.reload();
+  await waitPhase(page, 'home');
+  assert.equal(await page.locator('#new-game-options').isVisible(), false, 'the old form is not used for normal play');
+  assert.match(await page.locator('.detective-quota').textContent(), /今日还可开 3 局/);
+  await noOverflow(page, 'iPad portrait home');
+
+  // Round 1: a wrong pick retries the level, then skip, half, a reload while looking and full counts.
+  const plan = ['wrong', 'skip', 'half', 'exact', 'exact', 'exact', 'exact', 'exact', 'exact', 'exact', 'exact'];
+  let level = 1;
+  let total = 0;
+  for (const [index, outcome] of plan.entries()) {
+    const reloadWhileWatching = level === 4;
+    const { points } = await playLevel(page, outcome, { expectedLevel: level, reloadWhileWatching, doubleTap: index === 1 });
+    if (reloadWhileWatching) assert.match(await page.locator('.detective-quota').textContent(), /今日还可开 2 局/);
+    total += points;
+    if (level === 3 && outcome === 'exact') {
+      await shot(page, new URL(`${engine}-ipad-next-level.png`, evidence).pathname);
+    }
+    if (outcome !== 'wrong') level++;
+  }
+  await waitPhase(page, 'done');
+  assert.equal(total, 18);
+  assert.equal(await title(page), '十关全通关！');
+  assert.equal(await page.locator('.detective-end strong').textContent(), '18 / 20');
+  let state = await save(page);
+  const first = detectiveRounds(state).at(-1);
+  assert.equal(first.end_reason, 'completed');
+  assert.equal(detectiveRounds(state).length, 1, 'the retry and the reload did not open another round');
+  assert.deepEqual(completions(state).map(entry => [entry.roundId, entry.points]), [['sudoku:history', 900], [first.round_id, 18]]);
+  assert.deepEqual(redemptions(state).map(entry => entry.id), ['redeem:history']);
+  assert.equal(monthlyProgress(state.rewards, noon).earned, 918);
+
+  // Round 2 ends early and keeps its point; round 3 ends while looking with none.
+  await tap(page, '再玩一局');
+  await playLevel(page, 'skip', { expectedLevel: 1, started: true });
+  await tap(page, '结束本局');
+  await page.locator('dialog.detective-sheet').getByRole('button', { name: '结束并结算' }).tap();
+  await waitPhase(page, 'done');
+  assert.equal(await page.locator('.detective-end strong').textContent(), '1 / 20');
+  await tap(page, '再玩一局');
+  await waitPhase(page, 'watch');
+  await tap(page, '结束本局');
+  await page.locator('dialog.detective-sheet').getByRole('button', { name: '结束并结算' }).tap();
+  await waitPhase(page, 'done');
+  assert.equal(await shell(page).getByRole('button', { name: '再玩一局' }).count(), 0, 'no fourth round today');
+  assert.match(await page.locator('.detective-detail').textContent(), /今天能开的局都玩过了/);
+  await page.reload();
+  await waitPhase(page, 'home');
+  assert.equal(await title(page), '明天再来破案吧');
+  assert.equal(await shell(page).getByRole('button', { name: '开始看线索' }).count(), 0);
+  assert.match(await page.locator('.detective-quota').textContent(), /今天的局已开完/);
+  state = await save(page);
+  assert.equal(detectiveRounds(state).length, 3);
+  assert.deepEqual(completions(state).map(entry => entry.points), [900, 18, 1]);
+
+  // Beijing midnight gives three new rounds; a round started before midnight continues on its own day.
+  const lateEvening = Date.parse('2026-12-08T15:58:00.000Z'); // 23:58 Beijing, 2026-12-08
+  await page.clock.setSystemTime(lateEvening);
+  await page.clock.runFor(500);
+  assert.match(await page.locator('.detective-quota').textContent(), /今日还可开 3 局/);
+  // Observation keeps the old questions at zero points and shares the day's starts.
+  await shell(page).getByRole('button', { name: '家长观察' }).tap();
+  await page.locator('dialog.detective-sheet').getByRole('button', { name: '入门观察' }).tap();
+  await page.locator('#new-game-play .edu-game').waitFor();
+  const observation = detectiveRounds(await save(page)).at(-1);
+  assert.equal(observation.mode, 'observation');
+  for (let index = 0; index < observation.plan.questions.length; index++) {
+    const axis = page.locator('#new-game-play .edu-number-line input');
+    if (await axis.count()) await page.locator('#new-game-play').getByRole('button', { name: '确认位置' }).tap();
+    else await page.locator('#new-game-play .edu-controls button').first().tap();
+  }
+  await waitPhase(page, 'home');
+  assert.equal(await page.locator('#new-game-notice').textContent(), '观察已结束，不计分。');
+  assert.deepEqual(completions(await save(page)).map(entry => entry.points), [900, 18, 1]);
+
+  assert.match(await page.locator('.detective-quota').textContent(), /今日还可开 2 局/);
+  await tap(page, '开始看线索');
+  await waitPhase(page, 'watch');
+  await page.clock.runFor(TRAY_LEVELS[0].watchMs + 100);
+  await waitPhase(page, 'compare');
+  await page.clock.setSystemTime(lateEvening + 4 * 60_000);
+  await page.clock.runFor(500);
+  assert.match(await page.locator('.detective-quota').textContent(), /今日还可开 3 局/, 'the next day keeps all three');
+  const crossing = detectiveRounds(await save(page)).at(-1);
+  assert.equal(crossing.started_shanghai_date, '2026-12-08');
+  const counts = crossing.snapshot.current.counts;
+  await tray(page, counts[0] > counts[1] ? 0 : 1).tap();
+  await tap(page, '跳过加分');
+  await tap(page, '下一关');
+  await tap(page, '结束本局');
+  await page.locator('dialog.detective-sheet').getByRole('button', { name: '结束并结算' }).tap();
+  await waitPhase(page, 'done');
+  state = await save(page);
+  assert.equal(detectiveRounds(state).at(-1).end_reason, 'manual_exit');
+  assert.equal(completions(state).at(-1).points, 1);
+
+  // Other entries still load.
+  for (const hash of ['', '#sudoku', '#dino', '#egg-delivery', '#insect-light']) {
+    await page.goto(publicBase + hash);
+    await page.waitForTimeout(150);
+  }
+  await page.goto(publicBase);
+  await page.locator('#lobby a[href="#number-detective"]').tap();
+  await waitPhase(page, 'home');
+  await context.close();
+  assert.deepEqual(errors, []);
+  results.push(`${engine} 公开 iPad 触控：十关 18 分（错题重试、双击、跳过、半对、看图时刷新恢复盖住）、三局后拒开第四局、提前结束保分、观察零分、北京时间跨日、旧积分与兑换保留、其它入口`);
+}
+
+async function layoutChecks(browser, engine) {
+  const errors = [];
+  for (const [label, viewport, reducedMotion] of [
+    ['iPad-landscape', { width: 1024, height: 768 }, 'no-preference'],
+    ['iPad-air', { width: 820, height: 1180 }, 'no-preference'],
+    ['phone', { width: 390, height: 844 }, 'reduce'],
+    ['narrow', { width: 320, height: 568 }, 'no-preference'],
+  ]) {
+    const context = await browser.newContext({ viewport, hasTouch: true, reducedMotion });
+    const page = await context.newPage();
+    watched(page, `${engine} ${label}`, errors);
+    await page.clock.install({ time: noon });
+    await page.goto(publicBase + '#number-detective');
+    await waitPhase(page, 'home');
+    await noOverflow(page, label);
+    await tap(page, '开始看线索');
+    await waitPhase(page, 'watch');
+    await noOverflow(page, `${label} watch`);
+    assert.equal(await page.locator('.detective-countdown').isVisible(), true, `${label}: the seconds stay visible`);
+    assert.equal(await page.locator('.detective-clock').isVisible(), reducedMotion !== 'reduce');
+    await page.waitForTimeout(500);
+    const lids = await page.locator('.detective-lid').evaluateAll(nodes => nodes.map(node => {
+      const lid = node.getBoundingClientRect();
+      const field = node.parentElement.getBoundingClientRect();
+      return lid.bottom <= field.top + 1;
+    }));
+    assert.deepEqual(lids, [true, true], `${label}: both lids are open while looking`);
+    await shot(page, new URL(`${engine}-${label}-watch.png`, evidence).pathname);
+    await page.clock.runFor(TRAY_LEVELS[0].watchMs + 100);
+    await waitPhase(page, 'compare');
+    const counts = (await save(page)).protection.rounds.at(-1).snapshot.current.counts;
+    await tray(page, counts[0] > counts[1] ? 0 : 1).tap();
+    await tap(page, '挑战加分');
+    await waitPhase(page, 'numbers');
+    await noOverflow(page, `${label} numbers`);
+    const key = await page.locator('.detective-pad button').first().boundingBox();
+    assert.ok(key.height >= 44 && key.width >= 44, `${label}: number keys are at least 44 px`);
+    await shot(page, new URL(`${engine}-${label}-numbers.png`, evidence).pathname);
+    await context.close();
+  }
+  assert.deepEqual(errors, []);
+  results.push(`${engine} 版式：iPad 横竖屏、手机和 320 宽无横向溢出且两盘并排，数字键不小于 44 px，减少动态效果时保留秒数`);
+}
+
+async function legacyChecks(browser, engine) {
+  const errors = [];
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+  const page = await context.newPage();
+  watched(page, `${engine} legacy`, errors);
+  await page.clock.install({ time: noon });
+  const family = historySave(noon);
+  const plan = planDetective({ mode: 'practice', difficulty: 'low' });
+  const round = reserveStart(family, game, 'practice', noon - 30_000, 'nd:legacy-open', {
+    difficulty: plan.difficulty, condition: plan.condition, plan, item_ids: plan.questions.map(item => item.id),
+    deadline: noon + 90_000, resume_owner: 'another-tab',
+  });
+  round.snapshot = { index: 1, correct: 1, hints: 0, draft: 0 };
+  await page.goto(publicBase);
+  await page.evaluate(([key, raw]) => localStorage.setItem(key, raw), [FAMILY_SAVE_KEY, serializeFamily(family)]);
+  await page.goto(publicBase + '#number-detective');
+  await page.reload();
+  const frame = page.locator('#new-game-play .edu-game');
+  await frame.waitFor();
+  for (let index = 1; index < plan.questions.length; index++) {
+    if (await frame.locator('.edu-number-line input').count()) await frame.getByRole('button', { name: '确认位置' }).tap();
+    else await frame.locator('.edu-controls button').first().tap();
+  }
+  await waitPhase(page, 'home');
+  const state = await save(page);
+  assert.equal(detectiveRounds(state)[0].end_reason, 'completed');
+  assert.deepEqual(completions(state).map(entry => [entry.roundId, entry.points]), [['sudoku:history', 900], ['nd:legacy-open', 10]]);
+  assert.match(await page.locator('.detective-quota').textContent(), /今日还可开 2 局/, 'the old round keeps its booked start');
+  await context.close();
+  assert.deepEqual(errors, []);
+  results.push(`${engine} 旧题库在途局：续玩完成仍按原规则 10 分，占用原开局`);
+}
+
+async function familyChecks(browser, engine) {
+  const tmp = await mkdtemp(join(tmpdir(), 'number-detective-family-'));
+  const keyfile = join(tmp, 'server.key');
+  const certfile = join(tmp, 'server.crt');
+  execFileSync(process.env.OPENSSL_BIN ?? 'openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyfile, '-out', certfile], { stdio: 'ignore' });
+  const tls = { key: await readFile(keyfile), cert: await readFile(certfile) };
+  await rm(tmp, { recursive: true });
+  let now = noon;
+  const store = openStore(':memory:', () => now, { accountSync: true });
+  await seedSynthetic(store, now, { accountSync: true });
+  const server = privateServer(store, { tls }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `https://127.0.0.1:${server.address().port}`;
+  const errors = [];
+  const refused = [];
+  const contexts = await Promise.all([{ width: 768, height: 1024 }, { width: 820, height: 1180 }, { width: 1024, height: 768 }]
+    .map(viewport => browser.newContext({ ignoreHTTPSErrors: true, viewport, hasTouch: true, serviceWorkers: 'block' })));
+  try {
+    const [pageA, pageB, pageParent] = await Promise.all(contexts.map(context => context.newPage()));
+    for (const [label, page] of [['A', pageA], ['B', pageB], ['parent', pageParent]]) {
+      watched(page, `${engine} family ${label}`, errors);
+      await page.clock.install({ time: now });
+      page.on('response', async response => {
+        if (response.status() >= 400) refused.push({ label, status: response.status(), url: response.url(), body: await response.text().catch(() => '') });
+      });
+    }
+    const settlements = [];
+    pageA.on('request', request => {
+      if (request.method() === 'PUT' && request.url().endsWith('/api/game/play-state') &&
+        request.postDataJSON()?.snapshot?.protection?.rounds?.some(row => row.game === game && row.end_reason)) {
+        settlements.push(request.postDataJSON());
+      }
+    });
+    // The server clock follows the page clock, which moves on with every look and tap.
+    const follow = async page => { now = Math.max(now, await page.evaluate(() => Date.now())); };
+    const api = async (context, path, method = 'GET', data, token) => {
+      const response = await context.request.fetch(base + '/api' + path, { method, data,
+        headers: token ? { Authorization: 'Bearer ' + token } : {} });
+      return { status: response.status(), body: await response.json() };
+    };
+    const login = async page => {
+      await page.goto(base);
+      await page.locator('[name=username]').fill(roles[0].username);
+      await page.locator('[name=password]').fill(roles[0].password);
+      await page.getByRole('button', { name: '登录' }).click();
+      await page.locator('#parent:not([aria-busy])').waitFor();
+    };
+    await login(pageParent);
+    await pageParent.getByRole('button', { name: '同意采集' }).click();
+    await pageParent.locator('#profile').getByText(/已同意/).waitFor();
+    let token = (await api(contexts[2], '/login', 'POST', roles[0])).body.token;
+    const profileId = (await api(contexts[2], '/profiles', 'GET', undefined, token)).body[0].id;
+    const limit = (dailyLimit, paused = false) => api(contexts[2], `/profiles/${profileId}/limits/${game}`, 'PUT',
+      { daily_limit: dailyLimit, observation_limit: 1, paused }, token);
+    for (const page of [pageA, pageB]) {
+      await login(page);
+      await page.getByRole('button', { name: '进入家庭游戏' }).click();
+      await page.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+      await page.locator('#lobby a[href="#number-detective"]').tap();
+      await waitPhase(page, 'home');
+      assert.match(await page.locator('.detective-quota').textContent(), /今日还可开 3 局/);
+    }
+
+    // Both devices ask for the only start left: one round opens.
+    assert.equal((await limit(1)).status, 200);
+    await Promise.all([pageA, pageB].map(page => page.evaluate(() => syntheticGame.refreshQuota())));
+    await Promise.all([pageA, pageB].map(page => tap(page, '开始看线索')));
+    await Promise.all([pageA, pageB].map(page => page.waitForFunction(() =>
+      document.querySelector('.detective-shell')?.dataset.phase === 'watch' || document.querySelector('#new-game-notice')?.textContent)));
+    const phases = await Promise.all([pageA, pageB].map(page => shell(page).getAttribute('data-phase')));
+    assert.equal(phases.filter(phase => phase === 'watch').length, 1, `exactly one device opens the last round (${phases})`);
+    const [winner, loser] = phases[0] === 'watch' ? [pageA, pageB] : [pageB, pageA];
+    assert.match(await loser.locator('#new-game-notice').textContent(), /次数已用完|已用完/);
+    await winner.clock.runFor(TRAY_LEVELS[0].watchMs + 100);
+    await waitPhase(winner, 'compare');
+    let counts = (await save(winner, true)).protection.rounds.findLast(row => row.game === game).snapshot.current.counts;
+    await tray(winner, counts[0] > counts[1] ? 0 : 1).tap();
+    await tap(winner, '挑战加分');
+    const pad = winner.locator('.detective-pad');
+    await pad.getByRole('button', { name: String(counts[0]), exact: true }).tap();
+    await pad.getByRole('button', { name: String(counts[1]), exact: true }).tap();
+    await tap(winner, '提交两盘答案');
+    await tap(winner, '下一关');
+    await playLevel(winner, 'skip', { expectedLevel: 2 });
+    await follow(winner);
+    await tap(winner, '结束本局');
+    await winner.locator('dialog.detective-sheet').getByRole('button', { name: '结束并结算' }).tap();
+    await waitPhase(winner, 'done');
+    await winner.evaluate(() => syntheticGame.sync());
+    const roundId = detectiveRounds(await save(winner, true)).at(-1).round_id;
+    await loser.evaluate(() => syntheticGame.sync());
+    let shared = await save(loser, true);
+    assert.deepEqual(completions(shared).filter(entry => entry.source === game).map(entry => [entry.roundId, entry.points]), [[roundId, 3]]);
+    if (winner === pageA) {
+      assert.ok(settlements.length, 'captured the settlement write');
+      const grant = await pageA.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant')).token);
+      const replay = await api(contexts[0], '/game/play-state', 'PUT', settlements.at(-1), grant);
+      assert.equal(replay.status, 200);
+      assert.equal(replay.body.duplicate, true, 'a replayed settlement is not booked again');
+    }
+
+    // Day 2: a parent pause ends the round and keeps what was earned.
+    now = Date.parse('2026-12-07T16:30:00.000Z'); // 00:30 Beijing the next day, inside the 24 h device grant
+    for (const page of [pageA, pageB, pageParent]) await page.clock.setSystemTime(now);
+    token = (await api(contexts[2], '/login', 'POST', roles[0])).body.token;
+    assert.equal((await limit(3)).status, 200);
+    await loser.evaluate(() => syntheticGame.refreshQuota());
+    await loser.clock.runFor(500);
+    assert.match(await loser.locator('.detective-quota').textContent(), /今日还可开 3 局/);
+    await playLevel(loser, 'exact', { expectedLevel: 1 });
+    await follow(loser);
+    await loser.evaluate(() => syntheticGame.sync());
+    assert.equal((await limit(3, true)).status, 200);
+    await loser.evaluate(() => syntheticGame.refreshQuota());
+    await loser.clock.runFor(500);
+    await follow(loser);
+    await tap(loser, '开始看线索').catch(() => {});
+    await waitPhase(loser, 'done');
+    assert.match(await loser.locator('.detective-detail').textContent(), /家长暂停/);
+    await loser.evaluate(() => syntheticGame.sync());
+    await winner.evaluate(() => syntheticGame.sync());
+    shared = await save(winner, true);
+    assert.deepEqual(completions(shared).filter(entry => entry.source === game).map(entry => entry.points), [3, 2]);
+    assert.equal((await limit(3)).status, 200);
+    const play = refused.filter(entry => entry.url.endsWith('/api/game/play-state'));
+    assert.deepEqual(play, [], 'every play-state write was accepted');
+    assert.deepEqual(errors, []);
+    results.push(`${engine} 家庭两台 iPad：最后一局只开一台、结算 3 分只入账一次且重放不重记、跨日恢复三局、家长暂停保留 2 分`);
+  } finally {
+    await Promise.all(contexts.map(context => context.close()));
+    server.close();
+    store.close();
+  }
+}
+
+try {
+  for (const engine of engines) {
+    const browser = await launchers[engine].launch({ headless: true });
+    try {
+      await publicChecks(browser, engine);
+      await layoutChecks(browser, engine);
+      await legacyChecks(browser, engine);
+      await familyChecks(browser, engine);
+    } finally {
+      await browser.close();
+    }
+  }
+} finally {
+  site.close();
+}
+for (const line of results) console.log(line);

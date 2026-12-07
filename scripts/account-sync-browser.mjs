@@ -10,6 +10,7 @@ import { privateServer } from '../private/server.js';
 import { roles, seedSynthetic } from '../private/seed.js';
 import { solutions } from '../dist/dino.js';
 import { monthlyProgress } from '../dist/rewards.js';
+import { countBoth, lookAndPick, waitDetective } from './detective-driver.mjs';
 
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.argv[2] ?? 'chromium';
@@ -76,7 +77,6 @@ try {
   const accountStatus = page => page.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
   const open = (page, name) => page.locator('#lobby a[href="#' + name + '"]').click();
   const back = page => page.locator('#choose-lobby').click();
-  const start = page => page.locator('#new-game-options button').click();
   const play = page => page.locator('#new-game-play');
   const sync = page => page.evaluate(() => syntheticGame.sync());
 
@@ -337,13 +337,10 @@ try {
     await play(page).locator('.insect-target:not([data-signal])').waitFor();
     await back(page);
     await open(page, 'number-detective');
-    await start(page);
-    await play(page).locator('h3').waitFor();
-    const detective = (await state(page)).protection.rounds.findLast(row => row.game === 'number-detective');
-    await button(page, String(detective.plan.questions[0].answer)).click();
+    await lookAndPick(page);
     await waitSave(page, 'number-detective', 'active');
     assert.ok(await sync(page));
-    return detective;
+    return (await state(page)).protection.rounds.findLast(row => row.game === 'number-detective');
   }
 
   // Use a fresh Sudoku puzzle to ensure this round was opened after consent.
@@ -362,8 +359,8 @@ try {
   assert.equal((await state(b)).protection.rounds.findLast(row => row.game === 'number-detective').round_id, detective.round_id);
   await two.setOffline(true);
   await b.locator('#private-status').getByText(/设备离线/).waitFor();
-  const answer = String(detective.plan.questions[1].answer);
-  await button(b, answer).click();
+  await waitDetective(b, 'offer');
+  await countBoth(b, detective.snapshot.current.counts);
   const pending = await b.waitForFunction(() => Object.keys(localStorage).filter(key => key.startsWith('private-synthetic-v1:'))
     .map(key => JSON.parse(localStorage.getItem(key)).event).find(event => event.event_type === 'answer'));
   const queued = await pending.jsonValue();

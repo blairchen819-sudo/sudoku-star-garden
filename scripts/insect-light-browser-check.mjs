@@ -428,7 +428,7 @@ async function runPublicMatrix(engine) {
     for (const [route, sel] of [
       ['#dino', '#dino-two'],
       ['#egg-delivery', '#egg-primary'],
-      ['#number-detective', '#new-game-options button'],
+      ['#number-detective', '.detective-shell[data-phase="home"]'],
     ]) {
       await legacyPage.locator('#choose-lobby').click();
       await legacyPage.locator(`#lobby a[href="${route}"]`).click();

@@ -45,6 +45,15 @@ export function mapRendererEvent(event, { plan, item }) {
       opportunity: event.effective_opportunity, clicked: event.response == null ? undefined : event.response === 'tap',
       presentation_ms: event.presentation_ms, window_ms: event.response_window_ms, reaction_ms: event.reaction_ms };
     if (event.response) common.response = { action: event.response };
+  } else if (event.question_type === 'tray_compare' || event.question_type === 'tray_count') {
+    details = { kind: event.question_type, level: event.level, counts: event.counts, watch_ms: event.watch_ms,
+      selection: event.question_type === 'tray_compare' ? event.response ?? undefined : undefined,
+      guesses: event.guess, exact: event.exact };
+    if (event.question_type === 'tray_compare' && event.response != null) {
+      common.response = { action: 'select', selection: event.response };
+    } else if (event.guess) {
+      common.response = { action: 'enter', values: event.guess };
+    }
   } else {
     const kinds = { quantity: 'quantity_match', comparison: 'comparison', 'number-line': 'number_line' };
     details = { kind: kinds[event.question_type], min: event.range?.[0], max: event.range?.[1],

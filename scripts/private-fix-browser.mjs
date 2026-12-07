@@ -8,6 +8,7 @@ import { privateApi, profilePrefix, queuePrefix } from '../private/client.js';
 import { roles } from '../private/seed.js';
 import { eggBank } from '../dist/library/egg-routes.js';
 import { puzzleFor } from '../dist/puzzles.js';
+import { lookAndPick } from './detective-driver.mjs';
 
 let now = Date.parse('2026-12-05T14:00:00Z');
 const store = openStore(':memory:', () => now);
@@ -106,12 +107,11 @@ try {
   }), { message: 'observation_unavailable' });
   await tab.locator('#choose-lobby').click();
   await tab.locator('#lobby a[href="#number-detective"]').click();
-  await tab.locator('#new-game-options button[type="submit"]').click();
-  await tab.locator('.edu-controls button').first().click();
+  await lookAndPick(tab, { advance: ms => tab.clock.runFor(ms) });
   await tab.waitForFunction(() => {
     const key = globalThis.syntheticGame.savePrefix + 'sudoku-star-garden-v6';
     return JSON.parse(localStorage.getItem(key)).protection.rounds.some(row =>
-      row.game === 'number-detective' && row.snapshot?.index === 1);
+      row.game === 'number-detective' && row.snapshot?.phase === 'offer');
   });
   await sync(tab);
   const stableKey = profilePrefix(profiles[0].profile) + 'sudoku-star-garden-v6';

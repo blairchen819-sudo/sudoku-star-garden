@@ -13,6 +13,8 @@ export const PUBLIC_STAR_ASSETS = Object.freeze([
 export const DAILY_LIMIT = 3;
 export const OBSERVATION_LIMIT = 1;
 export const INSECT_PLAY_LIMIT = 1;
+// Normal Number Detective rounds never open more than three a day, whatever the stored limit.
+export const DETECTIVE_PLAY_LIMIT = 3;
 export const INSECT_BANK_VERSION = 'insect-2';
 export const INSECT_OBS_SEED = 120701;
 export const MODES = Object.freeze(['practice', 'observation']);
@@ -52,7 +54,9 @@ export function allowance(rounds, { game, mode, date, dailyLimit = DAILY_LIMIT, 
     ? Math.max(0, 1 - usedPlay)
     : game === 'insect-light'
       ? Math.max(0, INSECT_PLAY_LIMIT - usedPlay)
-      : total;
+      : game === 'number-detective'
+        ? Math.max(0, DETECTIVE_PLAY_LIMIT - usedPlay)
+        : total;
   return paused ? 0 : mode === 'observation' ? Math.min(total, observation) : Math.min(total, play);
 }
 
@@ -344,8 +348,8 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheGeneration = 18;
-  const cacheName = `${cachePrefix}v${cacheGeneration}-egg-insect:${scope}`;
+  const cacheGeneration = 19;
+  const cacheName = `${cachePrefix}v${cacheGeneration}-detective-trays:${scope}`;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
     'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',

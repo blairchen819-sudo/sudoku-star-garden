@@ -1,6 +1,6 @@
 import { EGG_OBSERVATION_DIFFICULTY, planEggObservation } from '../dist/egg-delivery.js';
 import {
-  DAILY_LIMIT, INSECT_BANK_VERSION, INSECT_PLAY_LIMIT, OBSERVATION_LIMIT,
+  DAILY_LIMIT, DETECTIVE_PLAY_LIMIT, INSECT_BANK_VERSION, INSECT_PLAY_LIMIT, OBSERVATION_LIMIT,
   insectLevelRules, insectSignatureToGoals, nextInsectObservationSequence, shanghaiDayEnd,
 } from '../dist/games-common.js';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
@@ -193,11 +193,13 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       ? Math.min(total, Math.max(0, 1 - counts.play - reserved - extra))
       : game === 'insect-light'
         ? Math.max(0, Math.min(total, INSECT_PLAY_LIMIT - playUsed))
-        : total;
+        : game === 'number-detective'
+          ? Math.max(0, Math.min(total, DETECTIVE_PLAY_LIMIT - playUsed))
+          : total;
     return { ...settings, paused: Boolean(settings.paused), remaining: {
       total,
       observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
-      ...((game === 'egg-delivery' || game === 'insect-light') ? { play } : {}),
+      ...(['egg-delivery', 'insect-light', 'number-detective'].includes(game) ? { play } : {}),
     } };
   });
 

@@ -83,9 +83,9 @@ test('public offline cache lists every album module and card image at cache v15,
     'media/constellations/D3-CELESTIAL-LICENSE.txt', ...STAR_CARDS.map(card => card.image.src)]);
   for (const path of PUBLIC_STAR_ASSETS) assert.ok(statSync(new URL(path, dist)).size > 0, path);
   const worker = read('../dist/games-common.js');
-  // Advance past both v17 caches so installed egg and insect tabs pick up the merged shell.
-  assert.match(worker, /const cacheGeneration = 18;/);
-  assert.match(worker, /-egg-insect:\$\{scope\}/);
+  // Advance past the v18 cache so installed tabs pick up the tray Number Detective.
+  assert.match(worker, /const cacheGeneration = 19;/);
+  assert.match(worker, /-detective-trays:\$\{scope\}/);
   assert.match(worker, /const paths = \[\n {4}'', 'style\.css'/);
   assert.doesNotMatch(worker, /'index\.html', 'style\.css'/);
   assert.match(worker, /\.\.\.PUBLIC_STAR_ASSETS,\n {2}\];/);

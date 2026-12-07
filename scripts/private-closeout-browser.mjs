@@ -9,6 +9,7 @@ import { applyDraw } from '../dist/dino-album.js';
 import { solutions, startDino } from '../dist/dino.js';
 import { readFamily, remainingStarts, FAMILY_SAVE_KEY, pinDigest } from '../dist/family.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
+import { countBoth, lookAndPick, playRound, pressDetective } from './detective-driver.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const emptyPin = { pin: null, failures: 0, retryAt: 0, attempt: null };
@@ -188,9 +189,7 @@ try {
   await back();
 
   await open('number-detective');
-  await byId('new-game-mode').selectOption('practice');
-  await start();
-  for (let index = 0; index < 3; index++) await page.locator('.edu-controls button').first().click();
+  await playRound(page, { advance: ms => page.clock.runFor(ms) });
   await page.waitForFunction(() => {
     const key = globalThis.syntheticGame.savePrefix + 'sudoku-star-garden-v6';
     return JSON.parse(localStorage.getItem(key)).protection.rounds.some(row =>
@@ -315,12 +314,12 @@ try {
   await sudoku();
   await back();
   await open('number-detective');
-  await byId('new-game-mode').selectOption('practice');
-  await start();
-  await page.locator('.edu-controls button').first().click();
+  const advance = ms => page.clock.runFor(ms);
+  await countBoth(page, await lookAndPick(page, { advance }), { advance });
+  await pressDetective(page, '下一关', { advance });
   await context.setOffline(true);
-  for (let index = 0; index < 2; index++) await page.locator('.edu-controls button').first().click();
-  await page.getByText(/本局完成，获得 \d+ 分。/).waitFor();
+  await playRound(page, { advance });
+  await page.locator('.detective-title').getByText('十关全通关！').waitFor();
   const readPublicSave = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), FAMILY_SAVE_KEY);
   const offlineSave = await readPublicSave();
   const round = offlineSave.protection.rounds.find(row => row.game === 'number-detective');

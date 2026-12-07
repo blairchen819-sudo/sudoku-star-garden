@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { lookAndPick, openObservation } from './detective-driver.mjs';
 
 const require = createRequire(import.meta.url);
 const playwright = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -25,10 +26,13 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await playwright[engine].launch({ headless: true });
 const key = 'sudoku-star-garden-v6';
 // The egg daily memory challenge has its own resume matrix in egg-memory-webkit-check.mjs.
-const games = ['insect-light', 'number-detective'];
+// number-detective:trays is a normal round; plain number-detective is the 0-point observation round.
+const games = ['insect-light', 'number-detective', 'number-detective:trays'];
 const errors = [];
 try {
-  for (const game of games) {
+  for (const entry of games) {
+    const [game, variant] = entry.split(':');
+    const trays = variant === 'trays';
     const context = await browser.newContext();
     context.setDefaultTimeout(8000);
     const createPage = async time => {
@@ -56,7 +60,7 @@ try {
 
     await page.goto(base + '#' + game);
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-    if (game !== 'insect-light') await page.selectOption('#new-game-mode', 'observation');
+    if (game === 'egg-delivery') await page.selectOption('#new-game-mode', 'observation');
     if (game === 'egg-delivery') {
       // The matched second observation is the route with a limited preview.
       const prior = await page.evaluate(async () => {
@@ -83,6 +87,13 @@ try {
       await wait(page, 'trial', 1);
       await play(page).locator('.insect-target').click();
       assert.equal((await current(page)).snapshot.active.tapped, undefined);
+    } else if (trays) {
+      await lookAndPick(page);
+    } else if (game === 'number-detective') {
+      await openObservation(page);
+      await wait(page, 'question', 0);
+      await named(page, String((await current(page)).plan.questions[0].answer)).click();
+      await wait(page, 'question', 1);
     } else {
       await startGame(page);
       if (game === 'egg-delivery') {
@@ -109,7 +120,13 @@ try {
       assert.equal((await rows(p)).length, before);
       assert.equal(row.events, undefined);
       assert.equal(row.snapshot.active?.latency, undefined);
-      if (game === 'number-detective') {
+      if (trays) {
+        // A right pick stays open until the bonus is answered or skipped.
+        assert.equal(row.snapshot.phase, 'offer');
+        assert.ok(row.snapshot.choice === 0 || row.snapshot.choice === 1);
+        assert.deepEqual(row.plan.attempts, []);
+        await p.locator('.detective-shell[data-phase="offer"]').waitFor();
+      } else if (game === 'number-detective') {
         assert.equal(row.snapshot.index, 1);
       }
     };
@@ -139,18 +156,25 @@ try {
       console.error(game, await notice(tab).textContent(), (await current(tab))?.end_reason);
       throw error;
     }
-    await page.locator('#new-game-play .edu-game, #new-game-play .insect-shell').waitFor({ state: 'detached' });
+    // The first tab lets go of the round; the detective screen falls back to its start page.
+    await page.locator('#new-game-play .edu-game, #new-game-play .insect-shell, #new-game-play .detective-shell:not([data-phase="home"])')
+      .waitFor({ state: 'detached' });
     if (engine === 'webkit') await tab.locator('#choose-lobby').click();
-    await tab.clock.fastForward(game === 'insect-light' ? 301000 : 121000);
+    await tab.clock.fastForward(game === 'insect-light' ? 301000 : trays ? 86_401_000 : 121000);
     if (engine === 'webkit') await tab.locator(`#lobby a[href="#${game}"]`).click();
     await wait(tab, 'end', 'timeout');
     const ended = await current(tab);
     assert.equal(ended.events, undefined);
     assert.equal(ended.snapshot, undefined);
+    if (trays) {
+      const earned = await tab.evaluate(({ key, id }) => Object.values(JSON.parse(localStorage.getItem(key)).rewards.months)
+        .flatMap(month => month.completions).filter(item => item.roundId === id).map(item => item.points), { key, id: ended.round_id });
+      assert.deepEqual(earned, [1], 'the open right pick is kept at the 24 h timeout');
+    }
     await tab.reload();
     assert.deepEqual(await current(tab), ended);
     assert.equal((await rows(tab)).length, before);
-    console.log(`PASS ${engine} ${game} · reload, offline reload, lobby reentry, cross-tab ownership, timeout`);
+    console.log(`PASS ${engine} ${entry} · reload, offline reload, lobby reentry, cross-tab ownership, timeout`);
     await context.close();
   }
   assert.deepEqual(errors, []);

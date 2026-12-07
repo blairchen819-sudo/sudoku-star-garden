@@ -10,6 +10,7 @@ import { roles, seedSynthetic } from '../private/seed.js';
 import { openStore } from '../private/store.js';
 import { solutions } from '../dist/dino.js';
 import { V2_SAVE_KEY } from '../dist/progress.js';
+import { openObservation } from './detective-driver.mjs';
 
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const directory = new URL(process.env.PRIVATE_OFFLINE_OUTPUT ?? '../output/evidence/offline-resume/', import.meta.url);
@@ -125,8 +126,7 @@ async function verify(engine) {
   }
   async function startDetective() {
     await open(game);
-    await page.locator('#new-game-mode').selectOption('observation');
-    await page.locator('#new-game-options button').click();
+    await openObservation(page);
     await play.locator('h3').waitFor();
   }
   async function replayPending() {

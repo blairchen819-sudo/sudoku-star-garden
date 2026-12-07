@@ -8,10 +8,21 @@ import { puzzleForRound } from '../dist/progress.js';
 import { DINO_DAILY_COMPLETE_ROUNDS, DINO_ROUND_POINTS } from '../dist/dino.js';
 import { setGift, setGiftActive, monthKey, weekKey, monthlyProgress, redemptionOffer, redeemGift } from '../dist/rewards.js';
 import { recomputeInsectLevels, shanghaiDayEnd } from '../dist/games-common.js';
+import { DETECTIVE_ROUND_MS, isTrayPlan, recomputeTrays } from '../dist/number-detective.js';
 import { dayMs, games, id, isUtc, requireThat, shape, shanghaiDate } from './events.js';
 
 const LEGACY_INSECT_BANK = 'insect-1';
 const LEGACY_INSECT_POINTS = 10;
+const TRAY_SETTLED_REASONS = ['completed', 'manual_exit', 'timeout', 'parent_pause'];
+const trayRound = round => round?.game === 'number-detective' && isTrayPlan(round.plan);
+// Points already earned when a parent paused: the saved attempts, plus a right
+// comparison whose optional count was still open.
+function pausedTrayBound(round) {
+  const check = recomputeTrays(round?.plan?.attempts);
+  if (!trayRound(round) || !check.valid) return -1;
+  const { phase, choice } = round.snapshot ?? {};
+  return check.points + ((phase === 'offer' || phase === 'numbers') && (choice === 0 || choice === 1) ? 1 : 0);
+}
 import { flow } from './sql-flow.js';
 
 if ((await preloadLibraries()).some(result => result.status === 'rejected')) throw new Error('Cannot load play save catalogs');
@@ -235,6 +246,14 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         !equal(round.plan?.levels ?? [], prev?.plan?.levels ?? [])) {
         requireThat(!(yield limits(profile)).games['insect-light'].paused, 'game_paused', 409);
       }
+      // Tray attempts only grow, on the bank the round started with.
+      if (prev && (trayRound(prev) || trayRound(round))) {
+        const before = prev.plan?.attempts ?? [];
+        const after = round.plan?.attempts ?? [];
+        requireThat(trayRound(prev) && trayRound(round) && Array.isArray(before) && Array.isArray(after) &&
+          after.length >= before.length && before.every((attempt, index) => equal(attempt, after[index])),
+        'round_history_changed', 409);
+      }
     }
     requireThat([...priorRounds.keys()].every(id => nextRounds.has(id)), 'round_history_changed', 409);
     if (snapshot.dino.run) requireThat(nextRounds.get(snapshot.dino.run.id)?.game === 'dino-ten', 'unreserved_play_round', 409);
@@ -338,8 +357,9 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     for (const entry of earned) {
       const round = nextRounds.get(entry.roundId);
       const { game } = round ?? {};
-      if (game === 'insect-light') {
-        requireThat(['completed', 'manual_exit', 'timeout', 'parent_pause'].includes(round?.end_reason), 'round_not_completed', 409);
+      const trays = trayRound(round);
+      if (game === 'insect-light' || trays) {
+        requireThat(TRAY_SETTLED_REASONS.includes(round?.end_reason), 'round_not_completed', 409);
       } else {
         requireThat(round?.end_reason === 'completed', 'round_not_completed', 409);
       }
@@ -397,7 +417,11 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         }
         continue;
       }
-      if (game === 'insect-light' && (round.end_reason === 'timeout' || round.end_reason === 'parent_pause')) {
+      if (trays && (round.end_reason === 'timeout' || round.end_reason === 'parent_pause')) {
+        if (round.end_reason === 'parent_pause') {
+          requireThat(pausedTrayBound(priorRounds.get(entry.roundId)) >= entry.points, 'game_paused', 409);
+        }
+      } else if (game === 'insect-light' && (round.end_reason === 'timeout' || round.end_reason === 'parent_pause')) {
         if (round.end_reason === 'parent_pause') {
           const before = priorRounds.get(entry.roundId)?.plan;
           const verified = recomputeInsectLevels(before?.levels);
@@ -412,7 +436,14 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       const legacyInsect = game === 'insect-light' && round.plan?.bank_version === LEGACY_INSECT_BANK &&
         (Boolean(round.imported_play) || (Number.isFinite(round.started_at) && Number.isFinite(round.deadline) &&
           round.deadline !== shanghaiDayEnd(round.started_at)));
-      if (game === 'insect-light' && !legacyInsect) {
+      if (trays) {
+        // A tray round may continue past midnight until its deadline, and a
+        // device that was offline settles it within the offline queue window.
+        requireThat(entry.at <= acceptance + 5000 && Number.isFinite(round.started_at) && Number.isFinite(round.deadline) &&
+          entry.at >= round.started_at - 1000 && entry.at < round.deadline &&
+          (round.end_reason !== 'timeout' || acceptance >= round.deadline) &&
+          acceptance < round.deadline + 8 * dayMs, 'settlement_expired', 409);
+      } else if (game === 'insect-light' && !legacyInsect) {
         const settledDay = shanghaiDate(new Date(entry.at).toISOString());
         requireThat(settledDay === round.started_shanghai_date && entry.at <= acceptance + 5000 &&
           (!round.started_at || entry.at >= round.started_at) &&
@@ -440,6 +471,17 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
           !priorRounds.get(entry.roundId)?.end_reason && newDraws.some(([key]) => key === entry.roundId) &&
           last.score === entry.points && entry.points === DINO_ROUND_POINTS &&
           last.base + last.bonus === entry.points && last.credited === true, 'invalid_settlement', 409);
+      } else if (trays) {
+        // Points follow only from the recorded attempts of a round this server
+        // reserved for tray play, and every level needs its full look time.
+        const check = recomputeTrays(round.plan.attempts);
+        const earliest = round.started_at + check.minDurationMs;
+        requireThat(entry.source === game && round.mode !== 'observation' && !round.imported_play &&
+          !priorRounds.get(entry.roundId)?.end_reason && round.deadline - round.started_at === DETECTIVE_ROUND_MS &&
+          check.valid && check.points >= 1 && (round.end_reason !== 'completed' || check.completed) &&
+          round.summary?.points === check.points && entry.points === check.points &&
+          acceptance >= earliest && entry.at + 5000 >= earliest && earliest <= round.deadline,
+        'invalid_settlement', 409);
       } else if (game === 'insect-light') {
         const startedAt = round.started_at;
         const fresh = entry.source === 'insect-light' && round.mode !== 'observation' &&
