@@ -29,7 +29,14 @@
 4. 暂存并部署 Edge：`node scripts/stage-supabase-direct.mjs` 后部署 `supabase/functions/family`。模块集合比 v24 多 `private/family-entry.js`，`dist/games-common.js` 与 `private/public-game.js` 有改动；新 Edge 继续接受 v24 页面的玩法邮箱登录。
 5. 发布 Sites（`dist/` 静态文件）。
 
-`/game/login` 邮箱登录在服务端保留，供回退和仍开着的 v24 页面使用；切换完成后是否停用各玩法邮箱账号由 Peter 决定。
+`/game/login` 邮箱登录在服务端保留，供回退和仍开着的 v24 页面使用；在服务端停用之前，「所有玩法先输家庭密码」由新页面保证，直接调用接口或仍开着的 v24 页面仍可用玩法邮箱账号进入。`--disable` 只关闭家庭密码入口和它签发的票据，不影响邮箱会话。切换完成后是否停用由 Peter 决定；停用可在家长设置里逐个关闭玩法账号，或在运维 SQL 会话执行（可逆，改回 `true` 即恢复）：
+
+```sql
+-- 玩法邮箱账号不能再登录，已签发的邮箱会话同时失效。
+UPDATE family_direct.game_accounts SET enabled = false;
+-- 家长账号续玩会话失效（托管家长页已不再签发）。
+UPDATE family_direct.profiles SET parent_play_enabled = false;
+```
 
 ## 回退
 

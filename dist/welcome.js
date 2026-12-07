@@ -114,9 +114,14 @@ async function confirm() {
     return;
   }
   if (mine !== attempt) return;
+  try {
+    clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch });
+    sessionStorage.setItem(grantKey, JSON.stringify({ ...grant, entry: true }));
+  } catch {
+    settle('这台设备无法保存登录，请关闭无痕浏览后再试。');
+    return;
+  }
   value = '';
-  clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch });
-  sessionStorage.setItem(grantKey, JSON.stringify({ ...grant, entry: true }));
   location.assign(target);
 }
 
