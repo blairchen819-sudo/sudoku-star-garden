@@ -114,17 +114,19 @@ try {
     const verify = async p => {
       await notice(p).getByText('已继续上一局。', { exact: true }).waitFor();
       const row = await current(p);
-      for (const field of ['round_id', 'deadline', 'plan', 'condition', 'mode', 'difficulty']) {
+      for (const field of ['round_id', 'deadline', 'plan', 'trays', 'condition', 'mode', 'difficulty']) {
         assert.deepEqual(row[field], original[field], field);
       }
       assert.equal((await rows(p)).length, before);
       assert.equal(row.events, undefined);
       assert.equal(row.snapshot.active?.latency, undefined);
       if (trays) {
-        // A right pick stays open until the bonus is answered or skipped.
+        // A right pick stays open until the bonus is answered or skipped;
+        // `plan` stays absent so an unrefreshed v22 tab leaves the round alone.
+        assert.equal(row.plan, undefined);
         assert.equal(row.snapshot.phase, 'offer');
         assert.ok(row.snapshot.choice === 0 || row.snapshot.choice === 1);
-        assert.deepEqual(row.plan.attempts, []);
+        assert.deepEqual(row.trays.attempts, []);
         await p.locator('.detective-shell[data-phase="offer"]').waitFor();
       } else if (game === 'number-detective') {
         assert.equal(row.snapshot.index, 1);

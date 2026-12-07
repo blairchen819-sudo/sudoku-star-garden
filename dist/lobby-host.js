@@ -5,7 +5,7 @@ import { planEgg } from './egg-delivery.js';
 import { insectSettledAt, insectSignature, planInsect, recomputeInsectLevels, settleExpiredInsect } from './insect-light.js';
 import { INSECT_BANK_VERSION } from './library/insect-sequences.js';
 import { DETECTIVE_OBSERVATION_MS, DETECTIVE_ROUND_MS, expiredTrayAttempts, isTrayPlan, planDetective, planTrays,
-  recomputeTrays, validTraySnapshot } from './number-detective.js';
+  recomputeTrays, trayPlan, validTraySnapshot } from './number-detective.js';
 import { mountEggDelivery, setupEggMemory } from './egg-delivery-view.js';
 import { mountInsectLight } from './insect-light-view.js';
 import { mountNumberDetective, mountTrayDetective } from './number-detective-view.js';
@@ -25,7 +25,7 @@ const OBSERVATION_ROUND_MS = 300_000;
 const PRACTICE_COMPLETION_POINTS = 10;
 const saveError = '存档暂时无法保存，请稍后再试。';
 
-const expiredTray = (row, at) => row.game === 'number-detective' && row.mode !== 'observation' && isTrayPlan(row.plan) &&
+const expiredTray = (row, at) => row.game === 'number-detective' && row.mode !== 'observation' && Boolean(trayPlan(row)) &&
   !row.end_reason && Number.isFinite(row.deadline) && at >= row.deadline;
 // The family server refuses points for imported rounds and for rounds settled
 // eight days after their deadline; such a round ends at 0 points instead, so
@@ -39,9 +39,10 @@ export const trayCreditable = (row, at, family) => !family ||
 function settleExpiredTrays(family, at, excludeRoundId = null, online = false) {
   for (const row of family.protection.rounds) {
     if (!expiredTray(row, at) || row.round_id === excludeRoundId) continue;
-    row.plan.attempts = expiredTrayAttempts(row);
+    const trays = trayPlan(row);
+    trays.attempts = expiredTrayAttempts(row);
     delete row.snapshot;
-    const points = trayCreditable(row, at, online) ? recomputeTrays(row.plan.attempts).points : 0;
+    const points = trayCreditable(row, at, online) ? recomputeTrays(trays.attempts).points : 0;
     row.end_reason = 'timeout';
     row.summary = { points };
     const settledAt = Math.min(at, row.deadline - 1);
@@ -311,7 +312,8 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
 
   const openRound = (family, game) => game === 'egg-delivery' ? legacyEggRound(family)
     : family.protection.rounds.findLast(row =>
-      row.game === game && row.plan && !row.end_reason && (!privateGame || row.imported_play || privateGame.canResume(row.round_id)));
+      row.game === game && (row.plan || trayPlan(row)) && !row.end_reason &&
+      (!privateGame || row.imported_play || privateGame.canResume(row.round_id)));
 
   function closeController(active) {
     if (current !== active) return;
@@ -329,7 +331,8 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   }
 
   function mount(active, round, terminalReason) {
-    const { game, plan, round_id: roundId } = round;
+    const { game, round_id: roundId } = round;
+    const plan = trayPlan(round) ?? round.plan;
     active.id = roundId;
     const options = {
       roundId, now, terminalReason,
@@ -410,8 +413,9 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
                 active.writing.plan.levels = structuredClone(snapshot.levels);
               }
             }
-            if (isTrayPlan(active.writing.plan) && Array.isArray(snapshot.attempts)) {
-              active.writing.plan.attempts = structuredClone(snapshot.attempts);
+            const trays = trayPlan(active.writing);
+            if (trays && Array.isArray(snapshot.attempts)) {
+              trays.attempts = structuredClone(snapshot.attempts);
             }
           } else if (active.writing) {
             delete active.writing.snapshot;
@@ -433,7 +437,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       for (const event of pending) privateGame?.renderer(event.round_id, event);
       const ended = active.id && savedRound(active.id);
       if (ended?.end_reason) {
-        if (active.game === 'insect-light' || isTrayPlan(ended.plan)) {
+        if (active.game === 'insect-light' || trayPlan(ended)) {
           active.id = null;
           refresh();
         } else {
@@ -477,7 +481,8 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   const count = value => Number.isSafeInteger(value) && value >= 0;
 
   function validSnapshot(round) {
-    const { plan, snapshot } = round;
+    const { snapshot } = round;
+    const plan = trayPlan(round) ?? round.plan;
     if (!snapshot) {
       return (round.game === 'insect-light' && round.mode !== 'observation' && Boolean(plan?.sequence)) ||
         (round.game === 'number-detective' && isTrayPlan(plan) && recomputeTrays(plan.attempts).valid);
@@ -510,7 +515,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     const valid = validSnapshot(round);
     const reason = endReason(family, round, at, rollback)
       ?? (valid ? null : 'unsafe_resume');
-    if (round.game !== 'insect-light' && !isTrayPlan(round.plan)) {
+    if (round.game !== 'insect-light' && !trayPlan(round)) {
       mode.value = round.plan.mode;
       get('new-game-difficulty').value = round.plan.difficulty;
     }
@@ -527,12 +532,12 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         });
         active.id = round.round_id;
       } else {
-        const trays = isTrayPlan(round.plan);
+        const trays = trayPlan(round);
         const verifiedPassed = round.game === 'insect-light' && round.mode !== 'observation' && reason === 'parent_pause'
           ? recomputeInsectLevels(round.plan?.levels).passed
           : trays && TRAY_SETTLED_REASONS.has(reason) && trayCreditable(round, at, Boolean(privateGame))
-            ? recomputeTrays(round.plan.attempts).points : 0;
-        const session = createSession(round.game, round.plan, {
+            ? recomputeTrays(trays.attempts).points : 0;
+        const session = createSession(round.game, trays ?? round.plan, {
           roundId: round.round_id, now,
           onEvent: event => { if (!round.imported_play && privateGame?.canResume(round.round_id)) active.pending.push(event); },
           onFinish: () => {
@@ -682,7 +687,8 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
           ? Math.min(active.at, round.deadline - 1) : active.at;
         if (points) recordCompletion(active.family.rewards, active.id, points, settledAt, 'number-detective');
         round.summary = { points };
-        round.plan.attempts = structuredClone(summary.attempts ?? []);
+        const trays = trayPlan(round);
+        if (trays) trays.attempts = structuredClone(summary.attempts ?? []);
       },
     };
   }
@@ -750,8 +756,12 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         refusal = plan;
         return null;
       }
+      // Tray rounds keep their plan under `trays` without `plan`, so an open v22
+      // tab ignores them in openRound/attachSaved while preserving them in saves.
       const round = reserveStart(family, game, selectedMode, at, roundId, {
-        difficulty: plan.difficulty, condition: plan.condition, plan, item_ids: newGames[game].items(plan),
+        difficulty: plan.difficulty, condition: plan.condition,
+        ...(observation ? { plan } : { trays: plan }),
+        item_ids: newGames[game].items(plan),
         deadline: privateGame?.deadline(roundId) ?? at + duration, resume_owner: owner,
       });
       if (!round) {

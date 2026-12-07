@@ -38,7 +38,7 @@ function attempts(count, { exact = true } = {}) {
 
 function trayRow(id, list, extra = {}) {
   return { round_id: id, game, mode: 'practice', started_shanghai_date: '2026-12-06',
-    plan: { ...planTrays(), attempts: list }, item_ids: [], ...extra };
+    trays: { ...planTrays(), attempts: list }, item_ids: [], ...extra };
 }
 
 const completions = snapshot => Object.values(snapshot.rewards.months).flatMap(month => month.completions);
@@ -121,7 +121,7 @@ test('tray settlements: once, from the attempts, past midnight, paused, timed ou
   const row = done.protection.rounds.at(-1);
   delete row.snapshot;
   Object.assign(row, { end_reason: 'completed', summary: { points: 20 } });
-  row.plan.attempts = attempts(10);
+  row.trays.attempts = attempts(10);
   recordCompletion(done.rewards, 'nd-a', 20, clock(), game);
 
   const forgeries = {
@@ -134,15 +134,15 @@ test('tray settlements: once, from the attempts, past midnight, paused, timed ou
       completions(snap).at(-1).points = 10;
     }, 'invalid_settlement'],
     unfinished: [snap => {
-      snap.protection.rounds.at(-1).plan.attempts = attempts(9);
+      snap.protection.rounds.at(-1).trays.attempts = attempts(9);
       snap.protection.rounds.at(-1).summary.points = 18;
       completions(snap).at(-1).points = 18;
     }, 'invalid_settlement'],
     rewritten: [snap => {
-      snap.protection.rounds.at(-1).plan.attempts[0].guess = null;
+      snap.protection.rounds.at(-1).trays.attempts[0].guess = null;
     }, 'round_history_changed'],
     badAttempt: [snap => {
-      snap.protection.rounds.at(-1).plan.attempts[9].counts = [25, 20];
+      snap.protection.rounds.at(-1).trays.attempts[9].counts = [25, 20];
     }, 'invalid_settlement'],
   };
   for (const [name, [forge, message]] of Object.entries(forgeries)) {
@@ -204,7 +204,7 @@ test('tray settlements: once, from the attempts, past midnight, paused, timed ou
   // Progress saved during the pause cannot raise what the pause settles.
   const pausedProgress = structuredClone(pauseMid);
   Object.assign(pausedProgress.protection.rounds.at(-1), {
-    plan: { ...planTrays(), attempts: attempts(3) },
+    trays: { ...planTrays(), attempts: attempts(3) },
     snapshot: { phase: 'ready', attempts: attempts(3), current: null, choice: null, guess: [null, null], inputSide: 0, feedback: null },
   });
   assert.throws(() => store.accountWrite(dev2, { operation_id: 'nd-pause-progress', revision: pauseSaved.revision, snapshot: pausedProgress }),
@@ -214,7 +214,7 @@ test('tray settlements: once, from the attempts, past midnight, paused, timed ou
     const last = snap.protection.rounds.at(-1);
     delete last.snapshot;
     // Two exact levels (4 points) were saved; the open level-3 comparison adds one.
-    last.plan.attempts = points === 5 ? [...attempts(2), { ...attempts(3)[2], guess: null }] : attempts(3);
+    last.trays.attempts = points === 5 ? [...attempts(2), { ...attempts(3)[2], guess: null }] : attempts(3);
     Object.assign(last, { end_reason: 'parent_pause', summary: { points } });
     recordCompletion(snap.rewards, 'nd-pause', points, clock(), game);
     return snap;
@@ -285,4 +285,38 @@ test('tray settlements: once, from the attempts, past midnight, paused, timed ou
   assert.throws(() => store.accountWrite(dev1, { operation_id: 'nd-stale-late', revision: staleSaved.revision, snapshot: stale(4) }),
     { status: 409, message: 'settlement_expired' });
   assert.equal(store.accountWrite(dev1, { operation_id: 'nd-stale-zero', revision: staleSaved.revision, snapshot: stale(0) }).duplicate, false);
+
+  // Malformed tray metadata alongside `plan` or on another game is rejected.
+  const dual = structuredClone(store.accountRead(dev1).snapshot);
+  dual.protection.rounds.at(-1).plan = planDetective({ mode: 'practice', difficulty: 'low' });
+  assert.throws(() => store.accountWrite(dev1, { operation_id: 'nd-dual', revision: staleSaved.revision + 1, snapshot: dual }),
+    { status: 400, message: 'invalid_play_save' });
+});
+
+test('imported in-progress old-bank rounds still settle 10 points, while imported tray rounds cannot', async t => {
+  const { store, parent, profile, device, clock } = await setup(t);
+  const family = readFamily(null, true);
+  const legacyPlan = planDetective({ mode: 'practice', difficulty: 'low' });
+  family.protection.rounds.push(
+    { round_id: 'nd-imp-legacy', game, mode: 'practice', started_shanghai_date: '2026-12-06',
+      started_at: clock() - 20_000, deadline: clock() + 100_000,
+      plan: legacyPlan, item_ids: legacyPlan.questions.map(q => q.id), end_reason: null },
+    { round_id: 'nd-imp-trays', game, mode: 'practice', started_shanghai_date: '2026-12-06',
+      started_at: clock() - 20_000, deadline: clock() + DETECTIVE_ROUND_MS,
+      trays: planTrays(), item_ids: [], end_reason: null },
+  );
+  assert.equal(store.importPlay(parent, profile.id, JSON.parse(exportPlaySave(family))).revision, 1);
+  const dev = device();
+  const base = store.accountRead(dev);
+
+  const forgeTrayTen = structuredClone(base.snapshot);
+  Object.assign(forgeTrayTen.protection.rounds[1], { end_reason: 'completed', summary: { points: 10 } });
+  recordCompletion(forgeTrayTen.rewards, 'nd-imp-trays', 10, clock(), game);
+  assert.throws(() => store.accountWrite(dev, { operation_id: 'imp-tray-10', revision: base.revision, snapshot: forgeTrayTen }),
+    { status: 409, message: 'invalid_settlement' });
+
+  const finishLegacy = structuredClone(base.snapshot);
+  Object.assign(finishLegacy.protection.rounds[0], { end_reason: 'completed', summary: { points: 10 } });
+  recordCompletion(finishLegacy.rewards, 'nd-imp-legacy', 10, clock(), game);
+  assert.equal(store.accountWrite(dev, { operation_id: 'imp-legacy-10', revision: base.revision, snapshot: finishLegacy }).duplicate, false);
 });

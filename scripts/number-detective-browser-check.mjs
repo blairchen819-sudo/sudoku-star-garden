@@ -8,13 +8,16 @@ import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, webkit } from 'playwright';
-import { FAMILY_SAVE_KEY, readFamily, reserveStart, serializeFamily } from '../dist/family.js';
+import { exportPlaySave, FAMILY_SAVE_KEY, readFamily, reserveStart, serializeFamily } from '../dist/family.js';
 import { createTrayDetective, DETECTIVE_ROUND_MS, planDetective, planTrays, TRAY_LEVELS } from '../dist/number-detective.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
+import { playAssets } from '../private/play-assets.js';
 import { openStore } from '../private/store.js';
 import { privateServer } from '../private/server.js';
 import { roles, seedSynthetic } from '../private/seed.js';
+import { stageAccountPlay } from './stage-sudoku-account.mjs';
 
 const requested = process.argv[2] ?? 'all';
 const engines = requested === 'all' ? ['chromium', 'webkit'] : [requested];
@@ -394,7 +397,7 @@ async function hostChecks(browser, engine) {
   const startedAt = noon - DETECTIVE_ROUND_MS - 3_600_000;
   const plan = planTrays();
   const round = reserveStart(family, game, 'practice', startedAt, 'nd:expired', {
-    difficulty: plan.difficulty, condition: plan.condition, plan, item_ids: [],
+    difficulty: plan.difficulty, condition: plan.condition, trays: plan, item_ids: [],
     deadline: startedAt + DETECTIVE_ROUND_MS, resume_owner: 'another-tab',
   });
   const engineGame = createTrayDetective(plan, { roundId: 'nd:expired', now: () => startedAt });
@@ -408,7 +411,7 @@ async function hostChecks(browser, engine) {
     }
   }
   round.snapshot = engineGame.snapshot();
-  round.plan.attempts = engineGame.attempts;
+  round.trays.attempts = engineGame.attempts;
   await pageA.goto(publicBase);
   await pageA.evaluate(([key, raw]) => localStorage.setItem(key, raw), [FAMILY_SAVE_KEY, serializeFamily(family)]);
   await pageA.reload();
@@ -436,6 +439,268 @@ async function hostChecks(browser, engine) {
   assert.deepEqual(errors, []);
   results.push(`${engine} 到期与多标签：昨天未结束的局在大厅按已得 3 分结算（含待选加分那一关）；另一标签页「继续这一局」接着玩，不另扣局`);
 }
+
+// Same-origin v22 (c09cd7f3) <-> candidate cutover on both Public and Family,
+// plus v22 Sites running against the new backend (Edge -> Sites deploy order).
+async function cutoverChecks(browser, engine) {
+  const released = 'c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2';
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const work = await mkdtemp(join(tmpdir(), 'number-detective-cutover-'));
+  execFileSync('sh', ['-c', `git archive ${released} dist private | tar -x -C "${work}"`], { cwd: root });
+  const v22Dist = pathToFileURL(join(work, 'dist') + '/');
+  const v22Private = pathToFileURL(join(work, 'private') + '/');
+
+  let activeRoot = v22Dist;
+  const cutoverSite = createServer(async (req, res) => {
+    const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname).slice(1) || 'index.html';
+    if (!/^[\w./-]+$/.test(path) || path.includes('..')) return res.writeHead(404).end();
+    try {
+      const body = await readFile(new URL(path.endsWith('/') ? path + 'index.html' : path, activeRoot));
+      res.writeHead(200, { 'Content-Type': types[path.split('.').at(-1)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body);
+    } catch {
+      res.writeHead(404).end();
+    }
+  }).listen(0, '127.0.0.1');
+  await once(cutoverSite, 'listening');
+  const cutoverBase = `http://127.0.0.1:${cutoverSite.address().port}/`;
+
+  // Build the genuine v22 /play/ static shell so pageOld runs v22 code on the same HTTPS origin as the new server.
+  const v22Html = (await readFile(new URL('index.html', v22Dist), 'utf8'))
+    .replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, '')
+    .replace('./game.js', '/game-link.js')
+    .replace('<body>', '<body><p><a href="/">家长私库</a> · <a id="paired-entry" href="/play/" hidden>已配对设备入口（可收藏）</a> · <span id="private-status" role="status">正在检查游戏会话。若无法载入，请联网后刷新。</span></p><div id="private-shell" hidden inert>')
+    .replace('</body>', '</div></body>');
+  const v22Portal = (await readFile(new URL('portal.html', v22Private), 'utf8'))
+    .replaceAll('>家长私库<', '>家长私库 · 本机合成<')
+    .replace('>删除档案<', '>删除合成档案<');
+  const v22FamilyAssets = new Map([
+    ['/', { type: 'text/html', data: Buffer.from(v22Portal) }],
+    ['/play/', { type: 'text/html', data: Buffer.from(v22Html) }],
+  ]);
+  for (const name of ['portal.js', 'game-link.js', 'sudoku-observation.js', 'account-sync.js', 'client.js', 'events.js']) {
+    v22FamilyAssets.set('/' + name, { type: types.js, data: await readFile(new URL(name, v22Private)) });
+  }
+  v22FamilyAssets.set('/play/account-evidence.js', { type: types.js, data: await readFile(new URL('account-evidence.js', v22Private)) });
+  for (const name of playAssets) {
+    const ext = name.split('.').at(-1);
+    const raw = await readFile(new URL(name, v22Dist));
+    v22FamilyAssets.set('/play/' + name, {
+      type: types[ext],
+      data: ext === 'js' ? Buffer.from(stageAccountPlay(name, raw.toString('utf8'))) : raw,
+    });
+  }
+
+  const keyfile = join(work, 'server.key');
+  const certfile = join(work, 'server.crt');
+  execFileSync(process.env.OPENSSL_BIN ?? 'openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyfile, '-out', certfile], { stdio: 'ignore' });
+  const tls = { key: await readFile(keyfile), cert: await readFile(certfile) };
+  let now = noon;
+  const store = openStore(':memory:', () => now, { accountSync: true });
+  await seedSynthetic(store, now, { accountSync: true });
+  const parentAuth = store.auth(store.login(roles[0]).token, 'parent');
+  const [profile] = store.profiles(parentAuth);
+  store.consent(parentAuth, profile.id, { enabled: true });
+  assert.equal(store.importPlay(parentAuth, profile.id, JSON.parse(exportPlaySave(historySave(now)))).revision, 1);
+  const server = privateServer(store, { tls }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const familyBase = `https://127.0.0.1:${server.address().port}`;
+
+  const errors = [];
+  const pubCtx = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true, serviceWorkers: 'block' });
+  const famCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 768, height: 1024 }, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    // 1. Public cutover: open v22 tab -> new tab opens tray round & scores -> back to v22 (visit detective + write Sudoku) -> new tab resumes & finishes.
+    const [pubOld, pubNew] = [await pubCtx.newPage(), await pubCtx.newPage()];
+    for (const [label, page] of [['pub-v22', pubOld], ['pub-new', pubNew]]) {
+      watched(page, `${engine} ${label}`, errors);
+      await page.clock.install({ time: noon });
+    }
+    await pubOld.goto(cutoverBase);
+    await pubOld.evaluate(([key, raw]) => localStorage.setItem(key, raw), [FAMILY_SAVE_KEY, serializeFamily(historySave(noon))]);
+    await pubOld.goto(cutoverBase + '#number-detective');
+    await pubOld.reload();
+    assert.equal(await pubOld.locator('#new-game-options').isVisible(), true, 'pubOld runs v22 form UI');
+    assert.match(await pubOld.locator('#new-game-quota').textContent(), /今日剩余 3 次开局/);
+
+    activeRoot = dist;
+    await pubNew.goto(cutoverBase + '#number-detective');
+    await waitPhase(pubNew, 'home');
+    await playLevel(pubNew, 'exact', { expectedLevel: 1 });
+    await tap(pubNew, '开始看线索');
+    await waitPhase(pubNew, 'watch');
+    await pubNew.clock.runFor(TRAY_LEVELS[1].watchMs + 100);
+    await waitPhase(pubNew, 'compare');
+    let openCounts = detectiveRounds(await save(pubNew)).at(-1).snapshot.current.counts;
+    await tray(pubNew, openCounts[0] > openCounts[1] ? 0 : 1).tap();
+    await waitPhase(pubNew, 'offer');
+    assert.equal(await scoreOf(pubNew), 3, '3 points earned in progress on pubNew');
+    const pubTrayId = detectiveRounds(await save(pubNew)).at(-1).round_id;
+    assert.equal(detectiveRounds(await save(pubNew)).at(-1).plan, undefined, 'tray round omits .plan');
+
+    // Return to the unrefreshed v22 tab: revisit #number-detective and write a Sudoku pencil mark.
+    await pubOld.locator('#choose-lobby').tap();
+    await pubOld.locator('#lobby a[href="#number-detective"]').tap();
+    assert.match(await pubOld.locator('#new-game-quota').textContent(), /今日剩余 2 次开局/);
+    assert.equal(detectiveRounds(await save(pubOld)).at(-1).end_reason, null, 'v22 tab did not end the in-progress tray round');
+    await pubOld.locator('#choose-lobby').tap();
+    await pubOld.locator('#lobby a[href="#sudoku"]').tap();
+    await pubOld.locator('#board .cell:not(.fixed)').first().tap();
+    await pubOld.locator('#notes').tap();
+    await pubOld.locator('#keypad button').first().tap();
+    await pubOld.waitForFunction(key => JSON.parse(localStorage.getItem(key)).rounds.warmup.marks.some(Boolean), FAMILY_SAVE_KEY);
+    await pubOld.locator('#choose-lobby').tap();
+    await pubOld.locator('#lobby a[href="#number-detective"]').tap();
+    assert.equal(detectiveRounds(await save(pubOld)).at(-1).end_reason, null, 'v22 Sudoku save preserved the tray round');
+
+    // Return to pubNew (and reload to prove cold resume from v22-written save), then finish all 10 levels.
+    await pubNew.reload();
+    await waitPhase(pubNew, 'offer');
+    assert.equal(await scoreOf(pubNew), 3);
+    await tap(pubNew, '跳过加分');
+    await waitPhase(pubNew, 'reveal');
+    await tap(pubNew, '下一关');
+    for (let level = 3; level <= 10; level++) await playLevel(pubNew, 'exact', { expectedLevel: level });
+    await waitPhase(pubNew, 'done');
+    assert.equal(await pageScoreText(pubNew), '19 / 20');
+    let pubState = await save(pubNew);
+    assert.ok(pubState.rounds.warmup.marks.some(Boolean), 'v22 Sudoku mark preserved after tray settlement');
+    assert.deepEqual(completions(pubState).map(entry => [entry.roundId, entry.points]), [['sudoku:history', 900], [pubTrayId, 19]]);
+    assert.deepEqual(redemptions(pubState).map(entry => entry.id), ['redeem:history']);
+
+    // v22 tab still reads the 919-point save cleanly and can settle an old-bank 10-point round.
+    await pubOld.locator('#new-game-options button').tap();
+    const pubLegacyFrame = pubOld.locator('#new-game-play .edu-game');
+    await pubLegacyFrame.waitFor();
+    const pubLegacyLen = detectiveRounds(await save(pubOld)).at(-1).plan.questions.length;
+    for (let i = 0; i < pubLegacyLen; i++) {
+      if (await pubLegacyFrame.locator('.edu-number-line input').count()) await pubLegacyFrame.getByRole('button', { name: '确认位置' }).tap();
+      else await pubLegacyFrame.locator('.edu-controls button').first().tap();
+    }
+    await pubOld.waitForFunction(key => JSON.parse(localStorage.getItem(key)).protection.rounds.at(-1).end_reason === 'completed', FAMILY_SAVE_KEY);
+    assert.equal(await pubOld.locator('#save-warning').isVisible(), false);
+    assert.deepEqual(completions(await save(pubOld)).map(entry => entry.points), [900, 19, 10]);
+
+    // 2. Family cutover + Edge->Sites: v22 /play/ client (paired) against new server settles old-bank 10 pts,
+    //    coexists losslessly with an in-progress tray round on new /play/, and preserves history + redemptions.
+    const refused = [];
+    const [famOld, famNew] = [await famCtx.newPage(), await famCtx.newPage()];
+    await famOld.route(url => url.origin === familyBase && !url.pathname.startsWith('/api/'), async route => {
+      const path = new URL(route.request().url()).pathname;
+      const asset = v22FamilyAssets.get(path);
+      if (!asset) return route.continue();
+      await route.fulfill({ status: 200, contentType: asset.type, headers: { 'Cache-Control': 'no-store' }, body: asset.data });
+    });
+    for (const [label, page] of [['fam-v22', famOld], ['fam-new', famNew]]) {
+      watched(page, `${engine} ${label}`, errors);
+      await page.clock.install({ time: now });
+      page.on('response', async response => {
+        if (response.status() >= 400) refused.push({ label, status: response.status(), url: response.url(), body: await response.text().catch(() => '') });
+      });
+    }
+    const follow = async page => { now = Math.max(now, await page.evaluate(() => Date.now())); };
+    const enterFamily = async page => {
+      await page.goto(familyBase);
+      await page.locator('[name=username]').fill(roles[0].username);
+      await page.locator('[name=password]').fill(roles[0].password);
+      await page.getByRole('button', { name: '登录' }).click();
+      await page.locator('#parent:not([aria-busy])').waitFor();
+      await page.getByRole('button', { name: '进入家庭游戏' }).click();
+      await page.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    };
+    await enterFamily(famOld);
+    await famOld.locator('#lobby a[href="#number-detective"]').tap();
+    await famOld.locator('#new-game-options').waitFor({ state: 'visible' });
+
+    // Old v22 client starts and settles an old-bank round against the new backend (Edge -> Sites window).
+    await famOld.locator('#new-game-options button').tap();
+    const famLegacyFrame = famOld.locator('#new-game-play .edu-game');
+    await famLegacyFrame.waitFor();
+    const famLegacyRound = detectiveRounds(await save(famOld, true)).at(-1);
+    for (let i = 0; i < famLegacyRound.plan.questions.length; i++) {
+      await famOld.clock.runFor(400);
+      await follow(famOld);
+      if (await famLegacyFrame.locator('.edu-number-line input').count()) await famLegacyFrame.getByRole('button', { name: '确认位置' }).tap();
+      else await famLegacyFrame.locator('.edu-controls button').first().tap();
+    }
+    await famOld.waitForFunction(() => JSON.parse(syntheticGame.storage.getItem()).protection.rounds.at(-1).end_reason === 'completed');
+    await follow(famOld);
+    await famOld.evaluate(() => syntheticGame.sync());
+    assert.deepEqual(completions(await save(famOld, true)).map(entry => [entry.roundId, entry.points]),
+      [['sudoku:history', 900], [famLegacyRound.round_id, 10]]);
+
+    // New /play/ tab opens in the same family browser, starts a tray round, and earns 3 points in progress.
+    await enterFamily(famNew);
+    await famNew.locator('#lobby a[href="#number-detective"]').tap();
+    await waitPhase(famNew, 'home');
+    assert.match(await famNew.locator('.detective-quota').textContent(), /今日还可开 2 局/);
+    await playLevel(famNew, 'exact', { expectedLevel: 1 });
+    await tap(famNew, '开始看线索');
+    await waitPhase(famNew, 'watch');
+    await famNew.clock.runFor(TRAY_LEVELS[1].watchMs + 100);
+    await waitPhase(famNew, 'compare');
+    openCounts = detectiveRounds(await save(famNew, true)).at(-1).snapshot.current.counts;
+    await tray(famNew, openCounts[0] > openCounts[1] ? 0 : 1).tap();
+    await waitPhase(famNew, 'offer');
+    assert.equal(await scoreOf(famNew), 3);
+    await follow(famNew);
+    await famNew.evaluate(() => syntheticGame.sync());
+    const famTrayId = detectiveRounds(await save(famNew, true)).at(-1).round_id;
+
+    // Return to famOld (v22 /play/): sync remote tray round into v22, revisit #number-detective, write a Sudoku mark, and sync back to new server.
+    await famOld.evaluate(async () => {
+      await syntheticGame.sync();
+      await syntheticGame.refreshQuota();
+    });
+    assert.equal(detectiveRounds(await save(famOld, true)).at(-1).round_id, famTrayId, 'v22 /play/ adopted the remote tray round');
+    await famOld.locator('#choose-lobby').tap();
+    await famOld.locator('#lobby a[href="#number-detective"]').tap();
+    assert.match(await famOld.locator('#new-game-quota').textContent(), /今日剩余 1 次开局/);
+    assert.equal(detectiveRounds(await save(famOld, true)).at(-1).end_reason, null, 'v22 /play/ left the tray round open');
+    await famOld.locator('#choose-lobby').tap();
+    await famOld.locator('#lobby a[href="#sudoku"]').tap();
+    await famOld.locator('#board .cell:not(.fixed)').first().tap();
+    await famOld.locator('#notes').tap();
+    await famOld.locator('#keypad button').first().tap();
+    await famOld.locator('#choose-lobby').tap();
+    await famOld.waitForFunction(() => JSON.parse(syntheticGame.storage.getItem()).rounds.warmup.marks.some(Boolean));
+    await follow(famOld);
+    await famOld.evaluate(() => syntheticGame.sync());
+    await famOld.locator('#lobby a[href="#number-detective"]').tap();
+    assert.equal(detectiveRounds(await save(famOld, true)).at(-1).end_reason, null, 'v22 /play/ server write kept the tray round');
+
+    // Return to famNew, reload, resume Level 2 offer with 3 points intact, and settle early.
+    await famNew.evaluate(() => syntheticGame.sync());
+    await famNew.reload();
+    await famNew.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    await waitPhase(famNew, 'offer');
+    assert.equal(await scoreOf(famNew), 3);
+    await tap(famNew, '跳过加分');
+    await waitPhase(famNew, 'reveal');
+    await tap(famNew, '下一关');
+    await follow(famNew);
+    await tap(famNew, '结束本局');
+    await famNew.locator('dialog.detective-sheet').getByRole('button', { name: '结束并结算' }).tap();
+    await waitPhase(famNew, 'done');
+    await famNew.evaluate(() => syntheticGame.sync());
+    const famState = await save(famNew, true);
+    assert.ok(famState.rounds.warmup.marks.some(Boolean), 'v22 /play/ Sudoku mark preserved');
+    assert.deepEqual(completions(famState).map(entry => [entry.roundId, entry.points]),
+      [['sudoku:history', 900], [famLegacyRound.round_id, 10], [famTrayId, 3]]);
+    assert.deepEqual(redemptions(famState).map(entry => entry.id), ['redeem:history']);
+    assert.deepEqual(refused, [], `zero API refusals during Edge->Sites cutover (${JSON.stringify(refused)})`);
+    assert.deepEqual(errors, []);
+    results.push(`${engine} 换版兼容（v22 ↔ 新版）：公开与家庭同源切回已开 v22 页并写数独笔记，新页在途 3 分不丢、续玩正常结算；新后端兼容 v22 旧题库 10 分结算，900 历史分与兑换不变`);
+  } finally {
+    await Promise.all([pubCtx.close(), famCtx.close()]);
+    cutoverSite.close();
+    server.close();
+    store.close();
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+const pageScoreText = page => page.locator('.detective-end strong').textContent();
 
 async function familyChecks(browser, engine) {
   const tmp = await mkdtemp(join(tmpdir(), 'number-detective-family-'));
@@ -581,6 +846,7 @@ try {
       await layoutChecks(browser, engine);
       await legacyChecks(browser, engine);
       await hostChecks(browser, engine);
+      await cutoverChecks(browser, engine);
       await familyChecks(browser, engine);
     } finally {
       await browser.close();

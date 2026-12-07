@@ -504,14 +504,15 @@ async function launch(status) {
 
   async function attachSaved(saved) {
     const active = (saved?.protection?.rounds ?? []).filter(row => !row.end_reason && !row.migrated && !row.imported_play &&
-      (row.plan || row.round_id === saved.dino?.run?.id ||
+      (row.plan || row.trays || row.round_id === saved.dino?.run?.id ||
         Object.values(saved.rounds ?? {}).some(round => round?.id === row.round_id) ||
         (grant.account && Object.values(saved.queuedRounds ?? {}).flat().some(round => round.id === row.round_id))));
     if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id)).map(async row => {
       try {
         const roundId = 'ui-' + row.round_id.replaceAll(':', '-');
         const result = await request('/game/rounds/' + roundId + '/attach', 'POST', {});
-        remember(row.round_id, result, { plan: row.plan ?? row.observation_plan, item: row.item_ids?.[0] ?? row.observation_plan?.item,
+        const savedPlan = row.plan ?? row.trays ?? row.observation_plan;
+        remember(row.round_id, result, { plan: savedPlan, item: row.item_ids?.[0] ?? savedPlan?.condition ?? row.observation_plan?.item,
           bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : row.game === 'egg-delivery' ? 'egg-memory-v1' : 'dino-v10' });
       } catch (error) {
         if (grant.account) throw error;

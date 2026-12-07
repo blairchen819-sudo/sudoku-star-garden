@@ -8,7 +8,7 @@ import { puzzleForRound } from '../dist/progress.js';
 import { DINO_DAILY_COMPLETE_ROUNDS, DINO_ROUND_POINTS } from '../dist/dino.js';
 import { setGift, setGiftActive, monthKey, weekKey, monthlyProgress, redemptionOffer, redeemGift } from '../dist/rewards.js';
 import { recomputeInsectLevels, shanghaiDayEnd } from '../dist/games-common.js';
-import { DETECTIVE_ROUND_MS, isTrayPlan, recomputeTrays } from '../dist/number-detective.js';
+import { DETECTIVE_ROUND_MS, isTrayPlan, recomputeTrays, trayPlan } from '../dist/number-detective.js';
 import { dayMs, games, id, isUtc, requireThat, shape, shanghaiDate } from './events.js';
 
 const LEGACY_INSECT_BANK = 'insect-1';
@@ -18,11 +18,12 @@ const LEGACY_DETECTIVE_ROUND_MS = 120_000;
 // A device clock ahead by the settlement allowance may end a round as timed
 // out just before the server deadline.
 const TRAY_CLOCK_SLACK_MS = 5_000;
-const trayRound = round => round?.game === 'number-detective' && isTrayPlan(round.plan);
+const traysOf = round => round?.game === 'number-detective' ? trayPlan(round) : null;
+const trayRound = round => Boolean(traysOf(round));
 // Points already earned when a parent paused: the saved attempts, plus a right
 // comparison whose optional count was still open.
 function pausedTrayBound(round) {
-  const check = recomputeTrays(round?.plan?.attempts);
+  const check = recomputeTrays(traysOf(round)?.attempts);
   if (!trayRound(round) || !check.valid) return -1;
   const { phase, choice } = round.snapshot ?? {};
   return check.points + ((phase === 'offer' || phase === 'numbers') && (choice === 0 || choice === 1) ? 1 : 0);
@@ -48,7 +49,9 @@ function project(raw, importing) {
     for (const row of rounds) {
       const day = row.started_shanghai_date;
       if (!games.includes(row.game) || !roundKey(row.round_id) || ids.has(onlineRoundId(row.round_id)) ||
-          (day !== null && !isUtc(day + 'T00:00:00.000Z'))) throw new Error();
+          (day !== null && !isUtc(day + 'T00:00:00.000Z')) ||
+          (row.trays !== undefined && (row.game !== 'number-detective' || row.plan !== undefined ||
+            !isTrayPlan(row.trays) || !Array.isArray(row.trays.attempts)))) throw new Error();
       ids.add(onlineRoundId(row.round_id));
       if (importing) row.imported_play = true;
     }
@@ -252,9 +255,10 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       }
       // Tray attempts only grow, on the bank the round started with.
       if (prev && (trayRound(prev) || trayRound(round))) {
-        const before = prev.plan?.attempts ?? [];
-        const after = round.plan?.attempts ?? [];
-        requireThat(trayRound(prev) && trayRound(round) && Array.isArray(before) && Array.isArray(after) &&
+        const before = traysOf(prev)?.attempts;
+        const after = traysOf(round)?.attempts;
+        requireThat(trayRound(prev) && trayRound(round) && Boolean(prev.trays) === Boolean(round.trays) &&
+          Array.isArray(before) && Array.isArray(after) &&
           after.length >= before.length && before.every((attempt, index) => equal(attempt, after[index])),
         'round_history_changed', 409);
       }
@@ -483,7 +487,7 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       } else if (trays) {
         // Points follow only from the recorded attempts of a round this server
         // reserved for tray play, and every attempt needs a minimum time.
-        const check = recomputeTrays(round.plan.attempts);
+        const check = recomputeTrays(traysOf(round).attempts);
         const earliest = round.started_at + check.minDurationMs;
         requireThat(entry.source === game && round.mode !== 'observation' && !round.imported_play &&
           !priorRounds.get(entry.roundId)?.end_reason && round.deadline - round.started_at === DETECTIVE_ROUND_MS &&
@@ -514,11 +518,13 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
           'invalid_settlement', 409);
         }
       } else {
-        // Only a question round reserved by the previous client (two minutes)
-        // keeps the fixed 10 points; tray rounds settle from their attempts.
+        // Only a question round reserved by the previous client (two minutes),
+        // or imported in flight on the old bank, keeps the fixed 10 points.
         requireThat(entry.source === game && entry.points === 10 && round.summary?.points === 10 &&
-          (game !== 'number-detective' || (round.mode !== 'observation' && !round.imported_play &&
-            !priorRounds.get(entry.roundId)?.end_reason && round.deadline - round.started_at === LEGACY_DETECTIVE_ROUND_MS)),
+          (game !== 'number-detective' || (round.mode !== 'observation' && !priorRounds.get(entry.roundId)?.end_reason &&
+            (round.imported_play
+              ? priorRounds.get(entry.roundId)?.plan?.bank_version === 'detective-1'
+              : round.deadline - round.started_at === LEGACY_DETECTIVE_ROUND_MS))),
         'invalid_settlement', 409);
       }
     }

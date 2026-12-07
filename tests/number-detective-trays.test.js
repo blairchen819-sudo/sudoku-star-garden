@@ -158,10 +158,10 @@ test('a reload while looking resumes covered, and ending early keeps the open co
   assert.equal(validTraySnapshot({ ...reveal, feedback: { ...reveal.feedback, exact: 2 } }), false);
 
   // A round past its deadline keeps its attempts and the open comparison.
-  const round = { plan: { ...plan, attempts: [] }, snapshot: resumed.snapshot() };
+  const round = { trays: { ...plan, attempts: [] }, snapshot: resumed.snapshot() };
   assert.equal(recomputeTrays(expiredTrayAttempts(round)).points, 1);
-  assert.deepEqual(expiredTrayAttempts({ plan: round.plan, snapshot: { ...tampered } }), []);
-  assert.deepEqual(expiredTrayAttempts({ plan: { ...plan, attempts: reveal.attempts }, snapshot: null }), reveal.attempts);
+  assert.deepEqual(expiredTrayAttempts({ trays: round.trays, snapshot: { ...tampered } }), []);
+  assert.deepEqual(expiredTrayAttempts({ trays: { ...plan, attempts: reveal.attempts }, snapshot: null }), reveal.attempts);
 
   // The family server would refuse these points, so the host ends such rounds at 0.
   const deadline = at + 86_400_000;

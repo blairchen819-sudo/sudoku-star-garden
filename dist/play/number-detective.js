@@ -28,6 +28,10 @@ export function isTrayPlan(plan) {
   return plan?.bank_version === TRAYS_BANK_VERSION;
 }
 
+export function trayPlan(round) {
+  return isTrayPlan(round?.trays) ? round.trays : isTrayPlan(round?.plan) ? round.plan : null;
+}
+
 export function planTrays() {
   return { mode: 'practice', difficulty: TRAYS_DIFFICULTY, condition: TRAYS_CONDITION,
     bank_version: TRAYS_BANK_VERSION, attempts: [] };
@@ -150,7 +154,7 @@ export function validTraySnapshot(snapshot) {
 // including a right comparison whose optional count was still open.
 export function expiredTrayAttempts(round) {
   const snapshot = validTraySnapshot(round.snapshot) ? round.snapshot : null;
-  const attempts = structuredClone(snapshot?.attempts ?? round.plan?.attempts ?? []);
+  const attempts = structuredClone(snapshot?.attempts ?? trayPlan(round)?.attempts ?? []);
   if (snapshot?.phase === 'offer' || snapshot?.phase === 'numbers') {
     attempts.push({ level: snapshot.current.level, counts: [...snapshot.current.counts], choice: snapshot.choice, guess: null });
   }
