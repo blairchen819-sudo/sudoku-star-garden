@@ -1261,6 +1261,67 @@ try {
     await pageA.goto('about:blank');
     allowOfflineNetErrors = false;
 
+    // A confirmed booking from the previous server day still has today's quota.
+    // The parent pause is checked before that booking is released. The same click
+    // must not clear the marker and start a new round.
+    simNow = Date.parse('2026-12-21T02:00:00.000Z');
+    await setPageTime(pageA, simNow);
+    await openPrivateAccount(pageA, false);
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    const confirmedStaleId = '00000000000000000000000000000021';
+    const confirmedStale = await pageA.evaluate(async id => {
+      const error = await syntheticGame.reserve(id, 'egg-delivery', { mode: 'play', bankVersion: 'egg-memory-v1' });
+      const record = { epoch: syntheticGame.epoch, id, day: syntheticGame.roundDay(id), confirmed: true };
+      localStorage.setItem(syntheticGame.savePrefix + 'egg-held-start', JSON.stringify(record));
+      return { error, day: record.day, reserved: syntheticGame.hasReservation(id) };
+    }, confirmedStaleId);
+    assert.deepEqual(confirmedStale, { error: null, day: '2026-12-21', reserved: true });
+    simNow = Date.parse('2026-12-21T16:05:00.000Z');
+    await pageA.clock.setSystemTime(simNow);
+    await reloadKeepingClock(pageA);
+    await pageA.locator('#private-shell:not([hidden])').waitFor();
+    await pageA.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+    await pageA.evaluate(() => { location.hash = '#egg-delivery'; });
+    await parentLimits(true);
+    await pageA.locator('#egg-primary', { hasText: '今日挑战' }).click();
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.locator('#egg-notice').getByText('这款游戏已由家长暂停。').waitFor();
+    const pausedStale = await pageA.evaluate(id => ({
+      held: JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'egg-held-start')),
+      reserved: syntheticGame.hasReservation(id),
+      phase: document.querySelector('#egg-board')?.dataset.phase ?? null,
+      daily: JSON.parse(syntheticGame.storage.getItem()).egg?.daily ?? null,
+    }), confirmedStaleId);
+    assert.equal(pausedStale.held?.id, confirmedStaleId, 'a paused parent keeps the confirmed stale booking');
+    assert.equal(pausedStale.held?.confirmed, true);
+    assert.equal(pausedStale.reserved, true);
+    assert.equal(pausedStale.daily, null);
+    assert.notEqual(pausedStale.phase, 'preview');
+    await parentLimits(false);
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.locator('#egg-notice').getByText('已到新的一天，请重新点开始。').waitFor();
+    const releasedStale = await pageA.evaluate(id => ({
+      held: JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'egg-held-start')),
+      reserved: syntheticGame.hasReservation(id),
+      phase: document.querySelector('#egg-board')?.dataset.phase ?? null,
+      daily: JSON.parse(syntheticGame.storage.getItem()).egg?.daily ?? null,
+      available: syntheticGame.quota('egg-delivery', 'play').available,
+      startedToday: JSON.parse(syntheticGame.storage.getItem()).protection.rounds
+        .filter(row => row.round_id === id || row.started_shanghai_date === '2026-12-22').length,
+    }), confirmedStaleId);
+    assert.equal(releasedStale.held, null, 'the expired confirmed booking is cleared only after release');
+    assert.equal(releasedStale.reserved, false, 'the expired confirmed booking is released');
+    assert.equal(releasedStale.daily, null, 'the same click must not start today');
+    assert.notEqual(releasedStale.phase, 'preview');
+    assert.equal(releasedStale.startedToday, 0);
+    assert.equal(releasedStale.available, 1, 'today quota remains for the next click');
+    await pageA.locator('#egg-primary', { hasText: '开始看路线' }).click();
+    await pageA.waitForFunction(() => document.querySelector('#egg-board')?.dataset.phase === 'preview');
+    assert.notEqual(await pageA.evaluate(() => JSON.parse(syntheticGame.storage.getItem()).egg.daily.roundId),
+      confirmedStaleId, 'the following click starts a new challenge');
+    await pageA.evaluate(() => syntheticGame.sync());
+    await pageA.goto('about:blank');
+
     // Verify revoked consent hides observation button!
     const { token: revokeTok } = await (await ctxA.request.post(privateUrl + '/api/login', { data: roles[0] })).json();
     await ctxA.request.put(`${privateUrl}/api/profiles/${profId}/consent`, {

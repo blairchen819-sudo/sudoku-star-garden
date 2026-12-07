@@ -475,6 +475,13 @@ export function setupEggMemory({
       !family.egg?.daily && notSettled &&
       !family.protection?.rounds?.some(row => row.round_id === held.id);
     if (usable) return held.id;
+    // A confirmed booking from an earlier server day stays recorded until the
+    // start click has checked the parent pause and released it. Clearing it
+    // here would let that same click spend today's quota on a new round.
+    const confirmedStale = Boolean(held.confirmed) && epochMatch && typeof held.id === 'string' &&
+      typeof held.day === 'string' && !privateGame?.offline?.() && held.day < serverToday &&
+      privateGame?.hasReservation?.(held.id);
+    if (confirmedStale) return null;
     holdStart(null);
     return null;
   }
@@ -495,6 +502,17 @@ export function setupEggMemory({
       const family = getFamily();
       if (gameSetting(family, EGG_GAME).paused) {
         setNotice(PARENT_PAUSED_NOTICE);
+        return;
+      }
+      const expiredHold = readHeldRecord();
+      const expiredEpoch = privateGame?.epoch == null || expiredHold?.epoch == null || expiredHold?.epoch === privateGame.epoch;
+      const expiredServerDay = serverCalendarDay(at, family);
+      if (expiredHold?.confirmed && expiredEpoch && typeof expiredHold.id === 'string' &&
+          typeof expiredHold.day === 'string' && !privateGame.offline?.() && expiredHold.day < expiredServerDay &&
+          privateGame.hasReservation?.(expiredHold.id)) {
+        privateGame.consumeReservation(expiredHold.id);
+        holdStart(null);
+        setNotice('已到新的一天，请重新点开始。');
         return;
       }
       const held = heldStart(family);
@@ -536,15 +554,16 @@ export function setupEggMemory({
         // ended (locally or on the server) is refused; one on the server's
         // next day is played on it.
         const serverDay = privateGame && !privateGame.offline?.() ? serverCalendarDay(t, fam) : null;
-        if (reservedDay && (reservedDay < effectiveToday(t, fam) || (serverDay && reservedDay < serverDay))) {
+        const bookingExpired = Boolean(reservedDay && (reservedDay < effectiveToday(t, fam) || (serverDay && reservedDay < serverDay)));
+        if (!bookingExpired && reservedDay && reservedDay > shanghaiDate(t)) acknowledgedServerDay = reservedDay;
+        const startAt = Number.isFinite(trustedStartAt) ? trustedStartAt : t;
+        const targetDay = reservedDay ?? shanghaiDate(startAt);
+        if (!bookingExpired && fam.egg?.last?.day === targetDay) return '今天的挑战已经开始或结束了。';
+        if (gameSetting(fam, EGG_GAME).paused) return PARENT_PAUSED_NOTICE;
+        if (bookingExpired) {
           privateGame?.consumeReservation?.(roundId);
           return '已到新的一天，请重新点开始。';
         }
-        if (reservedDay && reservedDay > shanghaiDate(t)) acknowledgedServerDay = reservedDay;
-        const startAt = Number.isFinite(trustedStartAt) ? trustedStartAt : t;
-        const targetDay = reservedDay ?? shanghaiDate(startAt);
-        if (fam.egg?.last?.day === targetDay) return '今天的挑战已经开始或结束了。';
-        if (gameSetting(fam, EGG_GAME).paused) return PARENT_PAUSED_NOTICE;
         const reserved = reserveStart(fam, EGG_GAME, 'practice', startAt, roundId, {
           plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
         });
