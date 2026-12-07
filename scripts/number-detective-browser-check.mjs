@@ -1159,7 +1159,7 @@ async function edgeSettlementChecks(browser, engine) {
     assert.deepEqual(completions(serverState.snapshot).map(entry => [entry.roundId, entry.points]),
       [['sudoku:history', 900], [round1Id, 20], [round2Id, 2], [round3Id, 2]]);
     assert.deepEqual(errors.filter(item => !/functions\/v1\/family\/.*due to access control checks/.test(item)), []);
-    results.push(`${engine} 生产形态家庭 Edge 结算（directFamily + 采集关闭 + 提交在途延迟）：首关刷新保 2 分、十关 20/20 立即刷新零 409 入账、中途离开重进不丢待结算、同局重放与双端重结只入账一次`);
+    results.push(`${engine} 生产形态家庭 Edge 结算（directFamily + 采集关闭 + 提交在途延迟）：首关刷新保 2 分、十关 20/20 立即刷新零 409 入账、中途离开重进不丢待结算、同局重放只入账一次；被另一标签页接手后原页结算 409 且不回抢，接手页 +2 只入账一次，被拒请求重放仍 409`);
   } finally {
     await Promise.all([ctx.close(), staleCtx.close()]);
     siteServer.close();
