@@ -1,0 +1,18 @@
+(node:19358) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796615242957 1 true false egg 2 observation 1
+account write 1796615243892 1 true false egg 2 observation 1
+v22 family controller and caches: {"controller":"http://127.0.0.1:62443/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:62443/","star-garden-private-shell:0422a3eaad3ea8b494055cb67afcd2c3ad212bfa9ee3cf39e96d3ff7c529056c"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:62443/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:62443/","star-garden-private-shell:0422a3eaad3ea8b494055cb67afcd2c3ad212bfa9ee3cf39e96d3ff7c529056c"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528856008,"presented":["5x5-open:17:17-18-23-24:→↓→"],"cleared":[[17,18,23,24]]},"seen":["5x5-open:15:15-20-21-22:↓→→","5x5-open:17:17-18-23-24:→↓→"],"observation":["egg-obs-07"]}
+remote revision equals cached account: 1
+network 1796615244316 GET /functions/v1/family/game/play-state
+play-state 1796615244317 GET legacy 503 shell_upgrade_required
+network 1796615244369 GET /functions/v1/family/game/play-state
+play-state 1796615244370 GET legacy 200 1
+network 1796615244373 GET /functions/v1/family/game/play-state
+play-state 1796615244376 GET legacy 200 1
+gate off: unchanged old shell and original GET restored with authoritative revision and save

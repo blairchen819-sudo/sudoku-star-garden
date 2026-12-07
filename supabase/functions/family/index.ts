@@ -59,6 +59,7 @@ const clockFor = (request: Request) => {
 const storeOptions = { production: !local, collectionActivation: () => Deno.env.get(collectionActivationEnv) };
 Deno.serve(publicGame({
   allowedOrigin, identity, clockFor, testClock,
+  legacyStarHold: () => Deno.env.get("SUDOKU_LEGACY_STAR_HOLD") === "1",
   logError(error: unknown) {
     const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
     console.error("Family game request failed", error instanceof Error ? error.name : undefined, code);

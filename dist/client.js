@@ -66,8 +66,9 @@ export function localGrantClosed(storage, grant) {
 
 export const starBackupKey = saveKey => saveKey + ':constellation-backup';
 
-export function backupFamilyStars(storage) {
-  for (const key of Array.from({ length: storage.length }, (_, index) => storage.key(index))) {
+export function backupFamilyStars(storage, saveKey, accountEpoch) {
+  const keys = saveKey === undefined ? Array.from({ length: storage.length }, (_, index) => storage.key(index)) : [saveKey];
+  for (const key of keys) {
     const profile = /^synthetic-profile:([\w.-]+):account:sudoku-star-garden-v6$/.exec(key)?.[1];
     if (!profile) continue;
     let source;
@@ -75,6 +76,7 @@ export function backupFamilyStars(storage) {
     try {
       const record = JSON.parse(storage.getItem(key));
       epoch = record?.epoch;
+      if (accountEpoch !== undefined && accountEpoch !== epoch) continue;
       if (!Number.isSafeInteger(epoch) || epoch < 0 || localGrantClosed(storage, { profile, epoch })) continue;
       source = JSON.parse(record.local)?.constellations;
     } catch { continue; }

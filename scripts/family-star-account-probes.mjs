@@ -117,6 +117,32 @@ try {
     localStorage.setItem(backup, JSON.stringify(archived));
     clearProfileQueues(localStorage, newGrant.profile, { epoch: newGrant.epoch + 1 });
     const revokedBackup = localStorage.getItem(backup) === null;
+    const startupKey = key('synthetic-startup');
+    const startupGrant = { ...oldGrant, profile: 'synthetic-startup' };
+    const startupBackup = starBackupKey(startupKey);
+    localStorage.setItem(startupKey, JSON.stringify({ epoch: startupGrant.epoch, revision: 7, local: JSON.stringify(saved) }));
+    const originalSetter = Storage.prototype.setItem;
+    let called = 0;
+    let firstRequestBackup;
+    const startup = createAccountSync({
+      key: startupKey, grant: startupGrant, beforeAdopt: async () => {}, changed: () => {},
+      async request() {
+        called++;
+        firstRequestBackup ??= JSON.parse(localStorage.getItem(startupBackup));
+        return { revision: 8, snapshot };
+      },
+    });
+    let backupFailure;
+    try {
+      Storage.prototype.setItem = function (key, value) {
+        if (key === startupBackup) throw new DOMException('synthetic quota', 'QuotaExceededError');
+        return originalSetter.call(this, key, value);
+      };
+      await startup.sync();
+    } catch (error) { backupFailure = error.name; }
+    finally { Storage.prototype.setItem = originalSetter; }
+    const heldCalls = called;
+    const started = await startup.sync();
 
     const rebaseKey = key('synthetic-rebase');
     const rebaseGrant = { ...oldGrant, profile: 'synthetic-rebase' };
@@ -158,6 +184,7 @@ try {
       discardedSeed: newAlbum.seed !== previousSeed, oldClosePreservesNew, epochCleared, oldClosed, newOpen,
       revokeCleared, unversionedCleared, unversionedRevokeCleared, siblingUntouched,
       archived, keptPending, pending, backupConsumed, staysConsumed, revokedBackup, cleanup, rebased,
+      firstRequestBackup, backupFailure, heldCalls, started,
     };
   });
   assert.deepEqual(outcome.beforeRepair, { legacy: undefined, confirmed: {}, pending: {} });
@@ -176,11 +203,16 @@ try {
   for (const field of ['backupConsumed', 'staysConsumed', 'revokedBackup']) assert.equal(outcome[field], true, field);
   assert.deepEqual(outcome.cleanup, [true, true, true, true]);
   assert.deepEqual(outcome.rebased, [{ during: false, after: false }, { during: false, after: false }]);
+  assert.equal(outcome.backupFailure, 'QuotaExceededError');
+  assert.equal(outcome.heldCalls, 0);
+  assert.equal(outcome.started, true);
+  assert.deepEqual(outcome.firstRequestBackup, { ...outcome.archived, epoch: 3 });
   console.log(engine + ': clearStars removes stale, equal or invalid epoch backups and keeps the newer epoch');
   console.log(engine + ': only same-epoch legacy card fields archived, pending survives one-time consumption, revoke purges backup');
   console.log(engine + ': malformed inner JSON recovered at the same remote revision without a write');
   console.log(engine + ': new epoch hides old cards and seed, epoch change and revocation remove the copy, other profile untouched');
   console.log(engine + ': a rebased PUT cannot confirm stars from its stale cached score while the authoritative GET is pending');
+  console.log(engine + ': sync locks in a durable same-epoch backup before any network request; denied storage stops the request');
 } finally {
   await browser?.close();
   server.closeAllConnections();

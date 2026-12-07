@@ -1,5 +1,5 @@
 import { exportPlaySave, localId, readFamily } from '/play/family.js';
-import { localGrantClosed, starBackupKey } from './client.js';
+import { backupFamilyStars, localGrantClosed, starBackupKey } from './client.js';
 
 function equalJson(left, right) {
   if (left === right) return true;
@@ -208,6 +208,7 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   }
 
   async function exchange() {
+    if (active()) backupFamilyStars(localStorage, key, grant.epoch);
     while (active()) {
       let record = read();
       if (!hasUpdates(record)) {
@@ -249,6 +250,14 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
         if (error.message === 'save_conflict' &&
             equalJson(comparable(record.pending.snapshot), comparable(remote.snapshot))) {
           await adopt(remote, undefined, true);
+        } else if (error.status === 409 && error.message === 'round_history_changed' &&
+            remote.revision === record.pending.revision && remote.snapshot.egg &&
+            !Object.hasOwn(record.pending.snapshot, 'egg')) {
+          const legacy = record.pending.snapshot;
+          const snapshot = eggOver(remote.snapshot, legacy);
+          snapshot.clockFloor = legacy.clockFloor;
+          snapshot.wallFloor = legacy.wallFloor;
+          put({ ...read(), pending: { operation_id: localId(), revision: remote.revision, snapshot } });
         } else if (error.message === 'save_conflict' && record.base &&
             equalJson(withoutEgg(record.pending.snapshot), withoutEgg(record.base)) &&
             !equalJson(withoutEgg(record.pending.snapshot), withoutEgg(remote.snapshot))) {

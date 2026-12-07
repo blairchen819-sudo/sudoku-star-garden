@@ -87,7 +87,7 @@ const interruptedRequest = error => error.status == null &&
 const networkFailed = error => interruptedRequest(error) || (error.status == null && error instanceof TypeError);
 const syncStatus = '正在同步家庭档案…';
 const retryDelays = [350, 1000];
-const retryableSyncRequest = path => ['/game/limits', '/game/play-state', '/game/check', '/game/events', '/game/rounds'].includes(path) ||
+const retryableSyncRequest = path => ['/game/limits', '/game/play-state', '/game/play-state?stars=v2', '/game/check', '/game/events', '/game/rounds'].includes(path) ||
   /^\/game\/rounds\/[^/]+\/attach$/.test(path);
 const definiteStartRefusals = new Set([
   'daily_limit', 'round_conflict', 'round_revoked',
@@ -178,7 +178,10 @@ async function launch(status) {
   }
 
   async function request(path, method, body) {
-    if (directFamily() && path === '/game/play-state' && method === 'PUT') body = { ...body, epoch: grant.epoch };
+    if (directFamily() && path === '/game/play-state') {
+      if (method === 'PUT') body = { ...body, epoch: grant.epoch };
+      if (method === undefined || method === 'GET') path += '?stars=v2';
+    }
     if (!grant.account || !retryableSyncRequest(path)) return sendWhileAuthorized(path, method, body);
     // Save writes and event batches keep their original IDs and payloads when a receipt is lost.
     let retry = 0;

@@ -1,0 +1,40 @@
+(node:18921) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796615232294 1 true false egg 2 observation 0
+account write 1796615233139 1 true false egg 2 observation 0
+v21 family controller and caches: {"controller":"http://127.0.0.1:62230/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:62230/","star-garden-private-shell:d6c364323f4c7ce99a815fb738f51faa3e1c32f6928ef7624f1910ddea0a7e9f"]}
+v21 root controller and caches: {"controller":"http://127.0.0.1:62230/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:62230/","star-garden-private-shell:d6c364323f4c7ce99a815fb738f51faa3e1c32f6928ef7624f1910ddea0a7e9f"]}
+v21 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528844862,"presented":["5x5-open:12:12-17-18-13:↓→↑"],"cleared":[[12,17,18,13]]},"seen":["5x5-open:11:11-6-7-2:↑→↑","5x5-open:12:12-17-18-13:↓→↑"],"observation":[]}
+remote ahead before ordinary refresh: 2
+navigation 1796615233699 /
+navigation 1796615233818 /play/
+network 1796615233862 GET /functions/v1/family/game/play-state
+play-state 1796615233864 GET legacy 503 shell_upgrade_required
+network 1796615235408 GET /play/offline-worker.js
+family worker 1796615235411 installing
+network 1796615235412 GET /play/media/constellations/credits.html
+family worker 1796615237657 installed
+family worker 1796615237664 activating
+family worker 1796615238668 activated
+navigation 1796615238683 /play/?shell=fbf20c233708d0d698b2e1a1b22ff237196a276d2b64143b48abf65f67f069ef
+navigation 1796615238688 /play/
+legacy star backup 1796615238707
+network 1796615238714 GET /functions/v1/family/game/play-state
+play-state 1796615238717 GET ready 200 2
+controller and candidate cache observed 1796615238718 {"controller":"http://127.0.0.1:62230/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:62230/","star-garden-private-shell:fbf20c233708d0d698b2e1a1b22ff237196a276d2b64143b48abf65f67f069ef"]}
+account write 1796615238721 2 false true egg 2 observation 0
+network 1796615238744 GET /functions/v1/family/game/play-state
+play-state 1796615238747 GET ready 200 2
+account write 1796615238760 2 false true egg 2 observation 0
+network 1796615238784 GET /functions/v1/family/game/play-state
+play-state 1796615238787 GET ready 200 2
+network 1796615238798 GET /functions/v1/family/game/play-state
+play-state 1796615238799 GET ready 200 2
+handoff finished on the original lobby URL; opening Sudoku only to inspect the album
+navigation 1796615238848 /play/#sudoku
+upgrade retention readback 1796615239047 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528844862,"presented":["5x5-open:12:12-17-18-13:↓→↑"],"cleared":[[12,17,18,13]]},"seen":["5x5-open:11:11-6-7-2:↑→↑","5x5-open:12:12-17-18-13:↓→↑"],"observation":[]},"controller":"http://127.0.0.1:62230/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:62230/","star-garden-private-shell:fbf20c233708d0d698b2e1a1b22ff237196a276d2b64143b48abf65f67f069ef"]}
+handoff navigations ["/","/play/","/play/?shell=fbf20c233708d0d698b2e1a1b22ff237196a276d2b64143b48abf65f67f069ef","/play/","/play/#sudoku"] held/readiness/backup timestamps {"heldReads":[1796615233864],"readinessReads":[1796615238714,1796615238745,1796615238784,1796615238798],"archiveWrites":[1796615238707]}
+PASS controlled handoff public-link all cards and progress preserved; authoritative settings applied

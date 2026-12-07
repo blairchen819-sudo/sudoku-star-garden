@@ -1,0 +1,38 @@
+(node:17896) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796615202035 1 true false egg 2 observation 1
+account write 1796615203378 1 true false egg 2 observation 1
+v22 family controller and caches: {"controller":"http://127.0.0.1:61729/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61729/","star-garden-private-shell:32bde9d6fdb978edebd1d73cd29fd77a1df6694211ba66c0213be0605e491906"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:61729/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61729/","star-garden-private-shell:32bde9d6fdb978edebd1d73cd29fd77a1df6694211ba66c0213be0605e491906"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528815155,"presented":["5x5-open:16:16-11-6-5:↑↑←"],"cleared":[[16,11,6,5]]},"seen":["5x5-open:19:19-18-17-12:←←↑","5x5-open:16:16-11-6-5:↑↑←"],"observation":["egg-obs-07"]}
+remote ahead before ordinary refresh: 2
+navigation 1796615204371 /fixture
+navigation 1796615204382 /play/#sudoku
+network 1796615204400 GET /functions/v1/family/game/play-state
+play-state 1796615204400 GET legacy 503 shell_upgrade_required
+network 1796615205943 GET /play/offline-worker.js
+family worker 1796615205949 installing
+network 1796615205951 GET /play/media/constellations/credits.html
+family worker 1796615207852 installed
+family worker 1796615207856 activating
+family worker 1796615208871 activated
+navigation 1796615208895 /play/?shell=47e5d3e326613e9a0bc7b91ad0b73d7594c35e52745780cb490edce5c5fd05f9#sudoku
+navigation 1796615208902 /play/#sudoku
+legacy star backup 1796615208937
+controller and candidate cache observed 1796615208973 {"controller":"http://127.0.0.1:61729/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61729/","star-garden-private-shell:47e5d3e326613e9a0bc7b91ad0b73d7594c35e52745780cb490edce5c5fd05f9"]}
+network 1796615208974 GET /functions/v1/family/game/play-state
+play-state 1796615208975 GET ready 200 2
+account write 1796615208977 2 false true egg 2 observation 1
+network 1796615208993 GET /functions/v1/family/game/play-state
+play-state 1796615208996 GET ready 200 2
+network 1796615209021 GET /functions/v1/family/game/play-state
+play-state 1796615209026 GET ready 200 2
+account write 1796615209024 2 false true egg 2 observation 1
+network 1796615209035 GET /functions/v1/family/game/play-state
+play-state 1796615209040 GET ready 200 2
+upgrade retention readback 1796615209428 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528815155,"presented":["5x5-open:16:16-11-6-5:↑↑←"],"cleared":[[16,11,6,5]]},"seen":["5x5-open:19:19-18-17-12:←←↑","5x5-open:16:16-11-6-5:↑↑←"],"observation":["egg-obs-07"]},"controller":"http://127.0.0.1:61729/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61729/","star-garden-private-shell:47e5d3e326613e9a0bc7b91ad0b73d7594c35e52745780cb490edce5c5fd05f9"]}
+handoff navigations ["/fixture","/play/#sudoku","/play/?shell=47e5d3e326613e9a0bc7b91ad0b73d7594c35e52745780cb490edce5c5fd05f9#sudoku","/play/#sudoku"] held/readiness/backup timestamps {"heldReads":[1796615204400],"readinessReads":[1796615208974,1796615208994,1796615209023,1796615209035],"archiveWrites":[1796615208937]}
+PASS controlled handoff bookmark all cards and progress preserved; authoritative settings applied

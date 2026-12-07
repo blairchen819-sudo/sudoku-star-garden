@@ -1,0 +1,16 @@
+webkit /parent/ baseline-noscript visible link navigated 393 ms native destination intact
+webkit /parent/ noscript visible link navigated 95 ms native destination intact
+webkit /parent/ no-module visible link navigated 160 ms native destination intact
+webkit /parent/ entry-404 visible link navigated 204 ms native destination intact
+webkit /parent/ client-404 visible link navigated 130 ms native destination intact
+webkit /parent/ slow-module visible link navigated 221 ms native destination intact
+webkit /parent/ slow-worker visible link navigated 5229 ms login was enabled while update hung
+webkit /parent/ no-worker visible link navigated 83 ms native destination intact
+webkit /family/ baseline-noscript visible link navigated 231 ms native destination intact
+webkit /family/ noscript visible link navigated 108 ms native destination intact
+webkit /family/ no-module visible link navigated 93 ms native destination intact
+webkit /family/ entry-404 visible link navigated 155 ms native destination intact
+webkit /family/ client-404 visible link navigated 142 ms native destination intact
+webkit /family/ slow-module visible link navigated 86 ms native destination intact
+webkit /family/ slow-worker visible link navigated 5055 ms login was enabled while update hung
+webkit /family/ no-worker visible link navigated 164 ms native destination intact

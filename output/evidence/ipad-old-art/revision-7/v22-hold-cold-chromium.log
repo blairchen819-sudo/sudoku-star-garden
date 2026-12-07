@@ -1,0 +1,41 @@
+(node:19703) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796615255768 1 true false egg 2 observation 1
+account write 1796615256674 1 true false egg 2 observation 1
+v22 family controller and caches: {"controller":"http://127.0.0.1:62642/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:62642/","star-garden-private-shell:382aa4e3016f202fa9a0e9bf33d7d38620b28892d7895ffad9e83ff751ff7a21"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:62642/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:62642/","star-garden-private-shell:382aa4e3016f202fa9a0e9bf33d7d38620b28892d7895ffad9e83ff751ff7a21"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528868769,"presented":["5x5-open:7:7-6-5-0:←←↑"],"cleared":[[7,6,5,0]]},"seen":["5x5-open:8:8-7-12-11:←↓←","5x5-open:7:7-6-5-0:←←↑"],"observation":["egg-obs-07"]}
+remote ahead before ordinary refresh: 2
+network 1796615257131 GET /play/offline-worker.js
+network 1796615257200 GET /functions/v1/family/game/play-state
+play-state 1796615257201 GET legacy 503 shell_upgrade_required
+network 1796615257332 GET /functions/v1/family/game/play-state
+play-state 1796615257333 GET legacy 503 shell_upgrade_required
+network 1796615258635 GET /play/offline-worker.js
+family worker 1796615258638 installing
+network 1796615258639 GET /play/media/constellations/credits.html
+network 1796615258852 GET /play/offline-worker.js
+network 1796615258857 GET /play/media/constellations/credits.html
+family worker 1796615260536 installed
+family worker 1796615260538 activating
+family worker 1796615261549 activated
+legacy star backup 1796615261585
+network 1796615261588 GET /functions/v1/family/game/play-state
+play-state 1796615261589 GET ready 200 2
+account write 1796615261590 2 false true egg 2 observation 1
+network 1796615261593 GET /functions/v1/family/game/play-state
+play-state 1796615261595 GET ready 200 2
+network 1796615261615 GET /functions/v1/family/game/play-state
+play-state 1796615261621 GET ready 200 2
+account write 1796615261618 2 false true egg 2 observation 1
+network 1796615261626 GET /functions/v1/family/game/play-state
+play-state 1796615261627 GET ready 200 2
+network 1796615261822 GET /functions/v1/family/game/play-state
+play-state 1796615261823 GET ready 200 2
+account write 1796615261825 2 false false egg 2 observation 0
+network 1796615261827 GET /functions/v1/family/game/play-state
+play-state 1796615261828 GET ready 200 2
+PASS empty cache: old shell receives the hold without creating a save; new shell loads authority with no inherited stars

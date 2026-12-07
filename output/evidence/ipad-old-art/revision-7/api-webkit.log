@@ -1,0 +1,28 @@
+webkit json401 matches v22 {"name":"Error","status":401,"message":"unauthenticated","typed":true,"apiCode":"unauthenticated"}
+webkit plainJson401 matches v22 {"name":"Error","status":401,"message":"unauthenticated","typed":true,"apiCode":null}
+webkit gateway401 matches v22 {"name":"Error","status":401,"message":"","typed":true,"apiCode":null}
+webkit gateway401Message matches v22 {"name":"Error","status":401,"message":"","typed":true,"apiCode":null}
+webkit json403 matches v22 {"name":"Error","status":403,"message":"origin_denied","typed":true,"apiCode":"origin_denied"}
+webkit gateway403 matches v22 {"name":"Error","status":403,"message":"","typed":true,"apiCode":null}
+webkit gateway403Code matches v22 {"name":"Error","status":403,"message":"","typed":true,"apiCode":null}
+webkit json409 matches v22 {"name":"Error","status":409,"message":"save_conflict","typed":true,"apiCode":"save_conflict"}
+webkit plainJson409 matches v22 {"name":"Error","status":409,"message":"save_conflict","typed":true,"apiCode":null}
+webkit rateLimit matches v22 {"name":"Error","status":429,"message":"login_limited","typed":true,"apiCode":"login_limited"}
+webkit dailyLimit matches v22 {"name":"Error","status":409,"message":"daily_limit","typed":true,"apiCode":"daily_limit"}
+webkit json500 matches v22 {"name":"Error","status":500,"message":"internal_error","typed":true,"apiCode":"internal_error"}
+webkit plain502 matches v22 {"name":"SyntaxError","status":null,"message":"The string did not match the expected pattern.","typed":false,"apiCode":null}
+webkit gateway503 matches v22 {"name":"Error","status":503,"message":"","typed":true,"apiCode":null}
+webkit slow401 matches v22 {"name":"Error","status":401,"message":"Unauthorized","typed":true,"apiCode":null}
+webkit slow403 matches v22 {"name":"Error","status":403,"message":"session_revoked","typed":true,"apiCode":null}
+webkit slowWithoutReason matches v22 {"name":"Error","status":503,"message":"http_error","typed":true,"apiCode":null}
+webkit jsonRevoked matches v22 {"name":"Error","status":403,"message":"session_revoked","typed":true,"apiCode":"session_revoked"}
+webkit plainJsonRevoked matches v22 {"name":"Error","status":403,"message":"session_revoked","typed":true,"apiCode":null}
+webkit malformedRevoked matches v22 {"name":"SyntaxError","status":null,"message":"The string did not match the expected pattern.","typed":false,"apiCode":null}
+webkit emptyError matches v22 {"name":"Error","status":403,"message":"","typed":true,"apiCode":null}
+webkit null401 matches v22 {"name":"TypeError","status":null,"message":"null is not an object (evaluating 'payload.error')","typed":false,"apiCode":null}
+webkit null403 matches v22 {"name":"TypeError","status":null,"message":"null is not an object (evaluating 'payload.error')","typed":false,"apiCode":null}
+webkit null500 matches v22 {"name":"TypeError","status":null,"message":"null is not an object (evaluating 'payload.error')","typed":false,"apiCode":null}
+webkit directLogin matches v22 {"name":"Error","status":401,"message":"登录失败，请核对账号和密码。","typed":true,"apiCode":null}
+webkit directLoginNull matches v22 {"name":"Error","status":401,"message":"登录失败，请核对账号和密码。","typed":true,"apiCode":null}
+webkit json409 conflict PUT → GET adopted authoritative revision 2 and emptied outbox
+webkit plainJson409 conflict PUT → GET adopted authoritative revision 2 and emptied outbox

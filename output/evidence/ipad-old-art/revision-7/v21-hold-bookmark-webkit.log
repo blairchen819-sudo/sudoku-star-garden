@@ -1,0 +1,38 @@
+(node:17694) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+webkit iPad Mini portrait { width: 768, height: 1024 }
+account write 1796615197540 1 true false egg 2 observation 0
+account write 1796615198772 1 true false egg 2 observation 0
+v21 family controller and caches: {"controller":"http://127.0.0.1:61653/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:61653/","star-garden-private-shell:402f9926f62dc377f0cbb4dc908f99e6251684c902a26d8cd91ed80d99d4763c"]}
+v21 root controller and caches: {"controller":"http://127.0.0.1:61653/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:61653/","star-garden-private-shell:402f9926f62dc377f0cbb4dc908f99e6251684c902a26d8cd91ed80d99d4763c"]}
+v21 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528809795,"presented":["5x5-open:8:8-13-14-9:↓→↑"],"cleared":[[8,13,14,9]]},"seen":["5x5-open:22:22-23-18-17:→↑←","5x5-open:8:8-13-14-9:↓→↑"],"observation":[]}
+remote ahead before ordinary refresh: 2
+navigation 1796615199388 /fixture
+navigation 1796615199399 /play/#sudoku
+network 1796615199738 GET /functions/v1/family/game/play-state
+play-state 1796615199739 GET legacy 503 shell_upgrade_required
+network 1796615200225 GET /play/offline-worker.js
+family worker 1796615200227 installing
+network 1796615200230 GET /play/media/constellations/credits.html
+family worker 1796615202265 installed
+family worker 1796615202265 activating
+controller and candidate cache observed 1796615202281 {"controller":"http://127.0.0.1:61653/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61653/","star-garden-private-shell:433094b0011d4512b70e3fad6418092ef1240f074ad2ad3f63dcefa8600a691e"]}
+family worker 1796615202284 activated
+navigation 1796615202316 /play/?shell=433094b0011d4512b70e3fad6418092ef1240f074ad2ad3f63dcefa8600a691e#sudoku
+navigation 1796615202333 /play/#sudoku
+legacy star backup 1796615202377
+network 1796615202381 GET /functions/v1/family/game/play-state
+play-state 1796615202383 GET ready 200 2
+account write 1796615202386 2 false true egg 2 observation 0
+network 1796615202391 GET /functions/v1/family/game/play-state
+play-state 1796615202394 GET ready 200 2
+network 1796615202403 GET /functions/v1/family/game/play-state
+play-state 1796615202408 GET ready 200 2
+network 1796615202421 GET /functions/v1/family/game/play-state
+play-state 1796615202424 GET ready 200 2
+account write 1796615202439 2 false true egg 2 observation 0
+upgrade retention readback 1796615202770 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528809795,"presented":["5x5-open:8:8-13-14-9:↓→↑"],"cleared":[[8,13,14,9]]},"seen":["5x5-open:22:22-23-18-17:→↑←","5x5-open:8:8-13-14-9:↓→↑"],"observation":[]},"controller":"http://127.0.0.1:61653/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61653/","star-garden-private-shell:433094b0011d4512b70e3fad6418092ef1240f074ad2ad3f63dcefa8600a691e"]}
+handoff navigations ["/fixture","/play/#sudoku","/play/?shell=433094b0011d4512b70e3fad6418092ef1240f074ad2ad3f63dcefa8600a691e#sudoku","/play/#sudoku"] held/readiness/backup timestamps {"heldReads":[1796615199739],"readinessReads":[1796615202381,1796615202391,1796615202403,1796615202421],"archiveWrites":[1796615202377]}
+PASS controlled handoff bookmark all cards and progress preserved; authoritative settings applied

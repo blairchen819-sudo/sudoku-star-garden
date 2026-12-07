@@ -1,0 +1,16 @@
+chromium /parent/ baseline-noscript visible link navigated 121 ms native destination intact
+chromium /parent/ noscript visible link navigated 175 ms native destination intact
+chromium /parent/ no-module visible link navigated 99 ms native destination intact
+chromium /parent/ entry-404 visible link navigated 310 ms native destination intact
+chromium /parent/ client-404 visible link navigated 98 ms native destination intact
+chromium /parent/ slow-module visible link navigated 449 ms native destination intact
+chromium /parent/ slow-worker visible link navigated 5130 ms login was enabled while update hung
+chromium /parent/ no-worker visible link navigated 169 ms native destination intact
+chromium /family/ baseline-noscript visible link navigated 166 ms native destination intact
+chromium /family/ noscript visible link navigated 84 ms native destination intact
+chromium /family/ no-module visible link navigated 128 ms native destination intact
+chromium /family/ entry-404 visible link navigated 183 ms native destination intact
+chromium /family/ client-404 visible link navigated 195 ms native destination intact
+chromium /family/ slow-module visible link navigated 264 ms native destination intact
+chromium /family/ slow-worker visible link navigated 5087 ms login was enabled while update hung
+chromium /family/ no-worker visible link navigated 66 ms native destination intact

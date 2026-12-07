@@ -1,0 +1,41 @@
+(node:18862) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796615231499 1 true false egg 2 observation 1
+account write 1796615232360 1 true false egg 2 observation 1
+v22 family controller and caches: {"controller":"http://127.0.0.1:62215/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:62215/","star-garden-private-shell:53f5d9307ff8ad8f7e54395afdc61f17249552cde967dee238c0adc2d6de21a6"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:62215/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:62215/","star-garden-private-shell:53f5d9307ff8ad8f7e54395afdc61f17249552cde967dee238c0adc2d6de21a6"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528843947,"presented":["5x5-open:11:11-10-15-20:←↓↓"],"cleared":[[11,10,15,20]]},"seen":["5x5-open:13:13-18-19-24:↓→↓","5x5-open:11:11-10-15-20:←↓↓"],"observation":["egg-obs-07"]}
+remote ahead before ordinary refresh: 2
+network 1796615233031 GET /functions/v1/family/game/play-state
+play-state 1796615233033 GET legacy 503 shell_upgrade_required
+network 1796615234709 GET /play/offline-worker.js
+old static deployment gap 3002 ms; new static served on the next ordinary navigation
+navigation 1796615235999 /play/#sudoku
+network 1796615236021 GET /functions/v1/family/game/play-state
+play-state 1796615236021 GET legacy 503 shell_upgrade_required
+network 1796615237551 GET /play/offline-worker.js
+family worker 1796615237559 installing
+network 1796615237562 GET /play/media/constellations/credits.html
+family worker 1796615239500 installed
+family worker 1796615239504 activating
+family worker 1796615240512 activated
+navigation 1796615240518 /play/?shell=e9fe42030330775d251f0ef5e5b0a0dd27ce8dba5e39a5291db51c163c0e4c7e#sudoku
+navigation 1796615240526 /play/#sudoku
+legacy star backup 1796615240555
+controller and candidate cache observed 1796615240559 {"controller":"http://127.0.0.1:62215/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:62215/","star-garden-private-shell:e9fe42030330775d251f0ef5e5b0a0dd27ce8dba5e39a5291db51c163c0e4c7e"]}
+network 1796615240567 GET /functions/v1/family/game/play-state
+play-state 1796615240575 GET ready 200 2
+account write 1796615240578 2 false true egg 2 observation 1
+network 1796615240583 GET /functions/v1/family/game/play-state
+play-state 1796615240586 GET ready 200 2
+network 1796615240615 GET /functions/v1/family/game/play-state
+play-state 1796615240618 GET ready 200 2
+account write 1796615240617 2 false true egg 2 observation 1
+network 1796615240629 GET /functions/v1/family/game/play-state
+play-state 1796615240630 GET ready 200 2
+upgrade retention readback 1796615240867 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528843947,"presented":["5x5-open:11:11-10-15-20:←↓↓"],"cleared":[[11,10,15,20]]},"seen":["5x5-open:13:13-18-19-24:↓→↓","5x5-open:11:11-10-15-20:←↓↓"],"observation":["egg-obs-07"]},"controller":"http://127.0.0.1:62215/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:62215/","star-garden-private-shell:e9fe42030330775d251f0ef5e5b0a0dd27ce8dba5e39a5291db51c163c0e4c7e"]}
+handoff navigations ["/play/#sudoku","/play/?shell=e9fe42030330775d251f0ef5e5b0a0dd27ce8dba5e39a5291db51c163c0e4c7e#sudoku","/play/#sudoku"] held/readiness/backup timestamps {"heldReads":[1796615233033,1796615236021],"readinessReads":[1796615240567,1796615240583,1796615240615,1796615240629],"archiveWrites":[1796615240555]}
+PASS controlled handoff gap all cards and progress preserved; authoritative settings applied

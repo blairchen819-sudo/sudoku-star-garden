@@ -6,26 +6,31 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import playwright from 'playwright';
 import { applyDraw } from '../dist/dino-album.js';
 import { rollEggDaily, settleEggDaily, startEggLevel, syncEggPreview, walkEggStep } from '../dist/egg-delivery.js';
-import { exportPlaySave, FAMILY_SAVE_KEY, readFamily, serializeFamily } from '../dist/family.js';
+import { exportPlaySave, FAMILY_SAVE_KEY, readFamily, reserveStart, serializeFamily } from '../dist/family.js';
 import { PUBLIC_STAR_ASSETS } from '../dist/games-common.js';
 import { loadLibrary } from '../dist/library.js';
 import { awardCompletion, editCell, ensureRound, newRound, puzzleForRound, V2_SAVE_KEY } from '../dist/progress.js';
 import { STAR_CARD_IDS, STAR_WEIGHTS, starCardFor, starResultFor } from '../dist/star-album.js';
 import { routes } from '../private/routes.js';
+import { publicGame } from '../private/public-game.js';
 import { flow } from '../private/sql-flow.js';
 import { openStore } from '../private/store.js';
 import { stageLocalSite } from './local-staged-site.mjs';
 
 const engine = process.argv[2] ?? 'webkit';
-const upgradeRace = process.argv.includes('--race');
+const holdProbe = process.argv.find(arg => arg.startsWith('--hold='))?.slice(7);
+const homescreen = holdProbe === 'homescreen';
+const bareEntry = ['refresh-lobby', 'bookmark-lobby', 'homescreen'].includes(holdProbe);
+const upgradeRace = process.argv.includes('--race') || Boolean(holdProbe);
 const portalEntry = process.argv.includes('--portal') || process.argv.includes('--parent-first');
 const parentFirst = process.argv.includes('--parent-first');
-const bookmark = process.argv.includes('--bookmark');
-const publicLink = process.argv.includes('--public-link');
+const bookmark = process.argv.includes('--bookmark') || ['bookmark', 'bookmark-lobby'].includes(holdProbe);
+const publicLink = process.argv.includes('--public-link') || holdProbe === 'public-link';
 const equalProbe = process.argv.includes('--equal');
 const revokeResponseProbe = process.argv.includes('--revocation-response');
 const reloginProbe = process.argv.includes('--api-relogin');
@@ -37,8 +42,8 @@ if (baselineOnly) assert.ok(oldRelease === 'v22' && (upgradeRace || equalProbe) 
 const base = oldRelease === 'v21' ? '22456caa6f9c716a9c6bed8a24d8c24c53e0fec5' : 'c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2';
 const rootCache = oldRelease === 'v21' ? 'v17-insect-light:' : 'v18-egg-insect:';
 const directory = await mkdtemp(join(tmpdir(), 'family-stars-ipad-'));
-const evidence = 'output/evidence/ipad-old-art/revision-6/' + oldRelease + (baselineOnly ? '-only-' : '-') +
-  (portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : upgradeRace ? 'race-' : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : revokeResponseProbe ? 'revocation-response-' : reloginProbe ? 'api-relogin-' : nullResponseProbe ? 'null-response-' : '') + engine;
+const evidence = 'output/evidence/ipad-old-art/revision-7/' + oldRelease + (baselineOnly ? '-only-' : '-') +
+  (holdProbe ? 'hold-' + holdProbe + '-' : portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : upgradeRace ? 'race-' : revokeResponseProbe ? 'revocation-response-' : reloginProbe ? 'api-relogin-' : nullResponseProbe ? 'null-response-' : '') + engine;
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
   json: 'application/json', txt: 'text/plain', mp3: 'audio/mpeg', svg: 'image/svg+xml' };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -70,6 +75,9 @@ const initial = (seed, count) => {
   return family;
 };
 const oldFamily = initial(familySeed, 3);
+if (holdProbe === 'offline') {
+  assert.ok(reserveStart(oldFamily, 'sudoku', 'practice', Date.now(), oldFamily.rounds.warmup.id, { level: 'warmup' }));
+}
 const oldPublic = initial(publicSeed, 6);
 const observedEgg = 'egg-obs-07';
 const preserveLocalEgg = tracing && oldRelease === 'v22';
@@ -91,7 +99,8 @@ assert.equal(oldFamily.rounds.warmup.id, ids[0]);
 const oldPending = oldFamily.rounds.easy.id;
 const collectedBefore = STAR_CARD_IDS[0];
 
-const store = openStore(':memory:', Date.now, { accountSync: true, atomicSudoku: true });
+const auditDatabase = ['draft', 'conflict', 'offline'].includes(holdProbe) ? join(directory, 'synthetic-play.sqlite') : null;
+const store = openStore(auditDatabase ?? ':memory:', Date.now, { accountSync: true, atomicSudoku: true });
 const credential = { username: 'synth-ipad', password: 'LoopbackFixtureOnly' };
 const { profile } = await store.access(() => store.createFamily(credential.username, credential.password));
 const parent = await store.access(flow(function* () {
@@ -108,12 +117,20 @@ const albumKey = stableSaveKey + ':constellations';
 const backupKey = stableSaveKey + ':constellation-backup';
 const older = join(directory, 'released');
 await mkdir(older);
-execFileSync('tar', ['-x', '-C', older], { input: execFileSync('git', ['archive', base, 'dist'], { maxBuffer: 1 << 25 }) });
+execFileSync('tar', ['-x', '-C', older], { input: execFileSync('git', ['archive', base, 'dist', 'private'], { maxBuffer: 1 << 25 }) });
 const releasedFamily = await import(pathToFileURL(join(older, 'dist/play/family.js')));
 const releasedProjection = JSON.parse(releasedFamily.exportPlaySave(
   releasedFamily.readFamily(JSON.stringify(oldRemote.snapshot), false), { includeOnline: true })).save;
 
 let origin;
+let legacyHold = false;
+let gate;
+let releasedGate;
+let apiFault = 0;
+const responses = [];
+const heldReads = [];
+const readinessReads = [];
+const archiveWrites = [];
 let side = 'old';
 let observeNavigation = false;
 let offline = false;
@@ -139,13 +156,17 @@ const json = (response, value, status = 200) => response.writeHead(status, { 'Co
   .end(JSON.stringify(value));
 
 const server = createServer(async (request, response) => {
-  const { pathname: path } = new URL(request.url, origin);
+  const url = new URL(request.url, origin);
+  const path = url.pathname;
   try {
     if (offline) return response.destroy();
     if (observeNavigation) {
       if (path === '/play/offline-worker.js' || path.endsWith('/game/play-state') || path === familyCredits + '.html' ||
           ['/parent/', '/family/', '/parent-entry.js'].includes(path)) {
         console.log('network', Date.now(), request.method, path);
+      }
+      if (path === '/play/offline-worker.js' && side === 'new' && holdProbe === 'retry') {
+        await new Promise(resolve => setTimeout(resolve, 2400));
       }
       if (side === 'new' && path === familyCredits + '.html') {
         if (portalEntry) await precacheGate;
@@ -212,6 +233,35 @@ const server = createServer(async (request, response) => {
           return json(response, { error: 'game_paused' }, 409);
         }
       }
+      if (holdProbe && tail === '/game/play-state') {
+        const ready = url.searchParams.get('stars') === 'v2';
+        if (observeNavigation && ready && request.method === 'GET') readinessReads.push(Date.now());
+        if (ready && apiFault > 0 && apiFault < 3) {
+          if (apiFault++ === 1) {
+            console.log('injected no-header timeout', Date.now());
+            const timer = setTimeout(() => response.destroy(), 7000);
+            response.once('close', () => clearTimeout(timer));
+            return;
+          }
+          if (apiFault === 3) {
+            console.log('injected retryable store_busy', Date.now());
+            return json(response, { error: 'store_busy' }, 503);
+          }
+        }
+        const handle = holdProbe === 'old-edge' || (holdProbe === 'rollback' && !legacyHold) ? releasedGate : gate;
+        const answer = await handle(new Request(url, { method: request.method, headers: request.headers,
+          body: request.method === 'PUT' ? raw : undefined }));
+        const payload = await answer.text();
+        assert.doesNotMatch(payload, /constellation|starRound|starPending|starConfirmed|starHistory|star-seed/i);
+        assert.ok(!payload.includes(familySeed) && !payload.includes(publicSeed));
+        if (observeNavigation) {
+          responses.push({ method: request.method, ready, status: answer.status });
+          if (payload.includes('shell_upgrade_required')) heldReads.push(Date.now());
+          console.log('play-state', Date.now(), request.method, ready ? 'ready' : 'legacy', answer.status,
+            answer.ok ? JSON.parse(payload).revision : JSON.parse(payload).error);
+        }
+        return response.writeHead(answer.status, Object.fromEntries(answer.headers)).end(payload);
+      }
       const result = await store.transaction(flow(function* () {
         const session = yield store.auth(request.headers['x-sudoku-game-grant'], role);
         if (body?.epoch !== undefined) {
@@ -251,9 +301,22 @@ const server = createServer(async (request, response) => {
 }).listen(0, '127.0.0.1');
 
 let browser;
+let context;
 run: try {
   await once(server, 'listening');
   origin = 'http://127.0.0.1:' + server.address().port;
+  if (holdProbe) {
+    const gateway = {
+      allowedOrigin: origin, identity: () => assert.fail('play-state uses the game grant'),
+      usingStore: (_clock, work) => store.access(() => work(store, {
+        get: statement => statement.includes('FROM public_game_sessions') ? { authorized: true } : undefined,
+      })),
+      logError: error => { throw error; },
+    };
+    gate = publicGame({ ...gateway, legacyStarHold: () => legacyHold });
+    const { publicGame: previous } = await import(pathToFileURL(join(older, 'private/public-game.js')));
+    releasedGate = previous(gateway);
+  }
   const api = { url: origin, key: 'sb_publishable_loopback_fixture' };
   await stageLocalSite(join(directory, 'old'), { ...api, source: join(older, 'dist') });
   if (!baselineOnly) {
@@ -265,14 +328,16 @@ run: try {
     console.log('all 43 shared star modules, stylesheet, images and references match the public bytes');
   }
   await mkdir(evidence, { recursive: true });
-  browser = await playwright[engine].launch({ headless: true });
+  if (!homescreen) browser = await playwright[engine].launch({ headless: true });
   const portrait = playwright.devices['iPad Mini'];
-  const context = await browser.newContext(portrait);
   assert.ok(portrait.viewport.width < portrait.viewport.height);
   console.log(engine, 'iPad Mini portrait', portrait.viewport);
-  await context.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin, route => route.abort());
-  if (tracing) {
-    await context.addInitScript(key => {
+  async function openContext() {
+    const opened = homescreen
+      ? await playwright[engine].launchPersistentContext(join(directory, 'homescreen-profile'), { ...portrait, headless: true })
+      : await browser.newContext(portrait);
+    await opened.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin, route => route.abort());
+    if (tracing) await opened.addInitScript(({ key, backupKey }) => {
       const setItem = Storage.prototype.setItem;
       Storage.prototype.setItem = function (name, value) {
         if (name === key) {
@@ -282,19 +347,25 @@ run: try {
             Boolean(local?.constellations), Boolean(record.starHistory), 'egg', local?.egg?.seen?.['3']?.length ?? 0,
             'observation', local?.egg?.obsSeen?.length ?? 0);
         }
+        if (name === backupKey) console.log('legacy star backup', Date.now());
         return setItem.call(this, name, value);
       };
-    }, stableSaveKey);
+    }, { key: stableSaveKey, backupKey });
+    opened.on('page', page => {
+      page.setDefaultTimeout(22000);
+      page.on('pageerror', error => errors.push(error.message));
+      if (tracing) page.on('console', message => {
+        const line = message.text();
+        if (line.startsWith('legacy star backup ')) archiveWrites.push(Number(line.split(' ').at(-1)));
+        if (/^(?:account write|legacy star backup|family worker) /.test(line)) console.log(line);
+      });
+    });
+    return opened;
   }
-  const root = await context.newPage();
-  const family = await context.newPage();
-  if (tracing) family.on('console', message => {
-    if (message.text().startsWith('account write ')) console.log(message.text());
-  });
-  for (const page of [root, family]) page.setDefaultTimeout(18000);
   const errors = [];
-  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
-  for (const page of [root, family]) page.on('pageerror', error => errors.push(error.message));
+  context = await openContext();
+  let root = await context.newPage();
+  let family = await context.newPage();
   const cached = page => page.evaluate(async () => ({
     controller: navigator.serviceWorker.controller?.scriptURL ?? null,
     caches: await caches.keys(),
@@ -369,11 +440,13 @@ run: try {
   }
   assert.equal(loginRequests, 0);
 
-  await family.goto(origin + '/play/#sudoku');
+  const entryPath = bareEntry ? '/play/' : '/play/#sudoku';
+  const waitEntry = page => page.locator('#private-shell:not([hidden])').waitFor();
+  await family.goto(origin + entryPath);
   await family.locator('[name=username]').fill(credential.username + '@example.test');
   await family.locator('[name=password]').fill(credential.password);
   await family.locator('#game-login button').click();
-  await waitFamily(family);
+  await waitEntry(family);
   const oldVersion = await version('old');
   await waitForCache(family, '/play/offline-worker.js', oldVersion);
   assert.equal(await family.evaluate(() => !!globalThis.syntheticGame), true);
@@ -393,13 +466,13 @@ run: try {
   assert.equal((await getFamily(family)).constellations.seed, familySeed);
 
   const grant = await family.evaluate(() => sessionStorage.getItem('synthetic-game-grant'));
-  const peer = await context.newPage();
+  let peer = await context.newPage();
   peer.setDefaultTimeout(18000);
   await peer.goto(origin + '/fixture');
   await peer.evaluate(grant => sessionStorage.setItem('synthetic-game-grant', grant), grant);
   await peer.goto(origin + '/play/#sudoku');
   await waitFamily(peer);
-  const before = await getFamily(family);
+  let before = await getFamily(family);
   const rootBefore = await read(root, FAMILY_SAVE_KEY);
   const dbBefore = parentFirst ? {} : await db(root);
   assert.equal(dbBefore['star-seed'], parentFirst ? undefined : publicSeed);
@@ -412,11 +485,7 @@ run: try {
     console.log('egg fixture before navigation:', JSON.stringify(eggProgress(before)));
   }
 
-  if (tracing) {
-    root.on('console', message => {
-      if (message.text().startsWith('family worker ')) console.log(message.text());
-    });
-    await root.evaluate(async () => {
+  const watchWorker = page => page.evaluate(async () => {
       const reg = await navigator.serviceWorker.getRegistration('/play/');
       reg.addEventListener('updatefound', () => {
         const worker = reg.installing;
@@ -425,22 +494,133 @@ run: try {
         worker.addEventListener('statechange', log);
         log();
       });
-    });
+  });
+  let authority;
+  if (tracing) {
+    await watchWorker(root);
     const localRevision = (await read(family, stableSaveKey)).revision;
-    if (equalProbe) {
-      assert.equal((await store.parentPlay(parent, profile)).revision, localRevision);
+    if (equalProbe || ['draft', 'offline', 'flag-off', 'old-edge'].includes(holdProbe)) {
+      authority = await store.parentPlay(parent, profile);
+      assert.equal(authority.revision, localRevision);
       console.log('remote revision equals cached account:', localRevision);
     } else {
-      const remote = await store.playSettings(parent, profile, { seconds: 48 });
-      assert.ok(remote.revision > localRevision);
-      console.log('remote ahead before ordinary refresh:', remote.revision);
+      authority = await store.playSettings(parent, profile, { seconds: holdProbe ? 55 : 48 });
+      assert.ok(authority.revision > localRevision);
+      console.log('remote ahead before ordinary refresh:', authority.revision);
     }
   }
   observeNavigation = tracing;
+  if (holdProbe) {
+    legacyHold = holdProbe !== 'old-edge';
+    apiFault = holdProbe === 'retry' ? 1 : 0;
+    if (holdProbe === 'cold') {
+      const cold = await openContext();
+      const page = await cold.newPage();
+      await page.goto(origin + '/fixture');
+      await page.evaluate(value => sessionStorage.setItem('synthetic-game-grant', value), grant);
+      await page.goto(origin + '/play/#sudoku');
+      await page.locator('#private-status').getByText(/shell_upgrade_required/).waitFor();
+      assert.equal(await read(page, stableSaveKey), null);
+      assert.equal(await read(page, backupKey), null);
+      await waitForCache(page, '/play/offline-worker.js', oldVersion);
+      side = 'new';
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await waitForCache(page, '/play/offline-worker.js', await version('new'), oldVersion);
+      await waitFamily(page);
+      await page.waitForFunction(key => Boolean(localStorage.getItem(key)), albumKey);
+      assert.deepEqual((await ledger(page)).base.counts, {});
+      assert.equal((await read(page, stableSaveKey)).revision, authority.revision);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('synthetic-game-grant')), grant);
+      console.log('PASS empty cache: old shell receives the hold without creating a save; new shell loads authority with no inherited stars');
+      await cold.close();
+      break run;
+    }
+    if (holdProbe === 'focus') {
+      await peer.evaluate(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+      });
+      await peer.locator('#private-status').getByText(/shell_upgrade_required/).waitFor();
+      assert.deepEqual((await getFamily(peer)).constellations, before.constellations);
+      assert.equal(await peer.evaluate(() => sessionStorage.getItem('synthetic-game-grant')), grant);
+      console.log('already-open legacy sibling: focus sync held, session and save preserved');
+    }
+    if (holdProbe === 'draft' || holdProbe === 'conflict') {
+      const saved = structuredClone(before);
+      const warmup = saved.rounds.warmup;
+      const puzzle = puzzleForRound('warmup', warmup);
+      const index = puzzle.clues.findIndex((clue, i) => !clue && !warmup.marks[i]);
+      editCell(warmup, index, 0, 1 << (puzzle.solution[index] - 1));
+      const snapshot = JSON.parse(releasedFamily.exportPlaySave(releasedFamily.readFamily(serializeFamily(saved), false),
+        { includeOnline: true })).save;
+      await family.evaluate(({ key, local, snapshot }) => {
+        const record = JSON.parse(localStorage.getItem(key));
+        localStorage.setItem(key, JSON.stringify({ ...record, local, draft: snapshot, projection: JSON.stringify(snapshot) }));
+      }, { key: stableSaveKey, local: serializeFamily(saved), snapshot });
+      if (holdProbe === 'draft') before = saved;
+    }
+    if (holdProbe === 'offline') {
+      offline = true;
+      await family.reload({ waitUntil: 'domcontentloaded' });
+      await waitFamily(family);
+      assert.ok(await family.evaluate(() => syntheticGame.offline()));
+      const warmup = before.rounds.warmup;
+      const puzzle = puzzleForRound('warmup', warmup);
+      const index = puzzle.clues.findIndex((clue, i) => !clue && !warmup.marks[i]);
+      await family.locator('#board [data-index="' + index + '"]').tap();
+      await family.locator('#notes').tap();
+      await family.locator('#keypad button').getByText(String(puzzle.solution[index]), { exact: true }).tap();
+      await family.waitForFunction(({ key, index }) => Boolean(
+        JSON.parse(JSON.parse(localStorage.getItem(key)).local).rounds.warmup.marks[index]), { key: stableSaveKey, index });
+      before = await getFamily(family);
+      console.log('old cached shell opened offline and saved an additional pencil mark', Date.now());
+      offline = false;
+    }
+    if (holdProbe === 'gap' || holdProbe === 'flag-off') {
+      const first = Date.now();
+      await family.reload({ waitUntil: 'domcontentloaded' });
+      await family.locator('#private-status').getByText(/shell_upgrade_required/).waitFor();
+      assert.deepEqual((await getFamily(family)).constellations, before.constellations);
+      assert.equal(await family.evaluate(() => sessionStorage.getItem('synthetic-game-grant')), grant);
+      if (holdProbe === 'gap') {
+        await new Promise(resolve => setTimeout(resolve, Math.max(0, 3000 - (Date.now() - first))));
+        console.log('old static deployment gap', Date.now() - first, 'ms; new static served on the next ordinary navigation');
+      } else {
+        legacyHold = false;
+        await family.reload({ waitUntil: 'domcontentloaded' });
+        await waitFamily(family);
+        assert.deepEqual((await getFamily(family)).constellations, before.constellations);
+        assert.deepEqual(await store.parentPlay(parent, profile), authority);
+        assert.ok(responses.some(row => row.method === 'GET' && !row.ready && row.status === 200));
+        console.log('gate off: unchanged old shell and original GET restored with authoritative revision and save');
+        break run;
+      }
+    }
+    if (homescreen) {
+      await context.close();
+      context = await openContext();
+      await context.addInitScript(value => {
+        if (location.pathname === '/play/') sessionStorage.setItem('synthetic-game-grant', value);
+      }, grant);
+      root = await context.newPage();
+      await root.goto(origin + '/fixture');
+      assert.ok((await cached(root)).caches.some(name => name.includes(oldVersion)));
+      assert.deepEqual((await getFamily(root)).constellations, before.constellations);
+      assert.equal(await root.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration('/play/'))?.active)), true);
+      await watchWorker(root);
+      family = await context.newPage();
+      console.log('cold browser process reopened persisted storage and SW cache; synthetic existing session restored');
+    }
+  }
   if (!baselineOnly) side = 'new';
   const newVersion = baselineOnly ? oldVersion : await version('new');
   const changes = [];
-  family.on('framenavigated', frame => { if (frame === family.mainFrame()) changes.push(frame.url()); });
+  family.on('framenavigated', frame => {
+    if (frame === family.mainFrame()) {
+      changes.push(frame.url());
+      if (holdProbe) console.log('navigation', Date.now(), new URL(frame.url()).pathname + new URL(frame.url()).search + new URL(frame.url()).hash);
+    }
+  });
   if (portalEntry) {
     const door = parentFirst ? '/family/' : '/parent/';
     if (parentFirst) await family.goto(origin + door, { waitUntil: 'commit' });
@@ -483,9 +663,11 @@ run: try {
     assert.equal(await read(family, backupKey), null);
     await family.locator('a[href="/play/"]').tap();
     await family.waitForURL(origin + '/play/');
+  } else if (homescreen) {
+    await family.goto(origin + entryPath, { waitUntil: 'domcontentloaded' });
   } else if (bookmark) {
     await family.goto(origin + '/fixture');
-    await family.goto(origin + '/play/#sudoku', { waitUntil: 'domcontentloaded' });
+    await family.goto(origin + entryPath, { waitUntil: 'domcontentloaded' });
   } else {
     await family.reload({ waitUntil: 'domcontentloaded' });
   }
@@ -509,11 +691,22 @@ run: try {
   }
   const handoff = await waitForCache(family, '/play/offline-worker.js', newVersion, oldVersion);
   console.log('controller and candidate cache observed', Date.now(), JSON.stringify(handoff));
-  if (publicLink) {
+  if (publicLink && !holdProbe) {
     await family.locator('#private-shell:not([hidden])').waitFor();
     if (new URL(family.url()).hash !== '#sudoku') await family.locator('#lobby a[href="#sudoku"]').tap();
   }
-  await waitFamily(family);
+  if (holdProbe) await waitEntry(family);
+  else await waitFamily(family);
+  if (holdProbe === 'old-edge') {
+    authority = await store.playSettings(parent, profile, { seconds: 55 });
+    assert.ok(await family.evaluate(() => syntheticGame.sync()));
+  }
+  if (holdProbe && (bareEntry || publicLink)) {
+    assert.equal(new URL(family.url()).hash, '');
+    await family.locator('#star-album-open[data-ready]').waitFor({ state: 'attached' });
+    console.log('handoff finished on the original lobby URL; opening Sudoku only to inspect the album');
+    await family.locator('#lobby a[href="#sudoku"]').tap();
+  }
   await family.locator('#star-album-open[data-ready]:visible').waitFor();
   if (tracing) {
     await family.waitForFunction(key => Boolean(localStorage.getItem(key)), albumKey);
@@ -534,9 +727,81 @@ run: try {
     console.log('upgrade retention readback', Date.now(), JSON.stringify({
       visibleCards: 36, artworkMatchesPublic: true, retained, egg: eggProgress(await getFamily(family)), ...await cached(family),
     }));
-    if (portalEntry) await shot(family, 'protected-album');
+    if (portalEntry || holdProbe) await shot(family, 'protected-album');
+    if (holdProbe) {
+      await tiles(family).first().tap();
+      assert.ok(await family.locator('#star-card-body [lang=en]').count() >= 3);
+      assert.ok(await family.locator('#star-card-body svg[role=img]').count());
+      await family.locator('#star-card-dialog[open] #star-card-close').tap();
+      const [credits] = await Promise.all([family.waitForEvent('popup'),
+        family.locator('#star-album').getByRole('link', { name: '来源与许可' }).tap()]);
+      await credits.getByRole('heading', { name: '星座图鉴 · 来源与许可' }).waitFor();
+      await credits.close();
+    }
     await closeAlbum(family);
     const kept = { cards: 12, repeats: 3, seed: true, pending: true, inFlight: true, loginRequests: 1 };
+    if (holdProbe) {
+      assert.deepEqual(retained, kept);
+      assert.deepEqual(migrated.base.counts, before.constellations.counts);
+      assert.equal(await family.evaluate(() => sessionStorage.getItem('synthetic-game-grant')), grant);
+      const actual = await getFamily(family);
+      for (const field of ['score', 'wins', 'completed', 'rewards', 'parent', 'queuedRounds']) {
+        assert.deepEqual(actual[field], before[field], field);
+      }
+      const remote = await store.parentPlay(parent, profile);
+      if (auditDatabase) {
+        const sqlite = new DatabaseSync(auditDatabase, { readOnly: true });
+        try {
+          const { snapshot } = sqlite.prepare('SELECT snapshot FROM play_state WHERE profile_id = ?').get(profile);
+          assert.doesNotMatch(snapshot, /constellation|starRound|starPending|starConfirmed|starHistory|star-seed/i);
+          assert.ok(!snapshot.includes(familySeed) && !snapshot.includes(publicSeed));
+        } finally { sqlite.close(); }
+        console.log('raw synthetic SQLite play_state snapshot contains no album, seed or backup fields');
+      }
+      assert.equal(actual.dino.settings.seconds, authority.snapshot.dino.settings.seconds);
+      assert.equal((await read(family, stableSaveKey)).revision, remote.revision);
+      if (['draft', 'offline'].includes(holdProbe)) {
+        assert.ok(responses.some(row => row.method === 'PUT' && row.status === 200));
+        assert.deepEqual(remote.snapshot.rounds.warmup, actual.rounds.warmup);
+      }
+      const firstHold = responses.findIndex(row => row.method === 'GET' && !row.ready && row.status === 503);
+      if (holdProbe === 'draft') {
+        assert.ok(responses.slice(0, firstHold).some(row => row.method === 'PUT' && row.status === 200));
+      }
+      if (holdProbe === 'conflict') {
+        const conflict = row => row.method === 'PUT' && row.status === 409;
+        assert.ok(responses.slice(0, firstHold).some(conflict));
+        assert.ok(responses.slice(firstHold + 1).some(conflict));
+        assert.deepEqual(actual.rounds.warmup, remote.snapshot.rounds.warmup);
+      }
+      assert.ok(responses.some(row => row.method === 'GET' && row.ready && row.status === 200));
+      if (holdProbe !== 'old-edge') assert.ok(heldReads.length);
+      if (holdProbe === 'retry') assert.equal(apiFault, 3);
+      assert.ok(archiveWrites.length && archiveWrites[0] <= readinessReads[0]);
+      assert.equal(await read(family, backupKey), null);
+      assert.equal(changes.filter(url => new URL(url).searchParams.has('shell')).length, 1);
+      console.log('handoff navigations', JSON.stringify(changes.map(url => url.slice(origin.length))),
+        'held/readiness/backup timestamps', JSON.stringify({ heldReads, readinessReads, archiveWrites }));
+      if (holdProbe === 'focus') {
+        await waitForCache(peer, '/play/offline-worker.js', newVersion, oldVersion);
+        await waitFamily(peer);
+        assert.deepEqual(await ledger(peer), migrated);
+      }
+      if (holdProbe === 'rollback') {
+        legacyHold = false;
+        side = 'old';
+        await family.reload({ waitUntil: 'domcontentloaded' });
+        await waitForCache(family, '/play/offline-worker.js', oldVersion, newVersion);
+        await family.reload({ waitUntil: 'domcontentloaded' });
+        await waitEntry(family);
+        assert.equal(await family.locator('#star-album-open[data-ready]').count(), 0);
+        assert.deepEqual(await ledger(family), migrated);
+        assert.deepEqual((await getFamily(family)).rounds.warmup, actual.rounds.warmup);
+        console.log('full static and route rollback: v22 family loaded, same-epoch ledger and existing board unchanged');
+      }
+      console.log('PASS controlled handoff', holdProbe, 'all cards and progress preserved; authoritative settings applied');
+      break run;
+    }
     if (portalEntry) {
       assert.deepEqual(retained, kept);
       assert.equal(await read(family, backupKey), null);
@@ -905,6 +1170,7 @@ run: try {
 } finally {
   allowPrecache();
   release?.();
+  await context?.close();
   await browser?.close();
   server.closeAllConnections();
   server.close();

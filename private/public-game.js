@@ -46,9 +46,10 @@ async function readBody(request, max, emptyAllowed = false) {
 /** @param {{allowedOrigin: string, identity: (token: string) => Promise<string>,
  * usingStore: ReturnType<import('./edge-postgres.js').edgePostgres>,
  * usingParentStore?: ReturnType<import('./edge-postgres.js').edgePostgres> | null,
- * clockFor?: (request: Request) => () => number, testClock?: boolean, logError?: (error: unknown) => void}} options */
+ * clockFor?: (request: Request) => () => number, testClock?: boolean,
+ * legacyStarHold?: () => boolean, logError?: (error: unknown) => void}} options */
 export function publicGame({ allowedOrigin, identity, usingStore, usingParentStore = null, clockFor = _request => Date.now, testClock = false,
-  logError = _error => {} }) {
+  legacyStarHold = () => false, logError = _error => {} }) {
   const allowedRoutes = usingParentStore ? [...gameRoutes, ...parentRoutes] : gameRoutes;
   return async request => {
     const headers = {
@@ -110,6 +111,9 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
           WHERE s.token_hash = ? AND a.profile_id = ? AND a.family_id = ?`,
         session.token_hash, session.profile_id, session.family_id);
         requireThat(session.account && authorized, 'account_session_required', 403);
+        if (path === '/game/play-state' && request.method === 'GET' && legacyStarHold()) {
+          requireThat(url.searchParams.get('stars') === 'v2', 'shell_upgrade_required', 503);
+        }
         if (path === '/game/play-state' && request.method === 'PUT') {
           // v4 clients omit epoch. The parent-issued grant has already passed
           // the same profile epoch check in store.auth and in the binding view.

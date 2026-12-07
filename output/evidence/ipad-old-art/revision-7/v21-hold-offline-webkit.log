@@ -1,0 +1,50 @@
+(node:18789) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+webkit iPad Mini portrait { width: 768, height: 1024 }
+account write 1796615229423 1 true false egg 2 observation 0
+account write 1796615230063 1 true false egg 2 observation 0
+v21 family controller and caches: {"controller":"http://127.0.0.1:62189/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:62189/","star-garden-private-shell:4c963b74c815f9ec93072afef464f1c4c7f79425e4ab4c0f8fa06100448d5709"]}
+v21 root controller and caches: {"controller":"http://127.0.0.1:62189/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:62189/","star-garden-private-shell:4c963b74c815f9ec93072afef464f1c4c7f79425e4ab4c0f8fa06100448d5709"]}
+v21 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528842326,"presented":["5x5-open:0:0-1-6-7:→↓→"],"cleared":[[0,1,6,7]]},"seen":["5x5-open:17:17-12-13-18:↑→↓","5x5-open:0:0-1-6-7:→↓→"],"observation":[]}
+remote revision equals cached account: 1
+account write 1796615230983 1 true false egg 2 observation 0
+account write 1796615230985 1 true false egg 2 observation 0
+old cached shell opened offline and saved an additional pencil mark 1796615231019
+navigation 1796615231052 /play/#sudoku
+network 1796615231086 PUT /functions/v1/family/game/play-state
+play-state 1796615231089 PUT legacy 409 round_history_changed
+network 1796615231092 GET /functions/v1/family/game/play-state
+play-state 1796615231094 GET legacy 503 shell_upgrade_required
+network 1796615231618 GET /play/offline-worker.js
+family worker 1796615231633 installing
+network 1796615231640 GET /play/media/constellations/credits.html
+family worker 1796615233539 installed
+family worker 1796615233539 activating
+family worker 1796615233541 activated
+navigation 1796615233550 /play/?shell=745fc520409c1221634f34a1ec81fedaded623d4f5356e5c5e7920d99426f8c9#sudoku
+navigation 1796615233558 /play/#sudoku
+legacy star backup 1796615233597
+controller and candidate cache observed 1796615233603 {"controller":"http://127.0.0.1:62189/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:62189/","star-garden-private-shell:745fc520409c1221634f34a1ec81fedaded623d4f5356e5c5e7920d99426f8c9"]}
+network 1796615233615 PUT /functions/v1/family/game/play-state
+play-state 1796615233621 PUT legacy 409 round_history_changed
+network 1796615233626 GET /functions/v1/family/game/play-state
+play-state 1796615233630 GET ready 200 1
+account write 1796615233632 1 true false egg 2 observation 0
+network 1796615233635 PUT /functions/v1/family/game/play-state
+play-state 1796615233640 PUT legacy 200 2
+account write 1796615233641 2 true true egg 2 observation 0
+network 1796615233643 GET /functions/v1/family/game/play-state
+play-state 1796615233649 GET ready 200 2
+network 1796615233654 GET /functions/v1/family/game/play-state
+play-state 1796615233658 GET ready 200 2
+network 1796615233665 GET /functions/v1/family/game/play-state
+play-state 1796615233668 GET ready 200 2
+network 1796615233677 GET /functions/v1/family/game/play-state
+play-state 1796615233681 GET ready 200 2
+account write 1796615233734 2 true true egg 2 observation 0
+upgrade retention readback 1796615234044 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528842326,"presented":["5x5-open:0:0-1-6-7:→↓→"],"cleared":[[0,1,6,7]]},"seen":["5x5-open:17:17-12-13-18:↑→↓","5x5-open:0:0-1-6-7:→↓→"],"observation":[]},"controller":"http://127.0.0.1:62189/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:62189/","star-garden-private-shell:745fc520409c1221634f34a1ec81fedaded623d4f5356e5c5e7920d99426f8c9"]}
+raw synthetic SQLite play_state snapshot contains no album, seed or backup fields
+handoff navigations ["/play/#sudoku","/play/?shell=745fc520409c1221634f34a1ec81fedaded623d4f5356e5c5e7920d99426f8c9#sudoku","/play/#sudoku"] held/readiness/backup timestamps {"heldReads":[1796615231094],"readinessReads":[1796615233626,1796615233643,1796615233655,1796615233666,1796615233678],"archiveWrites":[1796615233597]}
+PASS controlled handoff offline all cards and progress preserved; authoritative settings applied

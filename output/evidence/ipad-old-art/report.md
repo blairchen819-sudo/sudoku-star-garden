@@ -2,6 +2,51 @@
 
 W2-261206-19B4E082。比对基线 `28c1b5b575f2dac72b63bb46fb7cde520e1b2934`，即 Sites v20 和协调者确认的 family Edge v10。所有浏览器请求限于合成环境的 127.0.0.1 回环入口。分支 `feat/edu-star-cards-ipad-1206` 只在本工作树提交。
 
+## 修订 7 · 家庭档案受控换档
+
+按授权决定 A-3199cade56f14fd0a4fa98bf2e8a27a1，在 `4c4f76a38eac9113942cc2729eebd4031f1c3147` 上实现并回环复验。对照源为 Sites v22 和 family Edge v12 的 `c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2`。历史证据保持原样。
+
+### 机制与安全边界
+
+v21/v22 正常场景只在无待送更新且本机快照为空或远端修订更高时采用 GET。409 冲突则先 GET 再按原规则换入权威档案。旧壳控制同一路径时 `prepareOfflineShell()` 直接返回，后续更新靠浏览器导航触发的软更新。已确认 `accountRead` 原样提供权威 `revision`、`snapshot`、`server_now_utc` 和 `collect`。
+
+仅 `SUDOKU_LEGACY_STAR_HOLD=1` 开启门闩。通过原 Origin、grant、账号绑定及 epoch 校验后，缺少 `?stars=v2` 的家庭档案 GET 立即收到不缓存的 `503 shell_upgrade_required`，不调用快照读取。旧客户端启动时显示「无法进入私库游戏 · shell_upgrade_required」，驻留页在 focus 同步时显示同步失败。原代码均保留会话和本机档案，专用错误也不触发两次 `store_busy` 重试。新版在档案同步锁内先写带 epoch 的独立本机备份，再发送就绪 GET，禁止覆盖同或更新 epoch 的备份及账本。备份写入失败时不会发送请求。PUT、家长读取、配对授权判断、公开模式、错误码兼容和 CORS 首部沿用原规则。 [Edge 单测](revision-7/units.log) · [备份锁与拒写 WebKit](revision-7/account-webkit.log) · [备份锁与拒写 Chromium](revision-7/account-chromium.log)
+
+### 直达与时序
+
+关闭门闩的 v21/v22 直达对照仍会在较高修订下丢失旧册。启用门闩且候选静态已就绪时，WebKit 和 Chromium 从 v21 与 v22 旧缓存各跑 6 个入口，共 24 次符合原直达验收。 [无门闩 v21 WebKit](revision-7/v21-race-webkit.log) · [无门闩 v21 Chromium](revision-7/v21-race-chromium.log) · [无门闩 v22 WebKit](revision-7/v22-race-webkit.log) · [无门闩 v22 Chromium](revision-7/v22-race-chromium.log)
+
+| 入口 | 双引擎读回 |
+| --- | --- |
+| 普通刷新 `/play/` 和 `/play/#sudoku` | 保留原会话，浏览器自动导航到候选一次。 |
+| 书签直达 `/play/` 和 `/play/#sudoku` | 同一次打开完成接管。 |
+| 冷进程主屏模拟直达 `/play/` | 重启浏览器后，从原持久配置读回旧 Worker、CacheStorage 和本机档案，恢复已有的合成会话，随后直达保档。 |
+| 从旧 Worker 缓存的公开首页点家庭链接 | 直接到家庭，未经过家长门户。 |
+
+24 次均显示 36 张新图，卡背双语且版权页可达。逐项保留 12 个旧 ID、猎户座重复数 3、原种子、按旧规则处理的待抽、在途盘及笔记、积分及奖励、家长设置与送蛋历史，v22 的本机送蛋观察记录也保留。远端设置由 48 更新为 55，读回权威修订 2。合成夹具以首次到达 `/play/` 为 0，旧 GET 得到 503 在 +18–340 ms，候选 Worker 首次请求在 +680–1644 ms，安装完成在 +2600–4061 ms，接管导航在 +2611–5110 ms。所有样本先于首个就绪 GET 写入本机备份。每个入口只有一次 Worker 发起的整页导航。带版本查询的 URL 随后由 `replaceState` 复原，首次落在大厅的用例只在接管后打开数独以检查图鉴。时间含夹具的 1.8 秒预取延迟。 [24 组原始导航和缓存时序](revision-7/handoff-timing.tsv)
+
+### 兼容矩阵与回退
+
+| 用例 | 两引擎结果 |
+| --- | --- |
+| 旧 v21/v22 断网直达 | 从旧缓存续玩并真实增加一处笔记，恢复联网后普通打开触发换版。原 12 张、在途笔记和送蛋历史保留。v21 草稿的投影缺少 v22 送蛋状态，原来在同修订收到 `409 round_history_changed`。候选在显式拒绝并确认修订相等后，把权威送蛋字段补入旧草稿，以新 ID 提交成功。 [v21 WebKit](revision-7/v21-hold-offline-webkit.log) · [v21 Chromium](revision-7/v21-hold-offline-chromium.log) · [v22 WebKit](revision-7/v22-hold-offline-webkit.log) · [v22 Chromium](revision-7/v22-hold-offline-chromium.log) |
+| 慢网和短故障 | Worker 脚本延迟 2.4 秒，候选 GET 先遭遇实际 5 秒超时，再收到 503 `store_busy`，随后正常取回修订 2。此前备份已落盘。 [WebKit](revision-7/v22-hold-retry-webkit.log) · [Chromium](revision-7/v22-hold-retry-chromium.log) |
+| 多标签 | 旧驻留标签在 focus 后收到门闩错误，保留会话及旧资料。另一标签导航触发新壳，两张标签最终读取同一份迁移账本。常规升级回归验证丢回执、同局去重、合法跨标签撤权及异常 403 不撤权。 [驻留 WebKit](revision-7/v22-hold-focus-webkit.log) · [驻留 Chromium](revision-7/v22-hold-focus-chromium.log) · [常规 WebKit](revision-7/family-webkit.log) · [常规 Chromium](revision-7/family-chromium.log) |
+| 旧草稿 PUT | 修订相等的有效草稿先提交，随后旧 GET 被挡。旧 v21/v22 草稿遇到更高修订，两个旧壳均收到 409，再被门闩拦住冲突跟进 GET；新版备份后重试，采用权威修订及原冲突语义。冲突的未接受改动按原规则不生效，原权威在途盘保留。 [有效草稿](revision-7/v22-hold-draft-webkit.log) · [v21 冲突](revision-7/v21-hold-conflict-webkit.log) · [v22 冲突](revision-7/v22-hold-conflict-chromium.log) |
+| 新 Sites + 旧 Edge v12 | 已升级客户端发 `?stars=v2`，由归档 v12 的实际路由忽略查询字段并成功响应。候选静态先出现但旧壳还在运行的窗口仍可能发生原竞态。 [WebKit](revision-7/v22-hold-old-edge-webkit.log) · [Chromium](revision-7/v22-hold-old-edge-chromium.log) |
+| 新 Edge 先于 Sites、旧壳无档 | 模拟约 3 秒发布间隔，旧壳收到 503 并保留资料。候选静态可用后正常打开即迁移。旧空缓存收到 503 后没有生成存档，接管后正常初始化。 [间隔 WebKit](revision-7/v22-hold-gap-webkit.log) · [间隔 Chromium](revision-7/v22-hold-gap-chromium.log) · [空缓存 WebKit](revision-7/v22-hold-cold-webkit.log) · [空缓存 Chromium](revision-7/v22-hold-cold-chromium.log) |
+| 关闭开关或整套回退 | 关闭开关后旧 GET 恢复原样，候选 GET 与旧 Edge 可兼容。整套恢复 v22 静态和 v12 路由后，同一 epoch 的独立图鉴账本逐字段保留。 [关开关 WebKit](revision-7/v22-hold-flag-off-webkit.log) · [关开关 Chromium](revision-7/v22-hold-flag-off-chromium.log) · [整套 WebKit](revision-7/v22-hold-rollback-webkit.log) · [整套 Chromium](revision-7/v22-hold-rollback-chromium.log) |
+
+### 部署边界
+
+先准备候选静态制品，随后在新 Edge 显式启用 `SUDOKU_LEGACY_STAR_HOLD=1`，确认旧 GET 获得门闩错误后发布候选 Sites。不要在门闩还关闭时让高修订旧壳先换档。已经在两次部署间隔打开并检查过旧 Worker 的用户需正常重新打开一次，两个制品就绪后的首次直达不需要手动刷新第二次。仅回退 Edge 时可关开关或恢复 v12，新壳继续取档。整套回退可先恢复 Edge，再恢复静态，并保留同源数据。关闭门闩时仍未迁移的旧客户端会重新遇到原覆盖风险。
+
+Edge 图保持 37 个加载模块，只有 `supabase/functions/family/index.ts` 和 `supabase/functions/_generated/private/public-game.js` 两项字节变化，后者来自 `private/public-game.js`。单独 `deno check` 通过，无星座或 UI 模块进入 Edge，Supabase 迁移和数据库结构不变。回环路由复用真实 `publicGame`、合成 SQLite 账号授权和存档，仅以夹具替代 Supabase 账号绑定查询。用例检查请求、响应以及 SQLite 的原始快照字段，未发现任何星座持久字段或种子。门闩在预期 RequestError 分支返回，Edge 日志没有新增记录或 payload 打印。静态 Worker 精确清单仍为 104 项，根站和公开玩法保持 v22 字节。 [Edge 模块差分](revision-7/edge-diff.tsv) · [Deno](revision-7/deno-check.log) · [SQLite 审计](revision-7/v22-hold-draft-webkit.log) · [静态清单](revision-7/manifest.log)
+
+全量改动前 218 项和 v22 逐项一致，新增的门闩单测通过，合计 212 通过、7 默认跳过、0 失败。星座四单测、送蛋、昆虫、私有 API 26 项、门户故障、公开星座 36 张及 307、v11 与 seedAbort、恐龙固定计分、红绿灯和送蛋跨日回归均完成。红绿灯夹具首次并行运行在目标出现断言超时，复跑双引擎通过。送蛋 Chromium 用修订 6 的回环证书和页面等待适配夹具。 [TAP 对照](revision-7/npm-v22-comparison.log) · [红绿灯](revision-7/insect-browser.log) · [首次红绿灯](revision-7/insect-browser-initial.log) · [送蛋 WebKit](revision-7/egg-webkit.log) · [送蛋 Chromium](revision-7/egg-chromium.log)
+
+**实机待验**。主屏用例重启了持久浏览器进程，并恢复合成会话状态。实体 iPadOS 的主屏 Web App 生命周期、是否延续旧会话、在服换版仍待实机验证。本轮未发布或访问生产服务。
+
 ## 修订 6 · 合流 Sites v22／family Edge v12
 
 将 `c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2` 合入 `ba2c95c3040fab3552d768ee314594ead7a3fb52`，保留两侧历史和修订 1–5 证据。复验在 127.0.0.1 使用合成账号和无头浏览器，家庭旧缓存用例使用 iPad Mini 竖屏 768 × 1024。

@@ -1,0 +1,37 @@
+(node:17025) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796615178218 1 true false egg 2 observation 0
+account write 1796615181168 1 true false egg 2 observation 0
+v21 family controller and caches: {"controller":"http://127.0.0.1:61212/play/offline-worker.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:61212/","star-garden-private-shell:52b578dd07a4b0edc68f43b556b473f17e596ff464930f5ffb6babbd3f69dd7a"]}
+v21 root controller and caches: {"controller":"http://127.0.0.1:61212/games-common.js","caches":["star-garden-offline-v17-insect-light:http://127.0.0.1:61212/","star-garden-private-shell:52b578dd07a4b0edc68f43b556b473f17e596ff464930f5ffb6babbd3f69dd7a"]}
+v21 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528790372,"presented":["5x5-open:17:17-16-15-20:←←↓"],"cleared":[[17,16,15,20]]},"seen":["5x5-open:4:4-3-8-7:←↓←","5x5-open:17:17-16-15-20:←←↓"],"observation":[]}
+remote ahead before ordinary refresh: 2
+navigation 1796615182237 /play/#sudoku
+network 1796615182262 GET /functions/v1/family/game/play-state
+play-state 1796615182264 GET legacy 503 shell_upgrade_required
+network 1796615183813 GET /play/offline-worker.js
+family worker 1796615183817 installing
+network 1796615183819 GET /play/media/constellations/credits.html
+family worker 1796615185923 installed
+family worker 1796615185928 activating
+family worker 1796615186942 activated
+navigation 1796615186964 /play/?shell=585f0c2ebe45e49595a283c672624c543fe04126d743afb4123e81201b65259d#sudoku
+navigation 1796615186964 /play/#sudoku
+legacy star backup 1796615186986
+network 1796615186996 GET /functions/v1/family/game/play-state
+play-state 1796615186999 GET ready 200 2
+account write 1796615187001 2 false true egg 2 observation 0
+controller and candidate cache observed 1796615187024 {"controller":"http://127.0.0.1:61212/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61212/","star-garden-private-shell:585f0c2ebe45e49595a283c672624c543fe04126d743afb4123e81201b65259d"]}
+network 1796615187025 GET /functions/v1/family/game/play-state
+play-state 1796615187027 GET ready 200 2
+account write 1796615187029 2 false true egg 2 observation 0
+network 1796615187065 GET /functions/v1/family/game/play-state
+play-state 1796615187067 GET ready 200 2
+network 1796615187097 GET /functions/v1/family/game/play-state
+play-state 1796615187101 GET ready 200 2
+upgrade retention readback 1796615187431 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528790372,"presented":["5x5-open:17:17-16-15-20:←←↓"],"cleared":[[17,16,15,20]]},"seen":["5x5-open:4:4-3-8-7:←↓←","5x5-open:17:17-16-15-20:←←↓"],"observation":[]},"controller":"http://127.0.0.1:61212/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61212/","star-garden-private-shell:585f0c2ebe45e49595a283c672624c543fe04126d743afb4123e81201b65259d"]}
+handoff navigations ["/play/#sudoku","/play/?shell=585f0c2ebe45e49595a283c672624c543fe04126d743afb4123e81201b65259d#sudoku","/play/#sudoku"] held/readiness/backup timestamps {"heldReads":[1796615182264],"readinessReads":[1796615186996,1796615187026,1796615187065,1796615187098],"archiveWrites":[1796615186986]}
+PASS controlled handoff refresh all cards and progress preserved; authoritative settings applied

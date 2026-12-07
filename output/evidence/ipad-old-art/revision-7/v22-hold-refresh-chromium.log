@@ -1,0 +1,37 @@
+(node:17026) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796615178218 1 true false egg 2 observation 1
+account write 1796615181207 1 true false egg 2 observation 1
+v22 family controller and caches: {"controller":"http://127.0.0.1:61216/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61216/","star-garden-private-shell:3a290a747a641c4e77aaef7d854b520df53fcb63c7736242c722cd75ebcbfa91"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:61216/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61216/","star-garden-private-shell:3a290a747a641c4e77aaef7d854b520df53fcb63c7736242c722cd75ebcbfa91"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528790407,"presented":["5x5-open:14:14-13-12-7:←←↑"],"cleared":[[14,13,12,7]]},"seen":["5x5-open:8:8-13-12-11:↓←←","5x5-open:14:14-13-12-7:←←↑"],"observation":["egg-obs-07"]}
+remote ahead before ordinary refresh: 2
+navigation 1796615182165 /play/#sudoku
+network 1796615182188 GET /functions/v1/family/game/play-state
+play-state 1796615182190 GET legacy 503 shell_upgrade_required
+network 1796615183708 GET /play/offline-worker.js
+family worker 1796615183716 installing
+network 1796615183718 GET /play/media/constellations/credits.html
+family worker 1796615185851 installed
+family worker 1796615185855 activating
+family worker 1796615186865 activated
+controller and candidate cache observed 1796615186873 {"controller":"http://127.0.0.1:61216/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61216/","star-garden-private-shell:c16dbb04b1d5101d846f55cc2cea6673f404dd9a711ed9ed8b25b495a3cbf5d4"]}
+navigation 1796615186887 /play/?shell=c16dbb04b1d5101d846f55cc2cea6673f404dd9a711ed9ed8b25b495a3cbf5d4#sudoku
+navigation 1796615186888 /play/#sudoku
+legacy star backup 1796615186905
+network 1796615186910 GET /functions/v1/family/game/play-state
+play-state 1796615186912 GET ready 200 2
+account write 1796615186915 2 false true egg 2 observation 1
+network 1796615186920 GET /functions/v1/family/game/play-state
+play-state 1796615186927 GET ready 200 2
+account write 1796615186940 2 false true egg 2 observation 1
+network 1796615186963 GET /functions/v1/family/game/play-state
+play-state 1796615186965 GET ready 200 2
+network 1796615186992 GET /functions/v1/family/game/play-state
+play-state 1796615186996 GET ready 200 2
+upgrade retention readback 1796615187335 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796528790407,"presented":["5x5-open:14:14-13-12-7:←←↑"],"cleared":[[14,13,12,7]]},"seen":["5x5-open:8:8-13-12-11:↓←←","5x5-open:14:14-13-12-7:←←↑"],"observation":["egg-obs-07"]},"controller":"http://127.0.0.1:61216/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61216/","star-garden-private-shell:c16dbb04b1d5101d846f55cc2cea6673f404dd9a711ed9ed8b25b495a3cbf5d4"]}
+handoff navigations ["/play/#sudoku","/play/?shell=c16dbb04b1d5101d846f55cc2cea6673f404dd9a711ed9ed8b25b495a3cbf5d4#sudoku","/play/#sudoku"] held/readiness/backup timestamps {"heldReads":[1796615182190],"readinessReads":[1796615186911,1796615186920,1796615186964,1796615186992],"archiveWrites":[1796615186905]}
+PASS controlled handoff refresh all cards and progress preserved; authoritative settings applied
