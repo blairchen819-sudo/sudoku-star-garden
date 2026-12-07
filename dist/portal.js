@@ -182,7 +182,7 @@ function showProfile() {
   if (directFamily() || policy.publicParent) $('pair').hidden = true;
   if (policy.publicParent) {
     $('launch').textContent = '进入家庭游戏';
-    $('launch').disabled = !profile || !parentPlayEnabled;
+    $('launch').disabled = !profile || (!directFamily() && !parentPlayEnabled);
   }
   accessControls.hidden = !profile || !policy.publicParent;
   if (policy.publicParent) {
@@ -200,7 +200,7 @@ async function showGameAccess() {
   if (!profile) return;
   const parentPlay = await parent(path() + '/parent-play');
   parentPlayEnabled = parentPlay.enabled;
-  $('launch').disabled = !parentPlayEnabled;
+  $('launch').disabled = !directFamily() && !parentPlayEnabled;
   const parentToggle = document.createElement('button');
   parentToggle.textContent = parentPlayEnabled ? '关闭家长账号续玩' : '开启家长账号续玩';
   parentToggle.onclick = run(async () => {

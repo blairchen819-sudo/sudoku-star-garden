@@ -141,7 +141,7 @@ document.addEventListener('keydown', event => {
   } else if (event.key === 'Backspace') {
     event.preventDefault();
     erase(false);
-  } else if (event.key === 'Enter') {
+  } else if (event.key === 'Enter' && !event.target.closest?.('#close, #clear, #backspace')) {
     event.preventDefault();
     void confirm();
   }
