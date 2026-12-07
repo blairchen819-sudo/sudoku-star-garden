@@ -308,7 +308,10 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   window.addEventListener('family-sync', () => {
     refresh();
     if (route === 'egg-delivery' && !useLegacyEgg()) eggMemory?.recover();
-    else if (Object.hasOwn(newGames, route)) void recover();
+    else if (Object.hasOwn(newGames, route)) {
+      if (current?.idle && !current.id && openRound(getFamily(), route)) detach();
+      void recover();
+    }
   });
   window.setInterval(refresh, 250);
   mode.addEventListener('change', refresh);

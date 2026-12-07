@@ -478,6 +478,10 @@ async function launch(status) {
     const { round_id, game, mode } = result;
     if (rounds.has(localId)) {
       const existing = rounds.get(localId);
+      if (existing.ended && !result.ended && grant.account && (!grant.collect || existing.collect === false)) {
+        existing.ended = false;
+        saveState(localId);
+      }
       if (unconsumed && !existing.ended && !result.ended && !result.provisional && !existing.unconsumed) {
         existing.unconsumed = true;
         saveState(localId);
@@ -507,7 +511,8 @@ async function launch(status) {
       (row.plan || row.trays || row.round_id === saved.dino?.run?.id ||
         Object.values(saved.rounds ?? {}).some(round => round?.id === row.round_id) ||
         (grant.account && Object.values(saved.queuedRounds ?? {}).flat().some(round => round.id === row.round_id))));
-    if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id)).map(async row => {
+    if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id) ||
+      (grant.account && rounds.get(row.round_id)?.ended && (!grant.collect || rounds.get(row.round_id)?.collect === false))).map(async row => {
       try {
         const roundId = 'ui-' + row.round_id.replaceAll(':', '-');
         const result = await request('/game/rounds/' + roundId + '/attach', 'POST', {});

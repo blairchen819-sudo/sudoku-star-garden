@@ -320,3 +320,191 @@ test('imported in-progress old-bank rounds still settle 10 points, while importe
   recordCompletion(finishLegacy.rewards, 'nd-imp-legacy', 10, clock(), game);
   assert.equal(store.accountWrite(dev, { operation_id: 'imp-legacy-10', revision: base.revision, snapshot: finishLegacy }).duplicate, false);
 });
+
+async function loadAccountSync() {
+  const { readFile, writeFile, mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const familyUrl = new URL('../dist/family.js', import.meta.url).href;
+  const source = (await readFile(new URL('../private/account-sync.js', import.meta.url), 'utf8'))
+    .replace("'/play/family.js'", JSON.stringify(familyUrl));
+  const file = join(await mkdtemp(join(tmpdir(), 'nd-account-sync-')), 'account-sync.mjs');
+  await writeFile(file, source);
+  return import(file);
+}
+
+test('accountSync distinguishes own committed pending from real concurrent writes and never adopts older snapshots', async t => {
+  const { createAccountSync } = await loadAccountSync();
+  const { store, parent, profile, clock, advance } = await setup(t);
+  store.consent(parent, profile.id, { enabled: false });
+  const familyHistory = readFamily(null, true);
+  setGift(familyHistory.rewards, null, '合成贴纸', 100);
+  recordCompletion(familyHistory.rewards, 'sudoku:history', 900, clock() - 3_600_000, 'sudoku');
+  assert.equal(redeemGift(familyHistory.rewards, redemptionOffer(monthlyProgress(familyHistory.rewards, clock()),
+    familyHistory.rewards.gifts[0]), clock() - 1_800_000, 'redeem:history'), null);
+  assert.equal(store.importPlay(parent, profile.id, JSON.parse(exportPlaySave(familyHistory))).revision, 1);
+  const grant = store.accountSession(parent, profile.id);
+  assert.equal(grant.collect, false, 'production family account runs with collection closed');
+  const dev = store.auth(grant.token, 'game');
+  const devOther = store.auth(store.accountSession(parent, profile.id).token, 'game');
+
+  const contents = new Map();
+  const previousStorage = globalThis.localStorage;
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  globalThis.localStorage = {
+    getItem: key => contents.get(key) ?? null,
+    setItem: (key, value) => contents.set(key, value),
+    removeItem: key => contents.delete(key),
+  };
+  let chain = Promise.resolve();
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { locks: { request: (_, work) => (chain = chain.then(work, work)) } },
+  });
+  t.after(() => {
+    globalThis.localStorage = previousStorage;
+    if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator);
+  });
+
+  start(store, dev, 'nd-20-live');
+  advance(30_000);
+  const key = 'sync:nd-20';
+  let abortInFlightPut = false;
+  let releasePut;
+  let putStarted = new Promise(resolve => { releasePut = resolve; });
+  let resolveGate;
+  let putGate = new Promise(resolve => { resolveGate = resolve; });
+
+  const makeSync = handler => createAccountSync({
+    key,
+    grant,
+    request: handler,
+    beforeAdopt: async () => {},
+    changed: () => {},
+  });
+
+  // Initial hydrate (revision 1, with 900 prior balance and redeem:history).
+  const tab1 = makeSync(async (path, method = 'GET', body) => {
+    if (method === 'GET') return store.accountRead(dev);
+    const result = store.accountWrite(dev, body);
+    if (abortInFlightPut) {
+      abortInFlightPut = false;
+      releasePut();
+      await putGate;
+      throw new TypeError('Failed to fetch');
+    }
+    return result;
+  });
+  await tab1.sync();
+
+  // 1. Same operation committed before reload (rev 1 -> 2), HTTP receipt lost while 20-pt settlement is in `draft`.
+  const reveal = readFamily(tab1.storage.getItem(), false);
+  reveal.protection.rounds.push(trayRow('nd-20-live', attempts(10), {
+    snapshot: { version: 'detective-trays-1', roundId: 'nd-20-live', phase: 'reveal', level: 10, points: 20, attempts: attempts(10) },
+  }));
+  abortInFlightPut = true;
+  tab1.storage.setItem(key, JSON.stringify(reveal));
+  await putStarted;
+
+  const settled = structuredClone(reveal);
+  delete settled.protection.rounds.at(-1).snapshot;
+  Object.assign(settled.protection.rounds.at(-1), { end_reason: 'completed', summary: { points: 20 } });
+  recordCompletion(settled.rewards, 'nd-20-live', 20, clock(), game);
+  tab1.storage.setItem(key, JSON.stringify(settled));
+  resolveGate();
+  await chain.catch(() => {});
+
+  assert.equal(store.accountRead(dev).revision, 2, 'Edge committed reveal at rev 2 before the browser aborted');
+  assert.deepEqual(completions(store.accountRead(dev).snapshot).map(entry => [entry.roundId, entry.points]), [['sudoku:history', 900]]);
+
+  // Reloaded tab replays pending op1 (200 duplicate:true at rev 2), verifies GET rev 2 matches, and commits settlement at rev 3.
+  // Also inject one stale GET response (revision 1 < confirmed 2) first to prove older snapshots are never adopted.
+  let injectStaleGetOnce = true;
+  const staleSnapshot = structuredClone(store.accountRead(dev).snapshot);
+  staleSnapshot.protection.rounds = [];
+  const tab2Statuses = [];
+  const tab2 = makeSync(async (path, method = 'GET', body) => {
+    if (method === 'GET') {
+      if (injectStaleGetOnce) {
+        injectStaleGetOnce = false;
+        return { revision: 1, snapshot: staleSnapshot };
+      }
+      return store.accountRead(dev);
+    }
+    try {
+      const result = store.accountWrite(dev, body);
+      tab2Statuses.push({ status: 200, rev: body.revision, result });
+      return result;
+    } catch (error) {
+      tab2Statuses.push({ status: error.status, message: error.message, rev: body.revision });
+      throw error;
+    }
+  });
+  assert.equal(await tab2.sync(), true);
+  assert.equal(tab2.notice(), undefined, 'no save_conflict banner');
+  assert.deepEqual(tab2Statuses.map(item => [item.status, item.rev, item.result?.duplicate]), [[200, 1, true], [200, 2, false]]);
+  const afterReload = store.accountRead(dev);
+  assert.equal(afterReload.revision, 3);
+  assert.deepEqual(completions(afterReload.snapshot).map(entry => [entry.roundId, entry.points]),
+    [['sudoku:history', 900], ['nd-20-live', 20]]);
+  assert.equal(monthlyProgress(afterReload.snapshot.rewards, clock()).available, 820, 'prior balance and gift redemption preserved');
+
+  // Idempotency: same snapshot replay returns duplicate:true without double-crediting.
+  assert.deepEqual(store.accountWrite(dev, { operation_id: 'same-settled-snapshot', revision: 2, snapshot: afterReload.snapshot }),
+    { revision: 3, duplicate: true });
+
+  // 2. Real concurrent modification boundary:
+  //    Device A commits opA (rev 3 -> 4) with lost receipt while queuing draftA; meanwhile parent/other device commits rev 5.
+  //    On reload, opA returns { revision: 4, duplicate: true } while GET returns rev 5 (divergent dino.settings).
+  //    Device A must NOT blind-stamp rev 5 onto draftA; it sends draftA at rev 4, hits conflict boundary, and keeps rev 5 intact.
+  start(store, dev, 'nd-concurrent');
+  advance(5_000);
+  putStarted = new Promise(resolve => { releasePut = resolve; });
+  putGate = new Promise(resolve => { resolveGate = resolve; });
+  const tab3 = makeSync(async (path, method = 'GET', body) => {
+    if (method === 'GET') return store.accountRead(dev);
+    const result = store.accountWrite(dev, body);
+    if (abortInFlightPut) {
+      abortInFlightPut = false;
+      releasePut();
+      await putGate;
+      throw new TypeError('Failed to fetch');
+    }
+    return result;
+  });
+  await tab3.sync();
+  const openRound2 = readFamily(tab3.storage.getItem(), false);
+  openRound2.protection.rounds.push(trayRow('nd-concurrent', attempts(1)));
+  abortInFlightPut = true;
+  tab3.storage.setItem(key, JSON.stringify(openRound2));
+  await putStarted;
+
+  const draftRound2 = structuredClone(openRound2);
+  draftRound2.protection.rounds.at(-1).trays.attempts = attempts(2);
+  tab3.storage.setItem(key, JSON.stringify(draftRound2));
+  // Concurrent server update (rev 4 -> 5) from another session / parent before reload completes:
+  start(store, devOther, 'nd-other-device');
+  const otherSnap = structuredClone(store.accountRead(devOther).snapshot);
+  otherSnap.protection.rounds.push(trayRow('nd-other-device', attempts(1)));
+  assert.equal(store.accountWrite(devOther, { operation_id: 'other-device-write', revision: 4, snapshot: otherSnap }).revision, 5);
+  resolveGate();
+  await chain.catch(() => {});
+
+  const conflictStatuses = [];
+  const tab4 = makeSync(async (path, method = 'GET', body) => {
+    if (method === 'GET') return store.accountRead(dev);
+    try {
+      const result = store.accountWrite(dev, body);
+      conflictStatuses.push({ status: 200, rev: body.revision, result });
+      return result;
+    } catch (error) {
+      conflictStatuses.push({ status: error.status, message: error.message, rev: body.revision });
+      throw error;
+    }
+  });
+  assert.equal(await tab4.sync(), false, 'divergent concurrent write triggers conflict boundary instead of overwriting rev 5');
+  assert.deepEqual(conflictStatuses.map(item => [item.status, item.rev]), [[200, 3], [409, 4]]);
+  const preserved = store.accountRead(dev);
+  assert.equal(preserved.revision, 5);
+  assert.ok(preserved.snapshot.protection.rounds.some(row => row.round_id === 'nd-other-device'), 'other device round at rev 5 preserved');
+});

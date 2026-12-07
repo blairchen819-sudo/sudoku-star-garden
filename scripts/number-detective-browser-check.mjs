@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer as createHttpsServer } from 'node:https';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,6 +15,9 @@ import { exportPlaySave, FAMILY_SAVE_KEY, readFamily, reserveStart, serializeFam
 import { createTrayDetective, DETECTIVE_ROUND_MS, planDetective, planTrays, TRAY_LEVELS } from '../dist/number-detective.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
 import { playAssets } from '../private/play-assets.js';
+import { publicGame } from '../private/public-game.js';
+import { sqliteSession } from '../private/sql-session.js';
+import { createStore } from '../private/store-core.js';
 import { openStore } from '../private/store.js';
 import { privateServer } from '../private/server.js';
 import { roles, seedSynthetic } from '../private/seed.js';
@@ -838,6 +842,305 @@ async function familyChecks(browser, engine) {
   }
 }
 
+// Production-shaped Sites overlay + publicGame Edge handler (`/functions/v1/family/*`,
+// `directFamily() === true`, `collect: false`, `body.epoch`, post-commit wire latency):
+// covers Level 1 reload, 10-level 20/20 + immediate reload, leave during pending settlement,
+// and same-round retry/replay without double-crediting.
+async function edgeSettlementChecks(browser, engine) {
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const work = await mkdtemp(join(tmpdir(), 'number-detective-edge-'));
+  const siteDir = join(work, 'site');
+  const keyfile = join(work, 'server.key');
+  const certfile = join(work, 'server.crt');
+  execFileSync(process.env.OPENSSL_BIN ?? 'openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyfile, '-out', certfile], { stdio: 'ignore' });
+  const tls = { key: await readFile(keyfile), cert: await readFile(certfile) };
+
+  let now = noon;
+  const sql = sqliteSession(':memory:');
+  sql.run('CREATE TABLE public_game_accounts (user_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, family_id TEXT NOT NULL)');
+  sql.run('CREATE TABLE public_game_sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL)');
+  sql.run('CREATE TABLE active_parent_play_sessions (token_hash TEXT PRIMARY KEY)');
+  const store = createStore(sql, () => now, {
+    production: true, accountSync: true, allowCollection: false,
+    retentionDays: null, manageRetentionPolicy: false, atomicSudoku: true,
+  });
+  await seedSynthetic(store, now, { accountSync: true });
+  const parentAuth = store.auth(store.login(roles[0]).token, 'parent');
+  const [profile] = store.profiles(parentAuth);
+  assert.equal(store.importPlay(parentAuth, profile.id, JSON.parse(exportPlaySave(historySave(now)))).revision, 1);
+  sql.run('INSERT INTO public_game_accounts VALUES (?, ?, ?)', 'synthetic-game-user', profile.id, parentAuth.family_id);
+
+  // Serialize Edge transactions like `pg_advisory_xact_lock`, then hold PUT responses
+  // briefly on the wire AFTER SQL commit so an immediate reload/navigation aborts the
+  // in-flight HTTP response while `play_operations` has already recorded the commit.
+  let lockChain = Promise.resolve();
+  const usingStore = (clockFn, fn) => {
+    const run = lockChain.then(() => fn(store, sql));
+    lockChain = run.catch(() => {});
+    return run;
+  };
+  let siteOrigin = '';
+  let putWireDelayMs = 120;
+  let edgeHandler;
+
+  const edgeServer = createHttpsServer(tls, async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const raw = Buffer.concat(chunks);
+    const cors = {
+      'Access-Control-Allow-Origin': siteOrigin,
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-sudoku-game-grant',
+      'Cache-Control': 'no-store',
+    };
+    if (req.url?.startsWith('/auth/v1/token')) {
+      if (req.method === 'OPTIONS') return res.writeHead(204, cors).end();
+      return res.writeHead(200, { ...cors, 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ access_token: 'synthetic-play-jwt' }));
+    }
+    const edgeBase = `https://127.0.0.1:${edgeServer.address().port}`;
+    const response = await edgeHandler(new Request(edgeBase + req.url, {
+      method: req.method,
+      headers: req.headers,
+      ...(raw.length ? { body: raw } : {}),
+    }));
+    const text = await response.text();
+    if (req.method === 'PUT' && req.url?.endsWith('/game/play-state') && putWireDelayMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, putWireDelayMs));
+    }
+    const headers = Object.fromEntries(response.headers.entries());
+    res.writeHead(response.status, headers).end(text);
+  }).listen(0, '127.0.0.1');
+  await once(edgeServer, 'listening');
+  const edgeOrigin = `https://127.0.0.1:${edgeServer.address().port}`;
+
+  const siteServer = createHttpsServer(tls, async (req, res) => {
+    let pathname = decodeURIComponent(new URL(req.url, 'https://localhost').pathname);
+    if (pathname.endsWith('/')) pathname += 'index.html';
+    const rel = pathname.slice(1);
+    if (!/^[\w./-]+$/.test(rel) || rel.includes('..')) return res.writeHead(404).end();
+    try {
+      const body = await readFile(join(siteDir, rel));
+      res.writeHead(200, {
+        'Content-Type': types[rel.split('.').at(-1)] ?? 'application/octet-stream',
+        'Cache-Control': 'no-store',
+      }).end(body);
+    } catch {
+      res.writeHead(404).end();
+    }
+  }).listen(0, '127.0.0.1');
+  await once(siteServer, 'listening');
+  siteOrigin = `https://127.0.0.1:${siteServer.address().port}`;
+  edgeHandler = publicGame({
+    allowedOrigin: siteOrigin,
+    identity: async token => {
+      assert.equal(token, 'synthetic-play-jwt');
+      return 'synthetic-game-user';
+    },
+    usingStore,
+    clockFor: () => () => now,
+  });
+
+  const configFile = join(work, 'family-config.json');
+  await writeFile(configFile, JSON.stringify({ url: edgeOrigin, key: 'sb_publishable_synthetic_edge' }));
+  execFileSync('node', ['scripts/stage-supabase-direct.mjs', '--site', configFile], {
+    cwd: root,
+    env: { ...process.env, SUDOKU_STAGE_SITE_DIRECTORY: siteDir },
+  });
+
+  const errors = [];
+  const statuses = [];
+  const settledBodies = [];
+  const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 768, height: 1024 }, hasTouch: true, serviceWorkers: 'block' });
+  const staleCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 768, height: 1024 }, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const page = await ctx.newPage();
+    watched(page, `${engine} edge`, errors);
+    await page.clock.install({ time: now });
+    const follow = async target => { now = Math.max(now, await target.evaluate(() => Date.now())); };
+    const track = (label, target) => {
+      target.on('response', async response => {
+        if (response.url().startsWith(edgeOrigin)) {
+          statuses.push({ label, method: response.request().method(), url: new URL(response.url()).pathname, status: response.status() });
+        }
+      });
+      target.on('request', request => {
+        if (request.method() === 'PUT' && request.url().endsWith('/game/play-state')) {
+          const json = request.postDataJSON();
+          if (json?.snapshot?.protection?.rounds?.some(row => row.game === game && row.end_reason === 'completed')) {
+            settledBodies.push({ token: request.headers()['x-sudoku-game-grant'], body: json });
+          }
+        }
+      });
+    };
+    track('main', page);
+
+    await page.goto(siteOrigin + '/play/#number-detective');
+    await page.locator('#game-login [name=username]').fill('play@example.com');
+    await page.locator('#game-login [name=password]').fill('Synthetic-Play-Pass-1!');
+    await page.locator('#game-login button').click();
+    await page.locator('#private-status').getByText('家庭档案已同步 · 行为采集关闭').waitFor();
+    await waitPhase(page, 'home');
+    assert.match(await page.locator('.detective-quota').textContent(), /今日还可开 3 局/);
+
+    // 1. Level 1 exact (2 pts) -> immediate reload while PUT is in flight -> resumes same round & level with 2 pts.
+    await tap(page, '开始看线索');
+    await waitPhase(page, 'watch');
+    await page.clock.runFor(TRAY_LEVELS[0].watchMs + 100);
+    await waitPhase(page, 'compare');
+    let counts = detectiveRounds(await save(page, true)).at(-1).snapshot.current.counts;
+    await tray(page, counts[0] > counts[1] ? 0 : 1).tap();
+    await waitPhase(page, 'offer');
+    await tap(page, '挑战加分');
+    await waitPhase(page, 'numbers');
+    const pad = page.locator('.detective-pad');
+    await pad.getByRole('button', { name: String(counts[0]), exact: true }).tap();
+    await pad.getByRole('button', { name: String(counts[1]), exact: true }).tap();
+    await follow(page);
+    await tap(page, '提交两盘答案');
+    await waitPhase(page, 'reveal');
+    assert.equal(await scoreOf(page), 2);
+    const round1Id = detectiveRounds(await save(page, true)).at(-1).round_id;
+    await page.reload();
+    await page.locator('#private-status').getByText('家庭档案已同步 · 行为采集关闭').waitFor();
+    await waitPhase(page, 'reveal');
+    assert.equal(await scoreOf(page), 2, 'Level 1 reload keeps 2 points on the same round');
+    await tap(page, '下一关');
+
+    // 2. Complete Levels 2..10 all exact -> 20 / 20 十关全通关！ -> IMMEDIATE reload while penultimate PUT committed on Edge
+    //    and 20-point completion is queued in draft -> zero 409, 20 points settled on Edge!
+    for (let level = 2; level <= 9; level++) {
+      await playLevel(page, 'exact', { expectedLevel: level });
+      await follow(page);
+    }
+    await tap(page, '开始看线索');
+    await waitPhase(page, 'watch');
+    await page.clock.runFor(TRAY_LEVELS[9].watchMs + 100);
+    await waitPhase(page, 'compare');
+    counts = detectiveRounds(await save(page, true)).at(-1).snapshot.current.counts;
+    await tray(page, counts[0] > counts[1] ? 0 : 1).tap();
+    await waitPhase(page, 'offer');
+    await tap(page, '挑战加分');
+    await waitPhase(page, 'numbers');
+    await pad.getByRole('button', { name: String(counts[0]), exact: true }).tap();
+    await pad.getByRole('button', { name: String(counts[1]), exact: true }).tap();
+    await page.clock.runFor(1_000);
+    await follow(page);
+    await tap(page, '提交两盘答案');
+    await waitPhase(page, 'reveal');
+    assert.equal(await scoreOf(page), 20);
+    // Wait ~30ms so `PUT op_reveal` reaches Edge and commits in SQL while its 120ms wire response is still in flight,
+    // then tap `查看本局成绩` (queuing 20-pt settlement in `draft`) and IMMEDIATELY reload!
+    await new Promise(resolve => setTimeout(resolve, 30));
+    await page.clock.runFor(500);
+    await follow(page);
+    await tap(page, '查看本局成绩');
+    await waitPhase(page, 'done');
+    assert.equal(await pageScoreText(page), '20 / 20');
+    assert.equal(await title(page), '十关全通关！');
+    await page.reload();
+    await page.locator('#private-status').getByText('家庭档案已同步 · 行为采集关闭').waitFor();
+    await waitPhase(page, 'home');
+    assert.doesNotMatch(await page.locator('#private-status').textContent(), /其他设备或家长先更新/);
+    assert.match(await page.locator('.detective-quota').textContent(), /今日还可开 2 局/);
+    assert.deepEqual(statuses.filter(item => item.status >= 400), [], `zero 4xx/5xx on Edge (${JSON.stringify(statuses)})`);
+    let serverState = store.accountRead(store.auth(store.accountSession(parentAuth, profile.id).token, 'game'));
+    assert.deepEqual(completions(serverState.snapshot).map(entry => [entry.roundId, entry.points]),
+      [['sudoku:history', 900], [round1Id, 20]]);
+    assert.equal(detectiveRounds(serverState.snapshot).at(-1).end_reason, 'completed');
+
+    // 3. Leave / close page while settlement PUT is still pending -> reopening /play/ flushes queued settlement without loss.
+    await playLevel(page, 'exact', { expectedLevel: 1 });
+    await follow(page);
+    const round2Id = detectiveRounds(await save(page, true)).at(-1).round_id;
+    await tap(page, '结束本局');
+    await page.locator('dialog.detective-sheet').getByRole('button', { name: '结束并结算' }).tap();
+    await waitPhase(page, 'done');
+    await page.goto('about:blank'); // Immediately leave /play/ before pending sync finishes!
+    const reopened = await ctx.newPage();
+    watched(reopened, `${engine} edge-reopen`, errors);
+    await reopened.clock.install({ time: now });
+    track('reopen', reopened);
+    await reopened.goto(siteOrigin + '/play/#number-detective');
+    await reopened.locator('#game-login [name=username]').fill('play@example.com');
+    await reopened.locator('#game-login [name=password]').fill('Synthetic-Play-Pass-1!');
+    await reopened.locator('#game-login button').click();
+    await reopened.locator('#private-status').getByText('家庭档案已同步 · 行为采集关闭').waitFor();
+    await waitPhase(reopened, 'home');
+    assert.match(await reopened.locator('.detective-quota').textContent(), /今日还可开 1 局/);
+    serverState = store.accountRead(store.auth(store.accountSession(parentAuth, profile.id).token, 'game'));
+    assert.deepEqual(completions(serverState.snapshot).map(entry => [entry.roundId, entry.points]),
+      [['sudoku:history', 900], [round1Id, 20], [round2Id, 2]]);
+    assert.deepEqual(redemptions(serverState.snapshot).map(entry => entry.id), ['redeem:history']);
+    assert.deepEqual(statuses.filter(item => item.status >= 400), [], 'zero 4xx/5xx after leave and reopen');
+
+    // 4. Same-round retry / replay never double-credits:
+    //    (a) Replaying the exact 20-point PUT body returns duplicate:true;
+    //    (b) A second tab holding the same round before settlement and clicking finish after it settled does not double-add.
+    assert.ok(settledBodies.length >= 1, 'captured 20-point Edge settlement request');
+    const firstSettled = settledBodies[0];
+    const replayRes = await ctx.request.fetch(edgeOrigin + '/functions/v1/family/game/play-state', {
+      method: 'PUT',
+      headers: {
+        apikey: 'sb_publishable_synthetic_edge',
+        'content-type': 'application/json',
+        origin: siteOrigin,
+        'x-sudoku-game-grant': firstSettled.token,
+      },
+      data: firstSettled.body,
+    });
+    assert.equal(replayRes.status(), 200);
+    assert.equal((await replayRes.json()).duplicate, true);
+
+    putWireDelayMs = 0;
+    await playLevel(reopened, 'exact', { expectedLevel: 1 });
+    await follow(reopened);
+    await reopened.evaluate(() => syntheticGame.sync());
+    const round3Id = detectiveRounds(await save(reopened, true)).at(-1).round_id;
+
+    const stalePage = await staleCtx.newPage();
+    watched(stalePage, `${engine} edge-stale`, errors);
+    await stalePage.clock.install({ time: now });
+    await stalePage.goto(siteOrigin + '/play/#number-detective');
+    await stalePage.locator('#game-login [name=username]').fill('play@example.com');
+    await stalePage.locator('#game-login [name=password]').fill('Synthetic-Play-Pass-1!');
+    await stalePage.locator('#game-login button').click();
+    await stalePage.locator('#private-status').getByText('家庭档案已同步 · 行为采集关闭').waitFor();
+    await waitPhase(stalePage, 'ready'); // stalePage picked up Round 3 at Level 2 ready (2 pts)
+    await follow(stalePage);
+    await stalePage.evaluate(() => syntheticGame.sync());
+
+    // Active tab finishes Round 3 first (2 pts).
+    await stalePage.clock.runFor(500);
+    await follow(stalePage);
+    await tap(stalePage, '结束本局');
+    await stalePage.locator('dialog.detective-sheet').getByRole('button', { name: '结束并结算' }).tap();
+    await waitPhase(stalePage, 'done');
+    await stalePage.evaluate(() => syntheticGame.sync());
+
+    // Earlier tab (still holding Round 3 open before settlement) also tries to finish the same Round 3 ->
+    // conflicts cleanly, adopts authoritative settled save, Round 3 credited ONCE.
+    await reopened.clock.runFor(1_000);
+    await follow(reopened);
+    await tap(reopened, '结束本局');
+    await reopened.locator('dialog.detective-sheet').getByRole('button', { name: '结束并结算' }).tap();
+    await waitPhase(reopened, 'done');
+    await reopened.evaluate(() => syntheticGame.sync());
+    serverState = store.accountRead(store.auth(store.accountSession(parentAuth, profile.id).token, 'game'));
+    assert.deepEqual(completions(serverState.snapshot).map(entry => [entry.roundId, entry.points]),
+      [['sudoku:history', 900], [round1Id, 20], [round2Id, 2], [round3Id, 2]]);
+    assert.deepEqual(errors.filter(item => !/functions\/v1\/family\/.*due to access control checks/.test(item)), []);
+    results.push(`${engine} 生产形态家庭 Edge 结算（directFamily + 采集关闭 + 提交在途延迟）：首关刷新保 2 分、十关 20/20 立即刷新零 409 入账、中途离开重进不丢待结算、同局重放与双端重结只入账一次`);
+  } finally {
+    await Promise.all([ctx.close(), staleCtx.close()]);
+    siteServer.close();
+    edgeServer.close();
+    sql.close();
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
 try {
   for (const engine of engines) {
     const browser = await launchers[engine].launch({ headless: true });
@@ -848,6 +1151,7 @@ try {
       await hostChecks(browser, engine);
       await cutoverChecks(browser, engine);
       await familyChecks(browser, engine);
+      await edgeSettlementChecks(browser, engine);
     } finally {
       await browser.close();
     }

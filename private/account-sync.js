@@ -128,12 +128,13 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     await beforeAdopt(remote.snapshot);
     if (stopped) return;
     const current = read();
+    if (!failure && remote.revision < current.revision) return;
     if (equivalent && (current.draft || current.openings?.length)) {
       // Edits made during the request still need to be sent.
       put({ ...current, revision: remote.revision, pending: null, base: remote.snapshot });
       return;
     }
-    if (!failure && !equivalent && (hasUpdates(current) || remote.revision < current.revision)) return;
+    if (!failure && !equivalent && hasUpdates(current)) return;
     const local = mergeDeviceLocal(remote.snapshot, current.local, Boolean(grant.collect));
     // Use the same projection for the baseline and for subsequent writes.
     put({ ...empty, revision: remote.revision, local, projection: JSON.stringify(projectSave(local)), base: remote.snapshot });
@@ -169,13 +170,16 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
       try {
         const { revision, duplicate } = await request('/game/play-state', 'PUT', record.pending);
         if (stopped) return;
-        const rebased = revision !== record.pending.revision + 1 || (duplicate && revision > record.pending.revision);
+        const rebased = revision !== record.pending.revision + 1 || duplicate;
         const latest = read();
         if (rebased) {
-          put({ ...latest, pending: null });
-          if (!hasUpdates(read())) {
-            const remote = await request('/game/play-state');
-            if (!stopped && !hasUpdates(read())) await adopt(remote, undefined, true);
+          const confirmed = Math.max(latest.revision, revision);
+          put({ ...latest, revision: confirmed, pending: null, base: record.pending.snapshot });
+          const remote = await request('/game/play-state');
+          if (stopped) return;
+          if (remote.revision >= confirmed &&
+              (!hasUpdates(read()) || equalJson(comparable(record.pending.snapshot), comparable(remote.snapshot)))) {
+            await adopt(remote, undefined, true);
           }
         } else {
           put({ ...latest, revision, pending: null, base: record.pending.snapshot });
