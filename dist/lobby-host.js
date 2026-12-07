@@ -4,8 +4,8 @@ import { GAME_NAMES, beginPinAttempt, exportPlaySave, gameSetting, localId, pinD
 import { planEgg } from './egg-delivery.js';
 import { insectSettledAt, insectSignature, planInsect, recomputeInsectLevels, settleExpiredInsect } from './insect-light.js';
 import { INSECT_BANK_VERSION } from './library/insect-sequences.js';
-import { DETECTIVE_OBSERVATION_MS, DETECTIVE_ROUND_MS, isTrayPlan, planDetective, planTrays, recomputeTrays,
-  validTraySnapshot } from './number-detective.js';
+import { DETECTIVE_OBSERVATION_MS, DETECTIVE_ROUND_MS, expiredTrayAttempts, isTrayPlan, planDetective, planTrays,
+  recomputeTrays, validTraySnapshot } from './number-detective.js';
 import { mountEggDelivery, setupEggMemory } from './egg-delivery-view.js';
 import { mountInsectLight } from './insect-light-view.js';
 import { mountNumberDetective, mountTrayDetective } from './number-detective-view.js';
@@ -24,6 +24,25 @@ const TRAY_SETTLED_REASONS = new Set(['completed', 'manual_exit', 'timeout', 'pa
 const OBSERVATION_ROUND_MS = 300_000;
 const PRACTICE_COMPLETION_POINTS = 10;
 const saveError = '存档暂时无法保存，请稍后再试。';
+
+const expiredTray = (row, at) => row.game === 'number-detective' && row.mode !== 'observation' && isTrayPlan(row.plan) &&
+  !row.end_reason && Number.isFinite(row.deadline) && at >= row.deadline;
+
+// Expired tray rounds are settled from any page, so their points reach the
+// monthly ledger while the family server still accepts them.
+function settleExpiredTrays(family, at, excludeRoundId = null) {
+  for (const row of family.protection.rounds) {
+    if (!expiredTray(row, at) || row.round_id === excludeRoundId) continue;
+    row.plan.attempts = expiredTrayAttempts(row);
+    delete row.snapshot;
+    const { points } = recomputeTrays(row.plan.attempts);
+    row.end_reason = 'timeout';
+    row.summary = { points };
+    const settledAt = Math.min(at, row.deadline - 1);
+    if (points) recordCompletion(family.rewards, row.round_id, points,
+      Number.isFinite(row.started_at) ? Math.max(row.started_at, settledAt) : settledAt, 'number-detective');
+  }
+}
 
 export function startMessage(family, game, now, mode) {
   if (gameSetting(family, game).paused) return '这款游戏已由家长暂停。';
@@ -120,15 +139,18 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   function settleExpiredIfNeeded() {
     const family = getFamily();
     const at = now();
-    const resumableOnRoute = route === 'insect-light' ? openRound(family, 'insect-light')?.round_id : null;
+    const resumableOnRoute = route === 'insect-light' || route === 'number-detective'
+      ? openRound(family, route)?.round_id : null;
     const hasExpired = family.protection.rounds.some(row =>
-      row.game === 'insect-light' && row.mode !== 'observation' &&
+      (row.game === 'insect-light' || expiredTray(row, at)) && row.mode !== 'observation' &&
       row.round_id !== current?.id && row.round_id !== resumableOnRoute &&
       !row.end_reason && row.deadline && at >= row.deadline);
     if (!hasExpired || settlingExpired) return;
     settlingExpired = true;
     void update((target, time) => {
-      settleExpiredInsect(target, time, { excludeRoundId: current?.id ?? resumableOnRoute });
+      const excludeRoundId = current?.id ?? resumableOnRoute;
+      settleExpiredInsect(target, time, { excludeRoundId });
+      settleExpiredTrays(target, time, excludeRoundId);
       return null;
     }).finally(() => {
       settlingExpired = false;
@@ -263,6 +285,11 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     if (document.hidden) return;
     if (route === 'egg-delivery' && !useLegacyEgg()) eggMemory?.refresh();
     else if (!current && Object.hasOwn(newGames, route)) void recover();
+    else if (current?.idle && !current.id && openRound(getFamily(), route)) {
+      // The tray home shown again picks up a round opened in another tab.
+      detach();
+      void recover();
+    }
   });
   window.addEventListener('storage', refresh);
   window.addEventListener('family-sync', () => {
@@ -618,6 +645,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     const at = now();
     const message = startMessage(family, game, at, 'practice');
     return {
+      resumable: Boolean(current?.idle && !current.id && openRound(family, game)),
       remaining: remainingStarts(family, game, at, 'practice'),
       paused: Boolean(gameSetting(family, game).paused),
       exhausted: message === '今天的开局次数已用完。',
@@ -654,6 +682,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   function mountDetectiveIdle() {
     if (route !== 'number-detective' || current) return;
     const active = setupActive('number-detective');
+    active.idle = true;
     active.controller = mountTrayDetective(play, detectiveHost(active));
   }
 
@@ -684,8 +713,10 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
       return planDetective({ mode: 'observation', difficulty, seen, date: shanghaiDate(at) }) ?? '这一档的题目暂时用完了。';
     }
 
+    // A round still open in another tab is continued instead of booking a new one.
+    const resuming = Boolean(openRound(getFamily(), game));
     let privatePlan;
-    if (privateGame) {
+    if (privateGame && !resuming) {
       privatePlan = await update(choosePlan, { checkpoint: false });
       const error = typeof privatePlan === 'string' ? privatePlan : await privateGame.reserve(roundId, game, {
         plan: privatePlan, item: newGames[game].items(privatePlan)[0] ?? privatePlan.condition, duration,
@@ -706,7 +737,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         attach(active, existing, family, at, rollback);
         return null;
       }
-      const plan = privatePlan ?? choosePlan(family, at, rollback);
+      const plan = privateGame && resuming ? '这一局已在另一个页面结束，请重新开始。' : privatePlan ?? choosePlan(family, at, rollback);
       if (typeof plan === 'string') {
         refusal = plan;
         return null;

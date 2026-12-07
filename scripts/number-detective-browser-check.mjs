@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { FAMILY_SAVE_KEY, readFamily, reserveStart, serializeFamily } from '../dist/family.js';
-import { planDetective, TRAY_LEVELS } from '../dist/number-detective.js';
+import { createTrayDetective, DETECTIVE_ROUND_MS, planDetective, planTrays, TRAY_LEVELS } from '../dist/number-detective.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
 import { openStore } from '../private/store.js';
 import { privateServer } from '../private/server.js';
@@ -380,6 +380,63 @@ async function legacyChecks(browser, engine) {
   results.push(`${engine} 旧题库在途局：续玩完成仍按原规则 10 分，占用原开局`);
 }
 
+async function hostChecks(browser, engine) {
+  const errors = [];
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+  const [pageA, pageB] = await Promise.all([context.newPage(), context.newPage()]);
+  for (const page of [pageA, pageB]) {
+    watched(page, `${engine} host`, errors);
+    await page.clock.install({ time: noon });
+  }
+
+  // A round left open yesterday with a right comparison still open settles from the lobby.
+  const family = historySave(noon);
+  const startedAt = noon - DETECTIVE_ROUND_MS - 3_600_000;
+  const plan = planTrays();
+  const round = reserveStart(family, game, 'practice', startedAt, 'nd:expired', {
+    difficulty: plan.difficulty, condition: plan.condition, plan, item_ids: [],
+    deadline: startedAt + DETECTIVE_ROUND_MS, resume_owner: 'another-tab',
+  });
+  const engineGame = createTrayDetective(plan, { roundId: 'nd:expired', now: () => startedAt });
+  for (let level = 1; level <= 3; level++) {
+    const { counts } = engineGame.startWatch();
+    engineGame.cover();
+    engineGame.choose(counts[0] > counts[1] ? 0 : 1);
+    if (level < 3) {
+      engineGame.skipBonus();
+      engineGame.next();
+    }
+  }
+  round.snapshot = engineGame.snapshot();
+  round.plan.attempts = engineGame.attempts;
+  await pageA.goto(publicBase);
+  await pageA.evaluate(([key, raw]) => localStorage.setItem(key, raw), [FAMILY_SAVE_KEY, serializeFamily(family)]);
+  await pageA.reload();
+  for (let step = 0; step < 20 && !detectiveRounds(await save(pageA))[0].end_reason; step++) await pageA.clock.runFor(250);
+  let state = await save(pageA);
+  assert.deepEqual([detectiveRounds(state)[0].end_reason, detectiveRounds(state)[0].summary.points], ['timeout', 3]);
+  assert.deepEqual(completions(state).map(entry => [entry.roundId, entry.points]), [['sudoku:history', 900], ['nd:expired', 3]]);
+  assert.ok(completions(state).at(-1).at < startedAt + DETECTIVE_ROUND_MS, 'booked before the deadline');
+
+  // A round opened in one tab continues in another without booking again.
+  await pageA.goto(publicBase + '#number-detective');
+  await pageB.goto(publicBase + '#number-detective');
+  await Promise.all([waitPhase(pageA, 'home'), waitPhase(pageB, 'home')]);
+  await tap(pageA, '开始看线索');
+  await waitPhase(pageA, 'watch');
+  await tap(pageB, '继续这一局');
+  await waitPhase(pageB, 'compare');
+  assert.equal(await title(pageB), '哪一盘更多？', 'the other tab resumes with the trays covered');
+  await pageA.clock.runFor(500);
+  assert.match(await pageA.locator('#new-game-notice').textContent(), /另一个页面/);
+  state = await save(pageB);
+  assert.equal(detectiveRounds(state).length, 2, 'continuing in another tab does not open another round');
+  assert.match(await pageB.locator('.detective-quota').textContent(), /今日还可开 2 局/);
+  await context.close();
+  assert.deepEqual(errors, []);
+  results.push(`${engine} 到期与多标签：昨天未结束的局在大厅按已得 3 分结算（含待选加分那一关）；另一标签页「继续这一局」接着玩，不另扣局`);
+}
+
 async function familyChecks(browser, engine) {
   const tmp = await mkdtemp(join(tmpdir(), 'number-detective-family-'));
   const keyfile = join(tmp, 'server.key');
@@ -523,6 +580,7 @@ try {
       await publicChecks(browser, engine);
       await layoutChecks(browser, engine);
       await legacyChecks(browser, engine);
+      await hostChecks(browser, engine);
       await familyChecks(browser, engine);
     } finally {
       await browser.close();

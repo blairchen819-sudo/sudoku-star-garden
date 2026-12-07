@@ -17,6 +17,9 @@ export const TRAY_MAX_POINTS = TRAY_LEVELS.length * 2;
 export const TRAY_MAX_ATTEMPTS = 300;
 export const TRAY_PAD_MAX = 20;
 export const TRAY_KINDS = Object.freeze(['circle', 'square', 'triangle']);
+// Leaving the page or reloading covers the trays early, so a level can take
+// less than its look time; three guarded taps still take longer than this.
+export const TRAY_MIN_ATTEMPT_MS = 500;
 // A normal round can be continued for a day after its start, including past midnight.
 export const DETECTIVE_ROUND_MS = 86_400_000;
 export const DETECTIVE_OBSERVATION_MS = 120_000;
@@ -62,7 +65,7 @@ export function recomputeTrays(attempts) {
   let minDurationMs = 0;
   for (const attempt of attempts) {
     if (level > TRAY_LEVELS.length || !validAttempt(attempt, level)) return invalid;
-    minDurationMs += TRAY_LEVELS[level - 1].watchMs;
+    minDurationMs += TRAY_MIN_ATTEMPT_MS;
     if (attempt.choice !== winnerOf(attempt.counts)) {
       if (attempt.guess !== null) return invalid;
       continue;
@@ -135,7 +138,23 @@ export function validTraySnapshot(snapshot) {
   }
   // Reveal shows the attempt that was just finished.
   const last = snapshot.attempts.at(-1);
-  return choice === null && Boolean(last) && last.level === current.level && last.counts.join() === current.counts.join();
+  const { feedback } = snapshot;
+  const right = last?.choice === winnerOf(current.counts);
+  const exact = last?.guess ? last.guess.filter((value, side) => value === current.counts[side]).length : null;
+  return choice === null && Boolean(last) && last.level === current.level && last.counts.join() === current.counts.join() &&
+    Boolean(feedback) && feedback.winner === winnerOf(current.counts) && feedback.chosen === last.choice &&
+    feedback.correct === right && feedback.exact === (right ? exact : null);
+}
+
+// A tray round whose deadline passed keeps the points already earned,
+// including a right comparison whose optional count was still open.
+export function expiredTrayAttempts(round) {
+  const snapshot = validTraySnapshot(round.snapshot) ? round.snapshot : null;
+  const attempts = structuredClone(snapshot?.attempts ?? round.plan?.attempts ?? []);
+  if (snapshot?.phase === 'offer' || snapshot?.phase === 'numbers') {
+    attempts.push({ level: snapshot.current.level, counts: [...snapshot.current.counts], choice: snapshot.choice, guess: null });
+  }
+  return recomputeTrays(attempts).valid ? attempts : [];
 }
 
 export function createTrayDetective(plan, options = {}) {

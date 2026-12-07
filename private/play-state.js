@@ -14,6 +14,10 @@ import { dayMs, games, id, isUtc, requireThat, shape, shanghaiDate } from './eve
 const LEGACY_INSECT_BANK = 'insect-1';
 const LEGACY_INSECT_POINTS = 10;
 const TRAY_SETTLED_REASONS = ['completed', 'manual_exit', 'timeout', 'parent_pause'];
+const LEGACY_DETECTIVE_ROUND_MS = 120_000;
+// A device clock ahead by the settlement allowance may end a round as timed
+// out just before the server deadline.
+const TRAY_CLOCK_SLACK_MS = 5_000;
 const trayRound = round => round?.game === 'number-detective' && isTrayPlan(round.plan);
 // Points already earned when a parent paused: the saved attempts, plus a right
 // comparison whose optional count was still open.
@@ -254,6 +258,11 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
           after.length >= before.length && before.every((attempt, index) => equal(attempt, after[index])),
         'round_history_changed', 409);
       }
+      // While paused, a tray round cannot earn more than it had saved before.
+      if (trayRound(round) && !prev?.end_reason && !equal(round, prev) &&
+        (yield limits(profile)).games['number-detective'].paused) {
+        requireThat(pausedTrayBound(round) <= Math.max(0, pausedTrayBound(prev)), 'game_paused', 409);
+      }
     }
     requireThat([...priorRounds.keys()].every(id => nextRounds.has(id)), 'round_history_changed', 409);
     if (snapshot.dino.run) requireThat(nextRounds.get(snapshot.dino.run.id)?.game === 'dino-ten', 'unreserved_play_round', 409);
@@ -441,7 +450,7 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         // device that was offline settles it within the offline queue window.
         requireThat(entry.at <= acceptance + 5000 && Number.isFinite(round.started_at) && Number.isFinite(round.deadline) &&
           entry.at >= round.started_at - 1000 && entry.at < round.deadline &&
-          (round.end_reason !== 'timeout' || acceptance >= round.deadline) &&
+          (round.end_reason !== 'timeout' || acceptance >= round.deadline - TRAY_CLOCK_SLACK_MS) &&
           acceptance < round.deadline + 8 * dayMs, 'settlement_expired', 409);
       } else if (game === 'insect-light' && !legacyInsect) {
         const settledDay = shanghaiDate(new Date(entry.at).toISOString());
@@ -473,7 +482,7 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
           last.base + last.bonus === entry.points && last.credited === true, 'invalid_settlement', 409);
       } else if (trays) {
         // Points follow only from the recorded attempts of a round this server
-        // reserved for tray play, and every level needs its full look time.
+        // reserved for tray play, and every attempt needs a minimum time.
         const check = recomputeTrays(round.plan.attempts);
         const earliest = round.started_at + check.minDurationMs;
         requireThat(entry.source === game && round.mode !== 'observation' && !round.imported_play &&
@@ -505,7 +514,12 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
           'invalid_settlement', 409);
         }
       } else {
-        requireThat(entry.source === game && entry.points === 10 && round.summary?.points === 10, 'invalid_settlement', 409);
+        // Only a question round reserved by the previous client (two minutes)
+        // keeps the fixed 10 points; tray rounds settle from their attempts.
+        requireThat(entry.source === game && entry.points === 10 && round.summary?.points === 10 &&
+          (game !== 'number-detective' || (round.mode !== 'observation' && !round.imported_play &&
+            !priorRounds.get(entry.roundId)?.end_reason && round.deadline - round.started_at === LEGACY_DETECTIVE_ROUND_MS)),
+        'invalid_settlement', 409);
       }
     }
     requireThat(snapshot.score === prior.score + sudokuPoints, 'invalid_score', 409);

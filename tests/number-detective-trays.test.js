@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFamily, remainingStarts, reserveStart } from '../dist/family.js';
 import {
-  TRAY_LEVELS, TRAY_MAX_POINTS, createTrayDetective, isTrayPlan, planDetective, planTrays, recomputeTrays,
-  trayLayout, trayPuzzle, validTraySnapshot,
+  TRAY_LEVELS, TRAY_MAX_POINTS, TRAY_MIN_ATTEMPT_MS, createTrayDetective, expiredTrayAttempts, isTrayPlan, planDetective,
+  planTrays, recomputeTrays, trayLayout, trayPuzzle, validTraySnapshot,
 } from '../dist/number-detective.js';
 
 const at = Date.parse('2026-12-07T04:00:00.000Z');
@@ -50,7 +50,7 @@ test('points are recomputed only from valid attempts', () => {
   const perfect = Array.from({ length: 10 }, (_, index) => attempt(index + 1, { guess: 'exact' }));
   assert.deepEqual(recomputeTrays(perfect), {
     valid: true, points: 20, base: 10, bonus: 10, level: 10, completed: true,
-    minDurationMs: TRAY_LEVELS.reduce((sum, level) => sum + level.watchMs, 0),
+    minDurationMs: 10 * TRAY_MIN_ATTEMPT_MS,
   });
   const mixed = [attempt(1, { wrong: true }), attempt(1), attempt(2, { guess: [1, 1] }), attempt(3, { guess: 'exact' })];
   assert.deepEqual({ ...recomputeTrays(mixed), minDurationMs: undefined },
@@ -144,6 +144,23 @@ test('a reload while looking resumes covered, and ending early keeps the open co
   const tampered = { ...resumed.snapshot(), choice: 1 - winner(puzzle.counts) };
   assert.equal(validTraySnapshot(tampered), false);
   assert.equal(validTraySnapshot({ ...saved, current: { ...saved.current, watch_ms: 60000 } }), false);
+
+  // A saved reveal must describe the attempt it shows.
+  const revealing = createTrayDetective(plan, { roundId: 'tray-reveal', now: () => at, snapshot: resumed.snapshot() });
+  revealing.beginNumbers();
+  revealing.setGuess(puzzle.counts[0]);
+  revealing.setGuess(puzzle.counts[1] + 1);
+  revealing.submitNumbers();
+  const reveal = revealing.snapshot();
+  assert.equal(validTraySnapshot(reveal), true);
+  assert.equal(validTraySnapshot({ ...reveal, feedback: null }), false);
+  assert.equal(validTraySnapshot({ ...reveal, feedback: { ...reveal.feedback, exact: 2 } }), false);
+
+  // A round past its deadline keeps its attempts and the open comparison.
+  const round = { plan: { ...plan, attempts: [] }, snapshot: resumed.snapshot() };
+  assert.equal(recomputeTrays(expiredTrayAttempts(round)).points, 1);
+  assert.deepEqual(expiredTrayAttempts({ plan: round.plan, snapshot: { ...tampered } }), []);
+  assert.deepEqual(expiredTrayAttempts({ plan: { ...plan, attempts: reveal.attempts }, snapshot: null }), reveal.attempts);
 });
 
 test('normal play opens at most three rounds a Beijing day, shared with observation and parent limits', () => {

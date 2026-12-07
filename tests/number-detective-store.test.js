@@ -7,7 +7,7 @@ import { roles, seedSynthetic } from '../private/seed.js';
 import { openStore } from '../private/store.js';
 import { exportPlaySave, readFamily } from '../dist/family.js';
 import {
-  DETECTIVE_OBSERVATION_MS, DETECTIVE_ROUND_MS, TRAY_LEVELS, createTrayDetective, planDetective, planTrays,
+  DETECTIVE_OBSERVATION_MS, DETECTIVE_ROUND_MS, TRAY_LEVELS, TRAY_MIN_ATTEMPT_MS, createTrayDetective, planDetective, planTrays,
 } from '../dist/number-detective.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift } from '../dist/rewards.js';
 
@@ -162,15 +162,24 @@ test('tray settlements: once, from the attempts, past midnight, paused, timed ou
   assert.deepEqual(completions(after).map(entry => [entry.roundId, entry.points]), [['sudoku:history', 900], ['nd-a', 20]]);
   assert.deepEqual(Object.values(after.rewards.months).flatMap(month => month.redemptions).map(entry => entry.id), ['redeem:history']);
 
-  // Too fast: ten levels need at least their look time.
+  // Too fast: ten levels need at least their minimum time.
   start(store, dev1, 'nd-fast');
   const fastBase = store.accountRead(dev1);
   const fast = structuredClone(fastBase.snapshot);
   fast.protection.rounds.push(trayRow('nd-fast', attempts(10), { end_reason: 'completed', summary: { points: 20 } }));
-  advance(10_000);
+  advance(10 * TRAY_MIN_ATTEMPT_MS - 2_000);
   recordCompletion(fast.rewards, 'nd-fast', 20, clock(), game);
   assert.throws(() => store.accountWrite(dev1, { operation_id: 'nd-fast', revision: fastBase.revision, snapshot: fast }),
     { status: 409, message: 'invalid_settlement' });
+
+  // Leaving the page while looking covers the trays early; the level still counts.
+  start(store, dev1, 'nd-cover');
+  const coverBase = store.accountRead(dev1);
+  const cover = structuredClone(coverBase.snapshot);
+  cover.protection.rounds.push(trayRow('nd-cover', attempts(1, { exact: false }), { end_reason: 'manual_exit', summary: { points: 1 } }));
+  advance(3_000);
+  recordCompletion(cover.rewards, 'nd-cover', 1, clock(), game);
+  assert.equal(store.accountWrite(dev1, { operation_id: 'nd-cover', revision: coverBase.revision, snapshot: cover }).duplicate, false);
 
   // A round booked with the old two-minute deadline cannot settle tray points.
   start(store, dev2, 'nd-short', 120_000);
@@ -192,6 +201,14 @@ test('tray settlements: once, from the attempts, past midnight, paused, timed ou
   const pauseSaved = store.accountWrite(dev2, { operation_id: 'nd-pause-mid', revision: pauseBase.revision, snapshot: pauseMid });
   store.setLimit(parent, profile.id, game, { daily_limit: 3, observation_limit: 1, paused: true });
   advance(60_000);
+  // Progress saved during the pause cannot raise what the pause settles.
+  const pausedProgress = structuredClone(pauseMid);
+  Object.assign(pausedProgress.protection.rounds.at(-1), {
+    plan: { ...planTrays(), attempts: attempts(3) },
+    snapshot: { phase: 'ready', attempts: attempts(3), current: null, choice: null, guess: [null, null], inputSide: 0, feedback: null },
+  });
+  assert.throws(() => store.accountWrite(dev2, { operation_id: 'nd-pause-progress', revision: pauseSaved.revision, snapshot: pausedProgress }),
+    { status: 409, message: 'game_paused' });
   const paused = points => {
     const snap = structuredClone(pauseMid);
     const last = snap.protection.rounds.at(-1);
@@ -217,6 +234,16 @@ test('tray settlements: once, from the attempts, past midnight, paused, timed ou
   recordCompletion(timeout.rewards, 'nd-timeout', 4, timeoutStart + DETECTIVE_ROUND_MS - 1, game);
   assert.equal(store.accountWrite(dev1, { operation_id: 'nd-timeout', revision: timeoutBase.revision, snapshot: timeout }).duplicate, false);
 
+  // A tray booking cannot be settled with the old fixed ten points.
+  start(store, dev2, 'nd-legacy-forge');
+  const forgeBase = store.accountRead(dev2);
+  const legacyForge = structuredClone(forgeBase.snapshot);
+  legacyForge.protection.rounds.push({ round_id: 'nd-legacy-forge', game, mode: 'practice', started_shanghai_date: '2026-12-09',
+    plan: planDetective({ mode: 'practice', difficulty: 'low' }), item_ids: [], end_reason: 'completed', summary: { points: 10 } });
+  recordCompletion(legacyForge.rewards, 'nd-legacy-forge', 10, clock(), game);
+  assert.throws(() => store.accountWrite(dev2, { operation_id: 'nd-legacy-forge', revision: forgeBase.revision, snapshot: legacyForge }),
+    { status: 409, message: 'invalid_settlement' });
+
   // A round from the old question bank keeps its fixed ten points.
   start(store, dev1, 'nd-legacy', 120_000);
   const legacyBase = store.accountRead(dev1);
@@ -228,5 +255,16 @@ test('tray settlements: once, from the attempts, past midnight, paused, timed ou
   assert.equal(store.accountWrite(dev1, { operation_id: 'nd-legacy', revision: legacyBase.revision, snapshot: legacy }).duplicate, false);
   const final = store.accountRead(dev2).snapshot;
   assert.deepEqual(completions(final).map(entry => [entry.roundId, entry.points]),
-    [['sudoku:history', 900], ['nd-a', 20], ['nd-pause', 5], ['nd-timeout', 4], ['nd-legacy', 10]]);
+    [['sudoku:history', 900], ['nd-a', 20], ['nd-cover', 1], ['nd-pause', 5], ['nd-timeout', 4], ['nd-legacy', 10]]);
+
+  // A device clock slightly ahead may end the round as timed out just before the deadline.
+  advance(dayMs);
+  const earlyStart = clock();
+  start(store, dev1, 'nd-early-timeout');
+  const earlyBase = store.accountRead(dev1);
+  const early = structuredClone(earlyBase.snapshot);
+  early.protection.rounds.push(trayRow('nd-early-timeout', attempts(2, { exact: false }), { end_reason: 'timeout', summary: { points: 2 } }));
+  advance(DETECTIVE_ROUND_MS - 3_000);
+  recordCompletion(early.rewards, 'nd-early-timeout', 2, earlyStart + DETECTIVE_ROUND_MS - 1, game);
+  assert.equal(store.accountWrite(dev1, { operation_id: 'nd-early-timeout', revision: earlyBase.revision, snapshot: early }).duplicate, false);
 });

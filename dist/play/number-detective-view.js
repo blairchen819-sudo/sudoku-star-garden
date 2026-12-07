@@ -69,6 +69,8 @@ export function mountTrayDetective(root, host) {
   prompt.append(owl, titleEl);
   const detailEl = el('p', 'detective-detail');
   const countdown = el('p', 'detective-countdown');
+  // The seconds tick visibly only; the prompt already says the trays will close.
+  countdown.setAttribute('aria-hidden', 'true');
   const secondsEl = el('strong');
   countdown.append('还可看 ', secondsEl, ' 秒');
   copy.append(prompt, detailEl, countdown);
@@ -230,7 +232,8 @@ export function mountTrayDetective(root, host) {
     const deadline = performance.now() + watchMs;
     const tick = () => {
       const left = Math.max(0, deadline - performance.now());
-      secondsEl.textContent = left >= watchMs - 50 ? seconds(watchMs) : String(Math.ceil(left / 1000));
+      const text = left >= watchMs - 50 ? seconds(watchMs) : String(Math.ceil(left / 1000));
+      if (secondsEl.textContent !== text) secondsEl.textContent = text;
     };
     tick();
     tickTimer = setInterval(tick, 100);
@@ -259,6 +262,10 @@ export function mountTrayDetective(root, host) {
     const feedback = game?.feedback;
     const status = quota();
     const last = current?.level === TRAY_LEVELS.length;
+    if (phase === 'home' && status.resumable) {
+      return { phase, title: '还有一局没下完', detail: '另一个页面里的这一局，可以在这里接着玩。',
+        primary: '继续这一局', onPrimary: startRound };
+    }
     if (phase === 'home' || phase === 'done') {
       const open = status.remaining > 0 && !status.paused && !status.message;
       const closed = status.exhausted && !status.paused
@@ -271,7 +278,8 @@ export function mountTrayDetective(root, host) {
         const note = ended.completed
           ? (finished ? '今天能开的局都玩过了。小羽明天和你继续破案！' : '线索都找齐了！小羽为你鼓掌。' + blocked)
           : (END_NOTES[ended.reason] ?? END_NOTES.manual_exit) + blocked;
-        return { phase, title: total, detail: note, cheer: ended.completed, primary: open && '再玩一局', onPrimary: startRound };
+        return { phase, title: total, detail: note, cheer: ended.completed,
+          primary: status.resumable ? '继续另一局' : open && '再玩一局', onPrimary: startRound };
       }
       return open
         ? { phase, title: '看一看，哪盘更多？', detail: '和小羽一起记住图形。盖住以后，选出更多的一盘。',
