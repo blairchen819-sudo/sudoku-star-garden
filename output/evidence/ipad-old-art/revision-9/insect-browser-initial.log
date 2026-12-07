@@ -1,0 +1,199 @@
+(node:56665) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS chromium · viewport 768x1024 portrait (no-preference) · 3 SVGs · non-color same-pos plaque · 8/9 pass
+PASS chromium · viewport 820x1180 portrait (no-preference) · 3 SVGs · non-color same-pos plaque · 8/9 pass
+PASS chromium · viewport 1024x768 landscape (reduce) · 3 SVGs · non-color same-pos plaque · 8/9 pass
+PASS chromium · 7/9 miss boundary = 0 pts
+PASS chromium · 9/9 + 1/3 false red tap = 0 pts
+PASS chromium · fast-80ms L1-L5 pass + L6 fail = 5 pts, same-day locked, next-day new L1
+PASS chromium · slow-680ms L1-L5 pass + L6 fail = 5 pts, same-day locked, next-day new L1
+PASS chromium · legacy save + 4 other games + mid-trial pause replacement + fresh-round refresh
+PASS chromium · family account dual-device sync, idempotent score, cross-day unseen observation (18/6 + interruption), strict daily_limit
+PASS webkit · viewport 768x1024 portrait (no-preference) · 3 SVGs · non-color same-pos plaque · 8/9 pass
+PASS webkit · viewport 820x1180 portrait (no-preference) · 3 SVGs · non-color same-pos plaque · 8/9 pass
+PASS webkit · viewport 1024x768 landscape (reduce) · 3 SVGs · non-color same-pos plaque · 8/9 pass
+PASS webkit · 7/9 miss boundary = 0 pts
+PASS webkit · 9/9 + 1/3 false red tap = 0 pts
+PASS webkit · fast-80ms L1-L5 pass + L6 fail = 5 pts, same-day locked, next-day new L1
+PASS webkit · slow-680ms L1-L5 pass + L6 fail = 5 pts, same-day locked, next-day new L1
+PASS webkit · legacy save + 4 other games + mid-trial pause replacement + fresh-round refresh
+FAMILY FAIL STATE: {
+  pageAStatus: '会话已失效，旧待送改动已丢弃。请返回家长私库。',
+  pageB: {
+    title: '今天结束啦',
+    hint: '明天再来。',
+    meter: '今天获得1 分',
+    notice: null,
+    privateStatus: '家庭档案已同步 · 行为采集已同意',
+    buttons: [
+      '游戏大厅',
+      '✦ 星星数独',
+      '🦕 恐龙凑十',
+      '贴纸册',
+      '星座',
+      '每日限额',
+      '每月挑战',
+      '礼物',
+      '题库',
+      '开始',
+      '家长观察',
+      '点',
+      '',
+      '',
+      '',
+      '',
+      '返回',
+      '家长观察',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '暂停',
+      '',
+      '返回',
+      '热身',
+      '6×6',
+      '9×9',
+      '简单',
+      '进阶',
+      '挑战',
+      '简单',
+      '进阶',
+      '挑战',
+      '数独观察（0 分 · 今日剩余 1 次）',
+      '结束观察',
+      '1',
+      '',
+      '',
+      '',
+      '',
+      '4',
+      '1',
+      '2',
+      '',
+      '',
+      '',
+      '3',
+      '4',
+      '3',
+      '2',
+      '1',
+      '↶ 撤销',
+      '擦除',
+      '笔记',
+      '清空手填',
+      '1',
+      '2',
+      '3',
+      '4',
+      '检查',
+      '换一题',
+      '怎么玩',
+      '恐龙图鉴',
+      '入门选 2 张凑成 10',
+      '进阶选 3 张凑成 10',
+      '打开图鉴',
+      '确定这组牌',
+      '下一题',
+      '结束这局',
+      '返回全部卡片',
+      '关闭',
+      '关闭',
+      '关闭',
+      '关闭',
+      '确定',
+      '关闭',
+      ... 2 more items
+    ],
+    round: {
+      difficulty: 'daily',
+      condition: 'daily-level-1',
+      plan: [Object],
+      item_ids: [Array],
+      deadline: 1796832000000,
+      resume_owner: 'ea9e22b38044082c1a393de3f2ac7de1',
+      game: 'insect-light',
+      mode: 'play',
+      round_id: '7aba28225287160357506f0754a2e2a4',
+      started_shanghai_date: '2026-12-09',
+      started_at: 1796746018604,
+      end_reason: 'parent_pause',
+      summary: [Object]
+    }
+  },
+  httpErrors: []
+}
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+locator.click: Timeout 15000ms exceeded.
+Call log:
+[2m  - waiting for getByRole('button', { name: '挑战第 2 关', exact: true })[22m
+[2m    - locator resolved to <button type="button" class="insect-primary">挑战第 2 关</button>[22m
+[2m  - attempting click action[22m
+[2m    - waiting for element to be visible, enabled and stable[22m
+[2m    - element is not stable[22m
+[2m  - retrying click action[22m
+[2m    - waiting for element to be visible, enabled and stable[22m
+[2m    - element is not visible[22m
+[2m  - retrying click action[22m
+[2m    - waiting 20ms[22m
+[2m    2 × waiting for element to be visible, enabled and stable[22m
+[2m      - element is not visible[22m
+[2m    - retrying click action[22m
+[2m      - waiting 100ms[22m
+[2m    29 × waiting for element to be visible, enabled and stable[22m
+[2m       - element is not visible[22m
+[2m     - retrying click action[22m
+[2m       - waiting 500ms[22m
+
+    at runFamilyAccountMatrix (/Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/insect-light-browser-check.mjs:709:71)
+    at async file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/insect-light-browser-check.mjs:765:44 {
+  log: [
+    "  - waiting for getByRole('button', { name: '挑战第 2 关', exact: true })",
+    '    - locator resolved to <button type="button" class="insect-primary">挑战第 2 关</button>',
+    '  - attempting click action',
+    '    - waiting for element to be visible, enabled and stable',
+    '    - element is not stable',
+    '  - retrying click action',
+    '    - waiting for element to be visible, enabled and stable',
+    '    - element is not visible',
+    '  - retrying click action',
+    '    - waiting 20ms',
+    '    2 × waiting for element to be visible, enabled and stable',
+    '      - element is not visible',
+    '    - retrying click action',
+    '      - waiting 100ms',
+    '    29 × waiting for element to be visible, enabled and stable',
+    '       - element is not visible',
+    '     - retrying click action',
+    '       - waiting 500ms'
+  ],
+  name: 'TimeoutError'
+}
+
+Node.js v22.23.1

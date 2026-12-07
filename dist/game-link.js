@@ -343,7 +343,9 @@ async function launch(status) {
       const dialog = document.getElementById(id);
       if (dialog?.open) dialog.close();
     }
-    status.textContent = directFamily() ? '会话已失效。请切换玩法账号后重新登录。'
+    status.textContent = grant.account && !localGrantClosed(localStorage, grant)
+      ? '会话已失效。本机进度已保留，重新登录后继续同步。'
+      : directFamily() ? '会话已失效。请切换玩法账号后重新登录。'
       : grant.account ? '会话已失效，旧待送改动已丢弃。请返回家长私库。' : '会话已失效，请返回家长私库。';
   }
   let readingLimits;

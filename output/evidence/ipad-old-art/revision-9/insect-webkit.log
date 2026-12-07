@@ -1,0 +1,12 @@
+(node:66717) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS webkit · viewport 768x1024 portrait (no-preference) · 3 SVGs · non-color same-pos plaque · 8/9 pass
+PASS webkit · viewport 820x1180 portrait (no-preference) · 3 SVGs · non-color same-pos plaque · 8/9 pass
+PASS webkit · viewport 1024x768 landscape (reduce) · 3 SVGs · non-color same-pos plaque · 8/9 pass
+PASS webkit · 7/9 miss boundary = 0 pts
+PASS webkit · 9/9 + 1/3 false red tap = 0 pts
+PASS webkit · fast-80ms L1-L5 pass + L6 fail = 5 pts, same-day locked, next-day new L1
+PASS webkit · slow-680ms L1-L5 pass + L6 fail = 5 pts, same-day locked, next-day new L1
+PASS webkit · legacy save + 4 other games + mid-trial pause replacement + fresh-round refresh
+PASS webkit · family account dual-device sync, idempotent score, cross-day unseen observation (18/6 + interruption), strict daily_limit
+ALL INSECT-LIGHT MATRIX CHECKS PASSED (webkit)

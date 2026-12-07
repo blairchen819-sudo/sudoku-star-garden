@@ -1,0 +1,27 @@
+(node:56666) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Browser errors occurred:
+console.error: Failed to load resource: the server responded with a status of 401 (Unauthorized) (https://127.0.0.1:63810/api/game/check)
++ actual - expected
+
++ [
++   'console.error: Failed to load resource: the server responded with a status of 401 (Unauthorized) (https://127.0.0.1:63810/api/game/check)'
++ ]
+- []
+
+    at file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/egg-memory-webkit-check.mjs:1351:10 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [
+    'console.error: Failed to load resource: the server responded with a status of 401 (Unauthorized) (https://127.0.0.1:63810/api/game/check)'
+  ],
+  expected: [],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.1

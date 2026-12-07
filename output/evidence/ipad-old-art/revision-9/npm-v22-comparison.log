@@ -1,0 +1,2 @@
+All 218 baseline names and outcomes match. Added passing test: the legacy shell hold is opt-in and only stops authenticated account reads
+Candidate: 219 tests, 212 passed, 7 skipped, 0 failed.

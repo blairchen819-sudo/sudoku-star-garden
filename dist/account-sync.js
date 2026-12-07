@@ -102,6 +102,12 @@ function cachedSnapshot(raw) {
   catch { return null; }
 }
 
+function withoutConsumed(entries, ids) {
+  const remaining = { ...entries };
+  for (const id of ids) delete remaining[id];
+  return remaining;
+}
+
 // The cached save and its outbox are written together. One frozen operation can
 // be retried after a lost response while newer local play coalesces into a draft.
 export function createAccountSync({ request, key, grant, beforeAdopt, changed }) {
@@ -124,7 +130,11 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     const epoch = cachedSnapshot(localStorage.getItem(copyKey))?.epoch;
     if (!Number.isSafeInteger(epoch) || epoch <= grant.epoch) localStorage.removeItem(copyKey);
   }
-  const put = record => { if (active()) localStorage.setItem(key, JSON.stringify(record)); };
+  const put = record => {
+    if (!active()) return false;
+    localStorage.setItem(key, JSON.stringify(record));
+    return true;
+  };
   const storage = {
     getItem: () => read().local,
     setItem(_, raw, { sudokuOpening = false, starRoundId } = {}) {
@@ -142,11 +152,10 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
       void sync().catch(() => {});
     },
   };
-  function starState(record, local = cachedSnapshot(record.local)) {
-    const backup = privateCopy(backupKey);
+  function starState(record, local = cachedSnapshot(record.local), backup = privateCopy(backupKey)) {
     return { legacy: local?.constellations ?? record.starHistory ?? backup?.legacy ??
-      privateCopy(albumKey)?.base, confirmed: record.starConfirmed ?? backup?.confirmed ?? {},
-      pending: record.starPending ?? backup?.pending ?? {} };
+      privateCopy(albumKey)?.base, confirmed: { ...backup?.confirmed, ...record.starConfirmed },
+      pending: { ...backup?.pending, ...record.starPending } };
   }
 
   function confirmStars(current, snapshot, discard = false) {
@@ -170,27 +179,36 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     const local = cachedSnapshot(record.local);
     const receipt = Object.hasOwn(record, 'base') ? record.base : local;
     if (!Array.isArray(receipt?.completed) || !receipt.rewards?.months || hasUpdates(record)) return starState(record, local);
-    const metadata = confirmStars(record, receipt);
-    return starState({ ...record, ...metadata }, local);
+    const { starHistory, starConfirmed, starPending } = confirmStars(record, receipt);
+    return { legacy: starHistory, confirmed: starConfirmed, pending: starPending };
   }
 
   function clearStars(ids) {
     if (!active()) return;
     const record = read();
-    const backup = privateCopy(backupKey);
-    const savedProgress = backup?.confirmed || backup?.pending;
-    if (savedProgress && record === empty) return;
-    if (savedProgress || ids.some(id => Object.hasOwn(record.starConfirmed ?? {}, id))) {
-      const { confirmed, pending } = starState(record);
-      const remaining = { ...confirmed };
-      const waiting = { ...pending };
-      for (const id of ids) {
-        delete remaining[id];
-        delete waiting[id];
-      }
-      put({ ...record, starConfirmed: remaining, starPending: waiting });
+    const rawBackup = localStorage.getItem(backupKey);
+    const copy = cachedSnapshot(rawBackup);
+    const backup = copy?.epoch === grant.epoch ? copy : null;
+    if (record !== empty && (backup || ids.length)) {
+      const { legacy, confirmed, pending } = starState(record, undefined, backup);
+      if (!put({ ...record, starHistory: legacy, starConfirmed: withoutConsumed(confirmed, ids),
+        starPending: withoutConsumed(pending, ids) })) return;
     }
-    clearPrivateCopy(backupKey);
+    if (!active() || localStorage.getItem(backupKey) !== rawBackup) return;
+    if (!backup) {
+      clearPrivateCopy(backupKey);
+      return;
+    }
+    const { legacy, confirmed, pending, ...remaining } = backup;
+    if (record === empty) {
+      const owed = withoutConsumed(confirmed, ids);
+      const waiting = withoutConsumed(pending, ids);
+      if (legacy !== undefined) remaining.legacy = legacy;
+      if (Object.keys(owed).length) remaining.confirmed = owed;
+      if (Object.keys(waiting).length) remaining.pending = waiting;
+    }
+    if (Object.keys(remaining).length === 1) localStorage.removeItem(backupKey);
+    else if (!equalJson(remaining, backup)) localStorage.setItem(backupKey, JSON.stringify(remaining));
   }
 
   let pulling;
@@ -246,19 +264,31 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
         const { revision, duplicate } = await request('/game/play-state', 'PUT', record.pending);
         if (!active()) return;
         const rebased = revision !== record.pending.revision + 1 || (duplicate && revision > record.pending.revision);
-        const latest = read();
         if (rebased) {
+          let remote;
+          if (duplicate && revision === record.pending.revision + 1) {
+            remote = await request('/game/play-state');
+            if (!active()) return;
+            if (remote.revision === revision &&
+                equalJson(comparable(record.pending.snapshot), comparable(remote.snapshot))) {
+              await adopt(remote, undefined, true);
+              continue;
+            }
+          }
+          const latest = read();
           put({ ...latest, pending: null, base: latest.base ?? null });
           if (!hasUpdates(read())) {
-            const remote = await request('/game/play-state');
+            remote ??= await request('/game/play-state');
             if (active() && !hasUpdates(read())) await adopt(remote, undefined, true);
           }
         } else {
+          const latest = read();
           const acceptedStars = confirmStars(latest, record.pending.snapshot);
           put({ ...latest, ...acceptedStars, revision, pending: null, base: record.pending.snapshot });
           if (!equalJson(latest.starConfirmed ?? {}, acceptedStars.starConfirmed)) changed();
         }
       } catch (error) {
+        if (!active()) return;
         if (![400, 409, 413].includes(error.status)) throw error;
         const remote = await request('/game/play-state');
         if (!active()) return;
@@ -297,25 +327,9 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   }
   function clear() {
     stopped = true;
-    const record = read();
-    const authorizationEnded = localGrantClosed(localStorage, grant);
-    if (authorizationEnded) {
-      for (const copyKey of [albumKey, backupKey]) clearPrivateCopy(copyKey);
-    } else if (record !== empty) {
-      try {
-        backupFamilyStars(localStorage, key, grant.epoch);
-        if (Object.keys(record.starPending ?? {}).length || Object.keys(record.starConfirmed ?? {}).length) {
-          const backup = cachedSnapshot(localStorage.getItem(backupKey));
-          if (!(backup?.epoch > grant.epoch)) {
-            const current = backup?.epoch === grant.epoch ? backup : {};
-            localStorage.setItem(backupKey, JSON.stringify({ ...current, epoch: grant.epoch,
-              pending: { ...current.pending, ...record.starPending },
-              confirmed: { ...current.confirmed, ...record.starConfirmed } }));
-          }
-        }
-      } catch { return; } // Keep the account record when its star backup cannot be written.
-    }
-    if (record !== empty) localStorage.removeItem(key);
+    if (!localGrantClosed(localStorage, grant)) return;
+    if (read() !== empty) localStorage.removeItem(key);
+    for (const copyKey of [albumKey, backupKey]) clearPrivateCopy(copyKey);
   }
   return { storage, sync, clear, readStars, clearStars, notice: () => notice, pending: () => hasUpdates(read()) };
 }

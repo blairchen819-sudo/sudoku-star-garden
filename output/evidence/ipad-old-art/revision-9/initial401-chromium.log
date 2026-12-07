@@ -1,0 +1,35 @@
+(node:55207) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796619894369 1 true false egg 2 observation 1
+account write 1796619896631 1 true false egg 2 observation 1
+v22 family controller and caches: {"controller":"http://127.0.0.1:63424/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:63424/","star-garden-private-shell:f3e92aa9d4e04346339788ea98e50a69d7bc254961846bb11ac1db29f2b37e58"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:63424/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:63424/","star-garden-private-shell:f3e92aa9d4e04346339788ea98e50a69d7bc254961846bb11ac1db29f2b37e58"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796533506712,"presented":["5x5-open:18:18-13-12-7:↑←↑"],"cleared":[[18,13,12,7]]},"seen":["5x5-open:12:12-7-2-3:↑↑→","5x5-open:18:18-13-12-7:↑←↑"],"observation":["egg-obs-07"]}
+remote ahead before ordinary refresh: 2
+navigation 1796619897745 /play/#sudoku
+network 1796619897766 GET /functions/v1/family/game/play-state
+play-state 1796619897766 GET legacy 503 shell_upgrade_required
+network 1796619899282 GET /play/offline-worker.js
+family worker 1796619899286 installing
+network 1796619899287 GET /play/media/constellations/credits.html
+family worker 1796619901182 installed
+family worker 1796619901183 activating
+family worker 1796619902192 activated
+navigation 1796619902196 /play/?shell=0847f68037117367fd94890fd80426c9958bdb6d19d1f18e9ec407e9378a370e#sudoku
+navigation 1796619902202 /play/#sudoku
+legacy star backup 1796619902225
+network 1796619902228 GET /functions/v1/family/game/play-state
+first candidate GET received synthetic 401 before adoption 1796619902229
+controller and candidate cache observed 1796619902230 {"controller":"http://127.0.0.1:63424/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:63424/","star-garden-private-shell:0847f68037117367fd94890fd80426c9958bdb6d19d1f18e9ec407e9378a370e"]}
+navigation 1796619902252 /play/#sudoku
+navigation 1796619902343 /play/#sudoku
+network 1796619902368 GET /functions/v1/family/game/play-state
+play-state 1796619902369 GET ready 200 2
+account write 1796619902370 2 false true egg 2 observation 1
+network 1796619902373 GET /functions/v1/family/game/play-state
+play-state 1796619902377 GET ready 200 2
+account write 1796619902394 2 false true egg 2 observation 1
+PASS initial 401: original cache and backup survived; same-epoch login kept 12 old cards, seed and egg-obs-07

@@ -25,6 +25,8 @@ import { stageLocalSite } from './local-staged-site.mjs';
 const engine = process.argv[2] ?? 'webkit';
 const holdProbe = process.argv.find(arg => arg.startsWith('--hold='))?.slice(7);
 const migratedExpiry = process.argv.includes('--migrated-expiry');
+const epochRelogin = process.argv.includes('--epoch-relogin');
+if (epochRelogin) assert.ok(migratedExpiry);
 const profileClose = process.argv.find(arg => arg.startsWith('--profile-close='))?.slice(16);
 const homescreen = holdProbe === 'homescreen';
 const bareEntry = ['refresh-lobby', 'bookmark-lobby', 'homescreen'].includes(holdProbe);
@@ -47,8 +49,8 @@ const { base, rootCache } = {
   v22: { base: 'c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2', rootCache: 'v18-egg-insect:' },
 }[oldRelease];
 const directory = await mkdtemp(join(tmpdir(), 'family-stars-ipad-'));
-const evidence = 'output/evidence/ipad-old-art/revision-8/' + oldRelease + (baselineOnly ? '-only-' : '-') +
-  (holdProbe ? 'hold-' + holdProbe + '-' : migratedExpiry ? 'migrated-expiry-' : profileClose ? profileClose + '-' : portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : upgradeRace ? 'race-' : revokeResponseProbe ? 'revocation-response-' : reloginProbe ? 'api-relogin-' : nullResponseProbe ? 'null-response-' : '') + engine;
+const evidence = 'output/evidence/ipad-old-art/revision-9/' + oldRelease + (baselineOnly ? '-only-' : '-') +
+  (holdProbe ? 'hold-' + holdProbe + '-' : epochRelogin ? 'epoch-relogin-' : migratedExpiry ? 'migrated-expiry-' : profileClose ? profileClose + '-' : portalEntry ? (parentFirst ? 'parent-first-' : 'portal-') : bookmark ? 'bookmark-' : publicLink ? 'public-link-' : equalProbe ? 'equal-' : upgradeRace ? 'race-' : revokeResponseProbe ? 'revocation-response-' : reloginProbe ? 'api-relogin-' : nullResponseProbe ? 'null-response-' : '') + engine;
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', webp: 'image/webp',
   json: 'application/json', txt: 'text/plain', mp3: 'audio/mpeg', svg: 'image/svg+xml' };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -85,9 +87,10 @@ if (holdProbe === 'offline') {
   assert.ok(reserveStart(oldFamily, 'sudoku', 'practice', Date.now(), oldFamily.rounds.warmup.id, { level: 'warmup' }));
   Object.assign(oldFamily.protection, insectHistory);
 }
+if (migratedExpiry) assert.ok(reserveStart(oldFamily, 'sudoku', 'practice', Date.now(), oldFamily.rounds.warmup.id, { level: 'warmup' }));
 const oldPublic = initial(publicSeed, 6);
 const observedEgg = 'egg-obs-07';
-const preserveLocalEgg = tracing && oldRelease === 'v22';
+const preserveLocalEgg = (tracing || migratedExpiry) && oldRelease === 'v22';
 if (tracing) {
   const now = Date.now();
   for (const daysAgo of [2, 1]) {
@@ -150,6 +153,8 @@ let release;
 let heldRequest;
 let refuseRound;
 let loseReceipt;
+let expireAfterWrite = false;
+let acceptExpiryWrite;
 let denyNextPlayRead = false;
 let deniedPlayReads = 0;
 let nextErrorResponse;
@@ -158,6 +163,7 @@ const handledErrorResponses = [];
 let allowPrecache;
 const precacheGate = new Promise(resolve => { allowPrecache = resolve; });
 const writes = [];
+const receipts = [];
 const faults = [];
 const familyCredits = '/play/media/constellations/credits';
 const publicCredits = '/media/constellations/credits';
@@ -284,6 +290,15 @@ const server = createServer(async (request, response) => {
         }
         return yield handler(store, session, match[1], body);
       }));
+      if (tail === '/game/play-state' && request.method === 'PUT') {
+        receipts.push({ operation: body.operation_id, duplicate: result.duplicate, revision: result.revision });
+        if (expireAfterWrite) {
+          expireAfterWrite = false;
+          offline = true;
+          acceptExpiryWrite();
+          return response.destroy();
+        }
+      }
       if (loseReceipt && tail === '/game/play-state' && body?.snapshot.completed.includes(loseReceipt)) {
         loseReceipt = undefined;
         faults.push('lost-response-after-commit');
@@ -398,6 +413,7 @@ run: try {
     throw new Error('Worker and cache did not settle: ' + JSON.stringify(state));
   }
   const read = (page, key) => page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
+  const readRaw = (page, key) => page.evaluate(key => localStorage.getItem(key), key);
   const getFamily = async page => JSON.parse((await read(page, stableSaveKey)).local);
   const eggProgress = ({ egg }) => ({ last: egg?.last, seen: egg?.seen?.['3'] ?? [], observation: egg?.obsSeen ?? [] });
   const waitFamily = page => page.locator('#private-shell:not([hidden]) #board[data-puzzle-id]').waitFor();
@@ -492,6 +508,7 @@ run: try {
   await peer.goto(origin + '/play/#sudoku');
   await waitFamily(peer);
   let before = await getFamily(family);
+  const initialAccountBytes = await readRaw(family, stableSaveKey);
   const rootBefore = await read(root, FAMILY_SAVE_KEY);
   const dbBefore = parentFirst ? {} : await db(root);
   assert.equal(dbBefore['star-seed'], parentFirst ? undefined : publicSeed);
@@ -713,7 +730,7 @@ run: try {
   console.log('controller and candidate cache observed', Date.now(), JSON.stringify(handoff));
   if (holdProbe === 'initial-401') {
     await family.locator('#private-status').getByText(/会话已失效/).waitFor();
-    assert.equal(await read(family, stableSaveKey), null);
+    assert.ok(await readRaw(family, stableSaveKey) === initialAccountBytes, '401 must preserve the original account record byte-for-byte');
     const saved = await read(family, backupKey);
     assert.deepEqual(saved?.legacy, before.constellations);
     assert.equal(await ledger(family), null);
@@ -726,8 +743,9 @@ run: try {
     assert.equal(restored.seed, familySeed);
     assert.equal(JSON.parse(await family.evaluate(() => sessionStorage.getItem('synthetic-game-grant'))).epoch, saved.epoch);
     assert.deepEqual((await getFamily(family)).rounds.warmup, before.rounds.warmup);
+    assert.deepEqual(eggProgress(await getFamily(family)), eggProgress(before));
     assert.equal(loginRequests, 2);
-    console.log('PASS initial 401: archive survived clear and same-epoch sign-in restored the 12 old cards and original seed');
+    console.log('PASS initial 401: original cache and backup survived; same-epoch login kept 12 old cards, seed and egg-obs-07');
     break run;
   }
   if (publicLink && !holdProbe) {
@@ -909,10 +927,39 @@ run: try {
 
   if (migratedExpiry) {
     await peer.close();
+    const authorityBefore = await store.parentPlay(parent, profile);
+    const edited = await getFamily(family);
+    edited.egg.obsSeen = [observedEgg];
+    const warmup = edited.rounds.warmup;
+    const puzzle = puzzleForRound('warmup', warmup);
+    const cells = puzzle.clues.flatMap((clue, i) => clue || warmup.marks[i] ? [] : [i]).slice(0, 2);
+    assert.equal(cells.length, 2);
+    const writeNote = async index => {
+      editCell(warmup, index, 0, 1 << (puzzle.solution[index] - 1));
+      await family.evaluate(raw => syntheticGame.storage.setItem('', raw), serializeFamily(edited));
+    };
+    const receiptCount = receipts.length;
+    const written = new Promise(resolve => { acceptExpiryWrite = resolve; });
+    if (epochRelogin) offline = true;
+    else expireAfterWrite = true;
+    await writeNote(cells[0]);
+    if (!epochRelogin) await written;
+    assert.ok(offline);
+    await writeNote(cells[1]);
     await startAlbum(family);
     await tiles(family).first().tap();
     await family.locator('#star-card-dialog[open]').waitFor();
     const album = await ledger(family);
+    const oldBytes = await readRaw(family, stableSaveKey);
+    const oldRecord = JSON.parse(oldBytes);
+    const operation = oldRecord.pending?.operation_id;
+    assert.ok(oldRecord.draft || operation);
+    assert.deepEqual(eggProgress(JSON.parse(oldRecord.local)).observation, [observedEgg]);
+    if (!epochRelogin) {
+      assert.ok(operation && oldRecord.draft);
+      assert.equal(receipts.at(-1).operation, operation);
+      assert.equal(receipts.at(-1).duplicate, false);
+    }
     const { expires_at, epoch } = JSON.parse(grant);
     const beforeExpiry = Date.parse(expires_at) - 24 * 60 * 60 * 1000;
     assert.ok(Math.abs(beforeExpiry - Date.now()) < 60000);
@@ -927,22 +974,47 @@ run: try {
     }, { key: backupKey, backup: stagedBackup });
     await family.locator('#private-shell').waitFor({ state: 'hidden' });
     assert.equal(await family.locator('#star-card-dialog[open], #star-album[open]').count(), 0);
-    assert.equal(await read(family, stableSaveKey), null);
+    assert.ok(await readRaw(family, stableSaveKey) === oldBytes, 'ordinary expiry must leave the whole offline account record byte-identical');
     assert.deepEqual(await ledger(family), album);
     assert.deepEqual(await read(family, backupKey), stagedBackup);
+    if (epochRelogin) assert.equal((await store.consent(parent, profile, { enabled: false })).epoch, epoch + 1);
+    offline = false;
     await family.reload();
     await signIn(family);
     await waitFamily(family);
-    await healthy(family, oldPending, starCardFor(familySeed, oldPending));
+    await family.waitForFunction(key => Boolean(localStorage.getItem(key)), albumKey);
     const restored = await ledger(family);
+    const fresh = JSON.parse(await family.evaluate(() => sessionStorage.getItem('synthetic-game-grant')));
+    const authorityAfter = await store.parentPlay(parent, profile);
+    assert.equal(loginRequests, 2);
+    assert.deepEqual(authorityAfter.snapshot.rewards, authorityBefore.snapshot.rewards);
+    if (epochRelogin) {
+      assert.equal(fresh.epoch, epoch + 1);
+      assert.equal(restored.epoch, fresh.epoch);
+      assert.deepEqual(restored.base.counts, {});
+      assert.notEqual(restored.seed, familySeed);
+      assert.deepEqual((await getFamily(family)).rounds.warmup, authorityBefore.snapshot.rounds.warmup);
+      assert.deepEqual(eggProgress(await getFamily(family)).observation, []);
+      assert.equal(receipts.length, receiptCount);
+      assert.equal(await read(family, backupKey), null);
+      console.log('PASS higher-epoch sign-in: no retired PUT or draft adopted, old album and backup removed');
+      break run;
+    }
+    await healthy(family, oldPending, starCardFor(familySeed, oldPending));
     assert.deepEqual(restored, album);
     assert.deepEqual(restored.base.counts, before.constellations.counts);
     assert.equal(restored.seed, familySeed);
     assert.equal(await read(family, backupKey), null);
-    assert.equal(JSON.parse(await family.evaluate(() => sessionStorage.getItem('synthetic-game-grant'))).epoch, epoch);
-    assert.deepEqual((await getFamily(family)).rounds.warmup, before.rounds.warmup);
-    assert.equal(loginRequests, 2);
-    console.log('PASS 24-hour resident expiry: cached account rehydrated with the same epoch, 12 old cards and complete ledger');
+    assert.equal(fresh.epoch, epoch);
+    assert.deepEqual((await getFamily(family)).rounds.warmup, warmup);
+    assert.deepEqual(authorityAfter.snapshot.rounds.warmup, warmup);
+    assert.deepEqual(eggProgress(await getFamily(family)).observation, [observedEgg]);
+    assert.equal((await read(family, stableSaveKey)).pending, null);
+    assert.equal((await read(family, stableSaveKey)).draft, null);
+    const submitted = receipts.slice(receiptCount).filter(row => row.operation === operation);
+    assert.deepEqual(submitted.map(row => row.duplicate), [false, true]);
+    assert.equal(submitted[0].revision, submitted[1].revision);
+    console.log('PASS 24-hour resident expiry: same epoch, whole record, draft, two offline notes, observation memory and full album; frozen PUT replayed idempotently');
     break run;
   }
 

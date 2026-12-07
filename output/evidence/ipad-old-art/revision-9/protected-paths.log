@@ -1,0 +1,3 @@
+Revision 8 → 9: private, Supabase, and all other static files byte-identical.
+v22 → candidate: public game entry, worker and star assets byte-identical; migrations byte-identical.
+Revision 1–8 evidence byte-identical. Candidate Edge hash rows match revision 8.

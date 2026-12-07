@@ -1,0 +1,38 @@
+(node:56674) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+chromium iPad Mini portrait { width: 768, height: 1024 }
+account write 1796619914997 1 true false egg 2 observation 0
+account write 1796619916444 1 true false egg 2 observation 0
+v20 family controller and caches: {"controller":"http://127.0.0.1:63824/play/offline-worker.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:63824/","star-garden-private-shell:21ab1c31b010b56a4f7e6d79dcda3fddb312d4a5158482b7abc4f18e80a5b22b"]}
+v20 root controller and caches: {"controller":"http://127.0.0.1:63824/games-common.js","caches":["star-garden-offline-v16-dino-fixed-score:http://127.0.0.1:63824/","star-garden-private-shell:21ab1c31b010b56a4f7e6d79dcda3fddb312d4a5158482b7abc4f18e80a5b22b"]}
+v20 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+egg fixture before navigation: {"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796533527864,"presented":["5x5-open:19:19-24-23-22:↓←←"],"cleared":[[19,24,23,22]]},"seen":["5x5-open:11:11-6-1-2:↑↑→","5x5-open:19:19-24-23-22:↓←←"],"observation":[]}
+remote ahead before ordinary refresh: 2
+navigation 1796619917553 /play/#sudoku
+network 1796619917580 GET /functions/v1/family/game/play-state
+play-state 1796619917584 GET legacy 503 shell_upgrade_required
+network 1796619919099 GET /play/offline-worker.js
+family worker 1796619919104 installing
+network 1796619919105 GET /play/media/constellations/credits.html
+family worker 1796619921261 installed
+family worker 1796619921267 activating
+family worker 1796619922279 activated
+navigation 1796619922295 /play/?shell=215e6ea8f49e0ef74d289a080cc5271af660eb7a8348d814e88eeddf0210c906#sudoku
+navigation 1796619922300 /play/#sudoku
+legacy star backup 1796619922322
+network 1796619922325 GET /functions/v1/family/game/play-state
+play-state 1796619922328 GET ready 200 2
+account write 1796619922330 2 false true egg 2 observation 0
+controller and candidate cache observed 1796619922346 {"controller":"http://127.0.0.1:63824/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:63824/","star-garden-private-shell:215e6ea8f49e0ef74d289a080cc5271af660eb7a8348d814e88eeddf0210c906"]}
+network 1796619922346 GET /functions/v1/family/game/play-state
+play-state 1796619922349 GET ready 200 2
+account write 1796619922360 2 false true egg 2 observation 0
+account write 1796619922372 2 false true egg 2 observation 0
+network 1796619922380 GET /functions/v1/family/game/play-state
+play-state 1796619922383 GET ready 200 2
+network 1796619922392 GET /functions/v1/family/game/play-state
+play-state 1796619922399 GET ready 200 2
+upgrade retention readback 1796619922693 {"visibleCards":36,"artworkMatchesPublic":true,"retained":{"cards":12,"repeats":3,"seed":true,"pending":true,"inFlight":true,"loginRequests":1},"egg":{"last":{"roundId":"synthetic-egg-day-1","day":"2026-12-06","bestPassed":3,"passedLengths":[3],"points":3,"reason":"manual_end","at":1796533527864,"presented":["5x5-open:19:19-24-23-22:↓←←"],"cleared":[[19,24,23,22]]},"seen":["5x5-open:11:11-6-1-2:↑↑→","5x5-open:19:19-24-23-22:↓←←"],"observation":[]},"controller":"http://127.0.0.1:63824/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:63824/","star-garden-private-shell:215e6ea8f49e0ef74d289a080cc5271af660eb7a8348d814e88eeddf0210c906"]}
+handoff navigations ["/play/#sudoku","/play/?shell=215e6ea8f49e0ef74d289a080cc5271af660eb7a8348d814e88eeddf0210c906#sudoku","/play/#sudoku"] held/readiness/backup timestamps {"heldReads":[1796619917584],"readinessReads":[1796619922326,1796619922347,1796619922380,1796619922393],"archiveWrites":[1796619922322]}
+PASS controlled handoff refresh all cards and progress preserved; authoritative settings applied

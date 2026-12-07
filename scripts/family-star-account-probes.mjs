@@ -123,28 +123,64 @@ try {
     const pendingCards = { 'waiting-card': true };
     const confirmedCards = { 'owed-card': { at: 1796551200000, legacy: false } };
     const legacyRecord = { epoch: closeGrant.epoch, revision: 7, local: JSON.stringify(saved),
-      starPending: pendingCards, starConfirmed: confirmedCards };
+      draft: snapshot, pending: { operation_id: 'retained-operation', revision: 7, snapshot },
+      openings: [snapshot], starPending: pendingCards, starConfirmed: confirmedCards, starHistory: saved.constellations };
     localStorage.setItem(closeKey, JSON.stringify(legacyRecord));
+    let afterCloseRequests = 0;
     const relogin = () => createAccountSync({ key: closeKey, grant: closeGrant,
-      request: async () => ({ revision: 7, snapshot }), beforeAdopt: async () => {}, changed: () => {} });
-    const set = Storage.prototype.setItem;
-    try {
-      Storage.prototype.setItem = function (key, value) {
-        if (key === closeBackup) throw new DOMException('synthetic quota', 'QuotaExceededError');
-        return set.call(this, key, value);
-      };
-      relogin().clear();
-    } finally { Storage.prototype.setItem = set; }
-    const retainedWhenBackupFailed = localStorage.getItem(closeKey) === JSON.stringify(legacyRecord);
-    relogin().clear();
-    const archivedOnClose = JSON.parse(localStorage.getItem(closeBackup));
-    const accountReleased = localStorage.getItem(closeKey) === null;
+      request: async () => { afterCloseRequests++; return { revision: 7, snapshot }; },
+      beforeAdopt: async () => {}, changed: () => {} });
+    const savedBackup = JSON.stringify({ epoch: closeGrant.epoch, legacy: saved.constellations });
+    localStorage.setItem(closeBackup, savedBackup);
+    const retired = relogin();
+    retired.clear();
+    retired.storage.setItem(closeKey, JSON.stringify(snapshot));
+    await retired.sync();
+    const closeBytes = localStorage.getItem(closeKey) === JSON.stringify(legacyRecord);
+    const closeBackupBytes = localStorage.getItem(closeBackup) === savedBackup;
     const signedIn = relogin();
-    await signedIn.sync();
     const stagedProgress = signedIn.readStars();
     signedIn.clearStars(['owed-card']);
     const appliedProgress = signedIn.readStars();
     const closeBackupConsumed = localStorage.getItem(closeBackup) === null;
+
+    const mixedGrant = { ...oldGrant, profile: 'synthetic-mixed' };
+    const mixedKey = key(mixedGrant.profile);
+    const mixedBackup = starBackupKey(mixedKey);
+    const sample = { epoch: mixedGrant.epoch, legacy: saved.constellations,
+      confirmed: { consumed: { at: 1, legacy: true }, owed: { at: 2, legacy: true } },
+      pending: { 'old-1': true, 'old-2': true } };
+    // An r8 tab may have archived its progress without a current account record.
+    localStorage.setItem(mixedBackup, JSON.stringify(sample));
+    const aTab = createAccountSync({ key: mixedKey, grant: mixedGrant });
+    aTab.clear();
+    let beginPull;
+    let resumeMixed;
+    const began = new Promise(resolve => { beginPull = resolve; });
+    const paused = new Promise(resolve => { resumeMixed = resolve; });
+    const bTab = createAccountSync({ key: mixedKey, grant: mixedGrant, changed: () => {}, beforeAdopt: async () => {},
+      async request() { beginPull(); await paused; return { revision: 1, snapshot }; } });
+    bTab.storage.setItem(mixedKey, JSON.stringify(snapshot), { starRoundId: 'b-new' });
+    await began;
+    const pendingWrite = bTab.sync();
+    bTab.clearStars(['consumed']);
+    const mixedDuring = bTab.readStars();
+    const mixedStripped = localStorage.getItem(mixedBackup) === null;
+    resumeMixed();
+    await pendingWrite;
+    const mixedAfter = bTab.readStars();
+    localStorage.removeItem(mixedKey);
+    localStorage.setItem(mixedBackup, JSON.stringify(sample));
+    bTab.clearStars(['consumed']);
+    const partialBackup = JSON.parse(localStorage.getItem(mixedBackup));
+
+    localStorage.setItem(mixedKey, JSON.stringify({ epoch: mixedGrant.epoch, local: JSON.stringify(snapshot),
+      starConfirmed: { owed: { at: 3, legacy: false } } }));
+    const mixedPriority = bTab.readStars().confirmed.owed;
+    localStorage.setItem(mixedBackup, JSON.stringify({ ...sample, epoch: mixedGrant.epoch + 1 }));
+    const higherBackup = localStorage.getItem(mixedBackup);
+    bTab.clearStars(['owed']);
+    const higherUntouched = localStorage.getItem(mixedBackup) === higherBackup;
     const startupKey = key('synthetic-startup');
     const startupGrant = { ...oldGrant, profile: 'synthetic-startup' };
     const startupBackup = starBackupKey(startupKey);
@@ -211,7 +247,8 @@ try {
       beforeRepair, recovered, local, snapshot, calls, notices, adopt, rendered, newEpoch: newAlbum.epoch,
       discardedSeed: newAlbum.seed !== previousSeed, oldClosePreservesNew, epochCleared, oldClosed, newOpen,
       reloginPreserved, unversionedCleared, unversionedRevokeCleared, siblingUntouched,
-      archivedOnClose, accountReleased, stagedProgress, appliedProgress, closeBackupConsumed, retainedWhenBackupFailed,
+      closeBytes, closeBackupBytes, afterCloseRequests, stagedProgress, appliedProgress, closeBackupConsumed,
+      mixedDuring, mixedAfter, mixedStripped, partialBackup, mixedPriority, higherUntouched,
       archived, keptPending, pending, backupConsumed, staysConsumed, revokedBackup, cleanup, rebased,
       firstRequestBackup, backupFailure, heldCalls, started,
     };
@@ -226,12 +263,18 @@ try {
   assert.equal(outcome.newEpoch, 4);
   for (const field of ['discardedSeed', 'oldClosePreservesNew', 'epochCleared', 'oldClosed', 'newOpen',
     'reloginPreserved', 'unversionedCleared', 'unversionedRevokeCleared', 'siblingUntouched',
-    'accountReleased', 'closeBackupConsumed', 'retainedWhenBackupFailed']) assert.equal(outcome[field], true, field);
-  assert.deepEqual(outcome.archivedOnClose, { ...outcome.archived, epoch: 3,
-    confirmed: { 'owed-card': { at: 1796551200000, legacy: false } }, pending: { 'waiting-card': true } });
+    'closeBytes', 'closeBackupBytes', 'closeBackupConsumed', 'mixedStripped', 'higherUntouched']) assert.equal(outcome[field], true, field);
+  assert.equal(outcome.afterCloseRequests, 0);
   assert.deepEqual(outcome.stagedProgress, { legacy: outcome.archived.legacy,
-    confirmed: outcome.archivedOnClose.confirmed, pending: outcome.archivedOnClose.pending });
+    confirmed: { 'owed-card': { at: 1796551200000, legacy: false } }, pending: { 'waiting-card': true } });
   assert.deepEqual(outcome.appliedProgress, { ...outcome.stagedProgress, confirmed: {} });
+  const keptMixed = { legacy: outcome.archived.legacy, confirmed: { owed: { at: 2, legacy: true } },
+    pending: { 'old-1': true, 'old-2': true, 'b-new': true } };
+  assert.deepEqual(outcome.mixedDuring, keptMixed);
+  assert.deepEqual(outcome.mixedAfter, keptMixed);
+  assert.deepEqual(outcome.partialBackup, { epoch: 3, legacy: keptMixed.legacy, confirmed: keptMixed.confirmed,
+    pending: { 'old-1': true, 'old-2': true } });
+  assert.deepEqual(outcome.mixedPriority, { at: 3, legacy: false });
   assert.deepEqual(Object.keys(outcome.archived).sort(), ['epoch', 'legacy']);
   assert.equal(outcome.archived.epoch, 4);
   assert.deepEqual(outcome.keptPending, [outcome.pending]);
@@ -248,7 +291,8 @@ try {
   console.log(engine + ': new epoch hides old cards and seed, epoch change and revocation remove the copy, other profile untouched');
   console.log(engine + ': a rebased PUT cannot confirm stars from its stale cached score while the authoritative GET is pending');
   console.log(engine + ': sync locks in a durable same-epoch backup before any network request; denied storage stops the request');
-  console.log(engine + ': account close archives legacy cards and unapplied star state, and same-epoch sign-in consumes the backup once');
+  console.log(engine + ': ordinary close leaves account and backup byte-identical and stops writes; relogin consumes the backup once');
+  console.log(engine + ': two adapters retained unconsumed confirmed and pending entries across a blocked sync, with account priority and higher epochs protected');
 } finally {
   await browser?.close();
   server.closeAllConnections();

@@ -1,0 +1,106 @@
+(node:51230) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+webkit iPad Mini portrait { width: 768, height: 1024 }
+v22 family controller and caches: {"controller":"http://127.0.0.1:61360/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61360/","star-garden-private-shell:46afadbb87240367e20f67ad77614640e6d110e7c213a36ad2cfb6a00bbf1fe9"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:61360/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61360/","star-garden-private-shell:46afadbb87240367e20f67ad77614640e6d110e7c213a36ad2cfb6a00bbf1fe9"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+controller and candidate cache observed 1796619725764 {"controller":"http://127.0.0.1:61360/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61360/","star-garden-private-shell:b76cb3f764934a21083467cf21835de988edfd466270820373f19e5f0c534282"]}
+one ordinary refresh plus worker handoff: [
+  '/play/#sudoku',
+  '/play/?shell=b76cb3f764934a21083467cf21835de988edfd466270820373f19e5f0c534282#sudoku',
+  '/play/#sudoku'
+]
+candidate family controller and caches: {"controller":"http://127.0.0.1:61360/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:61360/","star-garden-private-shell:b76cb3f764934a21083467cf21835de988edfd466270820373f19e5f0c534282"]}
+candidate Orion uses public SHA-256 after one normal reload; v22 grant and operational save preserved
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+... Skipped lines
+
+  {
+    award: 0,
+    hints: 0,
+    id: 'lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3',
+    marks: [
+...
+      4,
+-     8,
+      0,
+      0,
+      0,
+      0,
+      0,
+...
+      0,
++     0
+    ],
+    undo: [
+      {
+        index: 1,
+        marks: 0,
+...
+      },
+-     {
+-       index: 3,
+-       marks: 0,
+-       value: 0
+-     }
+    ],
+    unlocked: [],
+    values: [
+      1,
+      0,
+
+    at file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/family-star-cards-ipad-browser.mjs:1009:12 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: {
+    id: 'lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3',
+    values: [
+      1, 0, 0, 0, 0, 4,
+      1, 2, 0, 0, 0, 3,
+      4, 3, 2, 1
+    ],
+    marks: [
+      0, 2, 4, 0, 0, 0,
+      0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0
+    ],
+    hints: 0,
+    undo: [
+      { index: 1, value: 0, marks: 0 },
+      { index: 2, value: 0, marks: 0 }
+    ],
+    award: 0,
+    unlocked: []
+  },
+  expected: {
+    id: 'lib-warmup-d85e2289b155c51c43966036e43f954236506fc9549430f751da70ad31f936d3',
+    values: [
+      1, 0, 0, 0, 0, 4,
+      1, 2, 0, 0, 0, 3,
+      4, 3, 2, 1
+    ],
+    marks: [
+      0, 2, 4, 8, 0, 0,
+      0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0
+    ],
+    hints: 0,
+    undo: [
+      { index: 1, value: 0, marks: 0 },
+      { index: 2, value: 0, marks: 0 },
+      { index: 3, value: 0, marks: 0 }
+    ],
+    award: 0,
+    unlocked: []
+  },
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.1

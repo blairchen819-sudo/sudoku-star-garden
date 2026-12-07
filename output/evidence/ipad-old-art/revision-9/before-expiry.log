@@ -1,0 +1,35 @@
+(node:49627) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+all 43 shared star modules, stylesheet, images and references match the public bytes
+webkit iPad Mini portrait { width: 768, height: 1024 }
+v22 family controller and caches: {"controller":"http://127.0.0.1:60827/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:60827/","star-garden-private-shell:324ccebc1c11dd6039db12dbe06c787c5f8778e0a47599ff697d859cdcf084bb"]}
+v22 root controller and caches: {"controller":"http://127.0.0.1:60827/games-common.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:60827/","star-garden-private-shell:324ccebc1c11dd6039db12dbe06c787c5f8778e0a47599ff697d859cdcf084bb"]}
+v22 Orion hashes family=5029484fd792df4ad403192b07eb25ff2ef466edaaa8ff2f8d3c34e980f9a421 public=27ee4bfeb8b2bb4ca417a8bc077e58486b6a687dd9b2fd4e89f2c7e79eb7fa5e
+controller and candidate cache observed 1796619646982 {"controller":"http://127.0.0.1:60827/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:60827/","star-garden-private-shell:e6fb522c1f827cfad0d39a27a35d438218b8649423674b3862eef2bc04bbbc79"]}
+one ordinary refresh plus worker handoff: [
+  '/play/#sudoku',
+  '/play/?shell=e6fb522c1f827cfad0d39a27a35d438218b8649423674b3862eef2bc04bbbc79#sudoku',
+  '/play/#sudoku'
+]
+candidate family controller and caches: {"controller":"http://127.0.0.1:60827/play/offline-worker.js","caches":["star-garden-offline-v18-egg-insect:http://127.0.0.1:60827/","star-garden-private-shell:e6fb522c1f827cfad0d39a27a35d438218b8649423674b3862eef2bc04bbbc79"]}
+candidate Orion uses public SHA-256 after one normal reload; v22 grant and operational save preserved
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: ordinary expiry must leave the whole offline account record byte-identical
++ actual - expected
+
++ null
+- '{"epo [large synthetic snapshot omitted]
+
+    at file:///Users/ericmr/orca/workspaces/sudoku-star-garden/Star-Sudoku-Constellation-Cards-iPad-1206/scripts/family-star-cards-ipad-browser.mjs:977:12 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: null,
+  expected [large synthetic snapshot omitted]
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.1

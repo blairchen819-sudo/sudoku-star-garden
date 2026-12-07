@@ -2,6 +2,31 @@
 
 W2-261206-19B4E082。比对基线 `28c1b5b575f2dac72b63bb46fb7cde520e1b2934`，即 Sites v20 和协调者确认的 family Edge v10。所有浏览器请求限于合成环境的 127.0.0.1 回环入口。分支 `feat/edu-star-cards-ipad-1206` 只在本工作树提交。
 
+## 修订 9 · 普通到期保留整档与按条目消费待抽
+
+在 `e96332cafa314034a3e89a8f94479abc7ba37715` 上修复复验指出的两个问题。WebKit 与 Chromium 家庭夹具均为无头 iPad Mini 竖屏 768 × 1024，使用回环入口和合成档案。
+
+### P1 · 到期重登完整续接
+
+- 普通 24 小时到期、401 或非撤权 403 停止旧适配器，账户缓存及其 `local`、`draft`、`pending`、`openings` 和星卡元数据逐字节保留。旧适配器迟到的响应不能推进同步。状态文案提示本机进度已保留，重登后继续同步。首条就绪 GET 注入 401 后，仍保留原档和备份，重登同 epoch 后读到 12 张旧卡、原种子及设备观察记录 `egg-obs-07`。 [首条 401 WebKit](revision-9/initial401-webkit.log) · [首条 401 Chromium](revision-9/initial401-chromium.log)
+- 迁移后的驻留页让 SQLite 接受第一处笔记的 PUT，丢弃其回执，断网记录第二处笔记，再模拟 24 小时到期并触发 focus。两引擎均验证重登前原始缓存未变，重登后两处笔记均在本机及 SQLite，旧册 12 张、猎户座重复数 3、原种子、星卡账本与设备观察记忆全部保留。第一笔操作 ID 一次入库、一次幂等重试，待送队列排空，奖励账本保持原样。额外复现发现，重复回执后直接用过期修订提交后续草稿会导致服务端拒绝该草稿。候选先确认权威修订和快照正是冻结 PUT 的结果，然后续送后续草稿。存在其他权威更新时沿用原冲突规则。 [修前删档](revision-9/before-expiry.log) · [修前连续草稿](revision-9/before-duplicate-webkit.log) · [WebKit](revision-9/expiry-webkit.log) · [Chromium](revision-9/expiry-chromium.log)
+- 到期后拿到更高 epoch 时，旧队列没有 PUT 请求，权威档不包含旧笔记或观察记忆，旧账本和备份已清理。可信 JSON 403 `session_revoked`、家长升代和删档仍关闭双标签，清除共享账户记录及同或更低 epoch 副本。 [升代重登 WebKit](revision-9/epoch-relogin-webkit.log) · [升代重登 Chromium](revision-9/epoch-relogin-chromium.log) · [可信 403 WebKit](revision-9/revoked-webkit.log) · [可信 403 Chromium](revision-9/revoked-chromium.log) · [家长升代 WebKit](revision-9/epoch-webkit.log) · [家长升代 Chromium](revision-9/epoch-chromium.log) · [删档 WebKit](revision-9/deleted-webkit.log) · [删档 Chromium](revision-9/deleted-chromium.log)
+
+### P2 · 双适配器部分消费
+
+同 epoch 的 `confirmed` 和 `pending` 分别按 ID 取并集，账户记录对同 ID 优先。消费时先把剩余条目落到账户记录，再从读取的同一份备份移除已写回或已消费的内容。账户记录还未建立时只从备份移除指定 ID，并保留剩余条目和旧收藏。旧适配器无法消费高 epoch 副本。
+
+复现让两个适配器共享一份历史备份，内有两条已确认和两条旧待抽。A 普通退出，B 暂停首笔权威请求，写入自己的待抽，再消费一条确认。请求完成前后均读回另一条确认、两条旧待抽和 B 的新待抽。额外探针检查账户同 ID 优先、空账户下部分消费、较高 epoch 备份保留及停止的适配器不能改档。 [修前两条旧待抽丢失](revision-9/before-mixed.log) · [WebKit](revision-9/account-webkit.log) · [Chromium](revision-9/account-chromium.log)
+
+### 回归及差分
+
+- v20、v21 和 v22 的门闩普通刷新与离线草稿各在双引擎通过。真实 SQLite 保留红绿灯训练与路线、两日送蛋及离线笔记，客户端保留原 12 张收藏和设备观察记录。较高修订的 409 交接也通过。 [v20 直达 WebKit](revision-9/v20-direct-webkit.log) · [v20 离线 Chromium](revision-9/v20-offline-chromium.log) · [v21 离线 WebKit](revision-9/v21-offline-webkit.log) · [v22 离线 Chromium](revision-9/v22-offline-chromium.log) · [冲突 WebKit](revision-9/conflict-webkit.log) · [冲突 Chromium](revision-9/conflict-chromium.log)
+- 私有 API 26 项逐项与 v22 一致，普通重登和 `403 null` 双标签复验通过。全量 `npm test` 219 项，212 通过、7 跳过、0 失败。v22 基线 218 项逐项相同，新增的门闩单测通过。 [API WebKit](revision-9/api-webkit.log) · [API Chromium](revision-9/api-chromium.log) · [重登 WebKit](revision-9/relogin-webkit.log) · [重登 Chromium](revision-9/relogin-chromium.log) · [403 null WebKit](revision-9/null-webkit.log) · [403 null Chromium](revision-9/null-chromium.log) · [TAP 对照](revision-9/npm-v22-comparison.log)
+- 红绿灯和送蛋跨日浏览器回归双引擎通过。首批并行运行时，WebKit 红绿灯在家长暂停后的按钮等待超时，送蛋将合成会话检查的 401 计为控制台错误。用同一候选和同一夹具分别复跑通过。送蛋 Chromium 沿用修订 8 的本机适配夹具。 [红绿灯首轮及 Chromium](revision-9/insect-browser-initial.log) · [红绿灯 WebKit 复跑](revision-9/insect-webkit.log) · [送蛋 WebKit 首轮](revision-9/egg-webkit-initial.log) · [送蛋 WebKit 复跑](revision-9/egg-webkit.log) · [送蛋 Chromium](revision-9/egg-chromium.log)
+- 本轮 Sites 只改家庭账户同步、会话文案和家庭 Worker 的 104 项清单。公开根游戏制品零变化。Edge 仍是相对 v22 的 37 个实际加载模块中仅有之前批准的 `family/index.ts` 及生成的 `public-game.js` 两项差异。本轮无新增 Edge 差分，`deno check` 通过，Supabase 迁移零变化。 [保护面](revision-9/protected-paths.log) · [Edge](revision-9/edge.log) · [模块哈希](revision-9/edge-diff.tsv) · [清单](revision-9/manifest.log)
+
+**风险**。尚未接管的旧 v20/v21/v22 驻留页若在到期后先触发 focus，旧壳会在本机先删缓存。实体 iPadOS 主屏生命周期仍待实机验证。
+
 ## 修订 8 · 会话到期及旧草稿补齐
 
 在 `9823e82661d86c7ce7aee5726e67fa60e17065ca` 上修复独立复验的 P1 和 P2。保留修订 1–7 的提交及证据。复验仅用 127.0.0.1、合成账号和数据、无头 WebKit 与 Chromium。家庭浏览器夹具使用 iPad Mini 竖屏 768 × 1024。
