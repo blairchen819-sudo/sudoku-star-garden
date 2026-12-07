@@ -158,6 +158,7 @@ export function mountTrayDetective(root, host) {
   let watchTimer = 0;
   let tickTimer = 0;
   let quotaKey = '';
+  const statusKey = status => `${status.remaining}|${status.paused}|${status.message}|${Boolean(status.resumable)}`;
   let phaseAt = -Infinity;
 
   const quota = () => host.quota?.() ?? { remaining: 1, paused: false, message: '' };
@@ -337,7 +338,7 @@ export function mountTrayDetective(root, host) {
       step.className = index < passed ? 'passed' : inGame && index === passed ? 'current' : '';
     });
     const status = quota();
-    quotaKey = `${status.remaining}|${status.paused}|${status.message}`;
+    quotaKey = statusKey(status);
     quotaEl.textContent = status.paused ? '家长已暂停' : status.remaining && !status.message ? `今日还可开 ${status.remaining} 局`
       : status.exhausted ? '今天的局已开完' : '暂时不能开新局';
     owl.dataset.cheer = String(Boolean(view.cheer));
@@ -451,7 +452,7 @@ export function mountTrayDetective(root, host) {
     refresh() {
       if (disposed) return;
       const status = quota();
-      if (`${status.remaining}|${status.paused}|${status.message}` !== quotaKey) render();
+      if (statusKey(status) !== quotaKey) render();
     },
     dispose,
   };

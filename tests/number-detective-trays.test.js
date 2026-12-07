@@ -5,6 +5,7 @@ import {
   TRAY_LEVELS, TRAY_MAX_POINTS, TRAY_MIN_ATTEMPT_MS, createTrayDetective, expiredTrayAttempts, isTrayPlan, planDetective,
   planTrays, recomputeTrays, trayLayout, trayPuzzle, validTraySnapshot,
 } from '../dist/number-detective.js';
+import { trayCreditable } from '../dist/lobby-host.js';
 
 const at = Date.parse('2026-12-07T04:00:00.000Z');
 
@@ -161,6 +162,13 @@ test('a reload while looking resumes covered, and ending early keeps the open co
   assert.equal(recomputeTrays(expiredTrayAttempts(round)).points, 1);
   assert.deepEqual(expiredTrayAttempts({ plan: round.plan, snapshot: { ...tampered } }), []);
   assert.deepEqual(expiredTrayAttempts({ plan: { ...plan, attempts: reveal.attempts }, snapshot: null }), reveal.attempts);
+
+  // The family server would refuse these points, so the host ends such rounds at 0.
+  const deadline = at + 86_400_000;
+  assert.equal(trayCreditable({ deadline }, deadline + 7 * 86_400_000, true), true);
+  assert.equal(trayCreditable({ deadline }, deadline + 8 * 86_400_000, true), false);
+  assert.equal(trayCreditable({ deadline, imported_play: true }, deadline, true), false);
+  assert.equal(trayCreditable({ deadline, imported_play: true }, deadline + 9 * 86_400_000, false), true, 'the public save keeps them');
 });
 
 test('normal play opens at most three rounds a Beijing day, shared with observation and parent limits', () => {

@@ -29,15 +29,21 @@ const saveError = '存档暂时无法保存，请稍后再试。';
 
 const expiredTray = (row, at) => row.game === 'number-detective' && row.mode !== 'observation' && isTrayPlan(row.plan) &&
   !row.end_reason && Number.isFinite(row.deadline) && at >= row.deadline;
+// The family server refuses points for imported rounds and for rounds settled
+// eight days after their deadline; such a round ends at 0 points instead, so
+// the save is not refused again on every retry. One hour covers clock skew.
+const TRAY_SETTLE_WINDOW_MS = 8 * 86_400_000 - 3_600_000;
+export const trayCreditable = (row, at, family) => !family ||
+  (!row.imported_play && !(Number.isFinite(row.deadline) && at >= row.deadline + TRAY_SETTLE_WINDOW_MS));
 
 // Expired tray rounds are settled from any page, so their points reach the
 // monthly ledger while the family server still accepts them.
-function settleExpiredTrays(family, at, excludeRoundId = null) {
+function settleExpiredTrays(family, at, excludeRoundId = null, online = false) {
   for (const row of family.protection.rounds) {
     if (!expiredTray(row, at) || row.round_id === excludeRoundId) continue;
     row.plan.attempts = expiredTrayAttempts(row);
     delete row.snapshot;
-    const { points } = recomputeTrays(row.plan.attempts);
+    const points = trayCreditable(row, at, online) ? recomputeTrays(row.plan.attempts).points : 0;
     row.end_reason = 'timeout';
     row.summary = { points };
     const settledAt = Math.min(at, row.deadline - 1);
@@ -155,7 +161,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     void update((target, time) => {
       const excludeRoundId = current?.id ?? resumableOnRoute;
       settleExpiredInsect(target, time, { excludeRoundId });
-      settleExpiredTrays(target, time, excludeRoundId);
+      settleExpiredTrays(target, time, excludeRoundId, Boolean(privateGame));
       return null;
     }).finally(() => {
       settlingExpired = false;
@@ -536,7 +542,8 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         const trays = isTrayPlan(round.plan);
         const verifiedPassed = round.game === 'insect-light' && round.mode !== 'observation' && reason === 'parent_pause'
           ? recomputeInsectLevels(round.plan?.levels).passed
-          : trays && TRAY_SETTLED_REASONS.has(reason) ? recomputeTrays(round.plan.attempts).points : 0;
+          : trays && TRAY_SETTLED_REASONS.has(reason) && trayCreditable(round, at, Boolean(privateGame))
+            ? recomputeTrays(round.plan.attempts).points : 0;
         const session = createSession(round.game, round.plan, {
           roundId: round.round_id, now,
           onEvent: event => { if (!round.imported_play && privateGame?.canResume(round.round_id)) active.pending.push(event); },
@@ -681,7 +688,8 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
         const round = active.writing;
         if (!round) return;
         notice.textContent = '';
-        const points = TRAY_SETTLED_REASONS.has(summary.end_reason) ? summary.points ?? 0 : 0;
+        const points = TRAY_SETTLED_REASONS.has(summary.end_reason) && trayCreditable(round, active.at, Boolean(privateGame))
+          ? summary.points ?? 0 : 0;
         const settledAt = summary.end_reason === 'timeout' && Number.isFinite(round.deadline)
           ? Math.min(active.at, round.deadline - 1) : active.at;
         if (points) recordCompletion(active.family.rewards, active.id, points, settledAt, 'number-detective');

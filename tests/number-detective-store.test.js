@@ -267,4 +267,22 @@ test('tray settlements: once, from the attempts, past midnight, paused, timed ou
   advance(DETECTIVE_ROUND_MS - 3_000);
   recordCompletion(early.rewards, 'nd-early-timeout', 2, earlyStart + DETECTIVE_ROUND_MS - 1, game);
   assert.equal(store.accountWrite(dev1, { operation_id: 'nd-early-timeout', revision: earlyBase.revision, snapshot: early }).duplicate, false);
+
+  // Past the eight-day window the points are refused, but the round can still end at 0 points.
+  const staleStart = clock();
+  start(store, dev1, 'nd-stale');
+  const staleBase = store.accountRead(dev1);
+  const staleMid = structuredClone(staleBase.snapshot);
+  staleMid.protection.rounds.push(trayRow('nd-stale', attempts(2)));
+  const staleSaved = store.accountWrite(dev1, { operation_id: 'nd-stale-mid', revision: staleBase.revision, snapshot: staleMid });
+  advance(DETECTIVE_ROUND_MS + 9 * dayMs);
+  const stale = points => {
+    const snap = structuredClone(staleMid);
+    Object.assign(snap.protection.rounds.at(-1), { end_reason: 'timeout', summary: { points } });
+    if (points) recordCompletion(snap.rewards, 'nd-stale', points, staleStart + DETECTIVE_ROUND_MS - 1, game);
+    return snap;
+  };
+  assert.throws(() => store.accountWrite(dev1, { operation_id: 'nd-stale-late', revision: staleSaved.revision, snapshot: stale(4) }),
+    { status: 409, message: 'settlement_expired' });
+  assert.equal(store.accountWrite(dev1, { operation_id: 'nd-stale-zero', revision: staleSaved.revision, snapshot: stale(0) }).duplicate, false);
 });
