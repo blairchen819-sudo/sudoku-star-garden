@@ -188,3 +188,11 @@ CREATE TABLE IF NOT EXISTS quota_resets (
   PRIMARY KEY (profile_id, reset_id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS quota_resets_day ON quota_resets(profile_id, game, day);
+
+CREATE TABLE IF NOT EXISTS play_credit_rebases (
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  revision_after INTEGER NOT NULL,
+  revision_before INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, revision_after)
+) STRICT;
+

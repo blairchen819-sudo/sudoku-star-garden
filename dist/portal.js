@@ -518,7 +518,7 @@ function showLimits(snapshot) {
       const key = `reset:${profile.id}:${game}`;
       const open = unconfirmed.get(key);
       const reset_id = open?.day === day ? open.id : localId();
-      const egg = game === 'egg-delivery' ? '送蛋每日挑战每天只结算一次，不会重开；' : '';
+      const egg = game === 'egg-delivery' ? '送蛋可再开一局，今天已发过的奖不会再发；' : '';
       confirmInline(form, `把${profileLabel()}的「${GAME_NAMES[game]}」${day} 的次数恢复到每日 ${state.daily_limit} 次？` +
         `${egg}积分、成绩、已发奖励和暂停设置不变。`, '确认重置', { key, id: reset_id, day }, async () => {
         let updated;

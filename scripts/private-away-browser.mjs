@@ -5,6 +5,7 @@ import { privateApi } from '../private/client.js';
 import { privateServer } from '../private/server.js';
 import { openPostgresStore, openStore } from '../private/store.js';
 import { solutions } from '../dist/dino.js';
+import { countBoth, endRound, lookAndPick, waitDetective } from './detective-driver.mjs';
 
 const databaseUrl = process.env.PRIVATE_TEST_PG_URL;
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -60,7 +61,6 @@ async function verify(engine) {
   const dbRounds = () => store.sql.all('SELECT * FROM rounds WHERE profile_id = ?', profile);
   const query = () => parent(path + '/events?from=2026-12-05&to=2026-12-06&limit=200');
   const games = new Map();
-  const start = () => page.locator('#new-game-options button').click();
   async function record(game, type, { presented = true } = {}) {
     await page.waitForFunction(({ game, type }) => {
       const save = JSON.parse(localStorage.getItem(syntheticGame.savePrefix + 'sudoku-star-garden-v6'));
@@ -177,11 +177,8 @@ async function verify(engine) {
     await lobby();
 
     await open('number-detective');
-    await start();
-    await play().locator('h3').waitFor();
     const detective = () => save().then(value => value.protection.rounds.findLast(row => row.game === 'number-detective'));
-    const answer = async index => play().getByRole('button', { name: String((await detective()).plan.questions[index].answer), exact: true }).click();
-    await answer(0);
+    await lookAndPick(page);
     await record('number-detective', 'answer');
     await status().getByText(/\d+ 条事件待送/).waitFor();
     assert.deepEqual((await dbRounds()), []);
@@ -195,15 +192,16 @@ async function verify(engine) {
     await page.locator('#new-game-notice').getByText('已继续上一局。', { exact: true }).waitFor();
     assert.deepEqual(await detective().then(({ resume_owner, ...row }) => row), (({ resume_owner, ...row }) => row)(snapshot));
     assert.deepEqual(await pending(), before);
-    await answer(1);
+    await waitDetective(page, 'offer');
+    await countBoth(page, snapshot.snapshot.current.counts);
     await page.waitForFunction(id => Object.keys(localStorage).some(key => key.startsWith('private-synthetic-v1:') &&
       JSON.parse(localStorage.getItem(key)).event.round_id === id &&
-      JSON.parse(localStorage.getItem(key)).event.presentation_order === 2 &&
+      JSON.parse(localStorage.getItem(key)).event.details?.kind === 'tray_count' &&
       JSON.parse(localStorage.getItem(key)).event.event_type === 'answer'), games.get('number-detective').id);
     const queued = await pending();
-    await button('结束本局').click();
-    await page.locator('#new-game-quota').getByText('请联网后开新局。').waitFor();
-    assert.ok(await page.locator('#new-game-options button').isDisabled());
+    await endRound(page);
+    await page.locator('.detective-detail').getByText(/请联网后开新局。/).waitFor();
+    assert.equal(await page.locator('.detective-shell').getByRole('button', { name: '再玩一局' }).count(), 0);
 
     if (databaseUrl) {
       await listen(port);
@@ -297,11 +295,8 @@ async function verify(engine) {
     await page.clock.fastForward(dayOffset);
     await offline();
     await open('number-detective');
-    await start();
-    await play().locator('h3').waitFor();
-    await page.clock.fastForward(60_000);
+    await lookAndPick(page, { advance: ms => page.clock.fastForward(ms), lookFor: 60_000 });
     dayOffset += 60_000;
-    await answer(0);
     await record('number-detective', 'answer');
     const late = (await pending()).find(event => event.event_type === 'answer');
     assert.ok(late);
@@ -323,9 +318,7 @@ async function verify(engine) {
     dayOffset += day;
     await page.clock.fastForward(day);
     await open("number-detective");
-    await start();
-    await play().locator("h3").waitFor();
-    await answer(0);
+    await lookAndPick(page);
     await record("number-detective", "answer");
     const newRoundId = "ui-" + (await detective()).round_id.replaceAll(":", "-");
     assert.notEqual(newRoundId, late.round_id);

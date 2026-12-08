@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const live = process.argv[2] ?? 'c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2';
+const live = process.argv[2] ?? '4e60a05d6166f9d0bfd046b9660dd67dc3da1444';
 const root = resolve(import.meta.dirname, '..');
 const scratch = mkdtempSync(join(tmpdir(), 'parent-rollback-'));
 const database = join(scratch, 'family.db');

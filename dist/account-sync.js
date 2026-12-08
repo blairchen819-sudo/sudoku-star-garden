@@ -128,12 +128,13 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
     await beforeAdopt(remote.snapshot);
     if (stopped) return;
     const current = read();
+    if (!failure && remote.revision < current.revision) return;
     if (equivalent && (current.draft || current.openings?.length)) {
       // Edits made during the request still need to be sent.
       put({ ...current, revision: remote.revision, pending: null, base: remote.snapshot });
       return;
     }
-    if (!failure && !equivalent && (hasUpdates(current) || remote.revision < current.revision)) return;
+    if (!failure && !equivalent && hasUpdates(current)) return;
     const local = mergeDeviceLocal(remote.snapshot, current.local, Boolean(grant.collect));
     // Use the same projection for the baseline and for subsequent writes.
     put({ ...empty, revision: remote.revision, local, projection: JSON.stringify(projectSave(local)), base: remote.snapshot });
@@ -167,20 +168,30 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
         put(record);
       }
       try {
-        const { revision, duplicate, credits } = await request('/game/play-state', 'PUT', record.pending);
+        const { revision, credits } = await request('/game/play-state', 'PUT', record.pending);
         if (stopped) return;
-        const rebased = revision !== record.pending.revision + 1 || (duplicate && revision > record.pending.revision);
         const latest = read();
-        if (rebased) {
-          // After a credit-only rebase the server holds this save plus parent credits:
-          // queued saves continue from that revision, and the final re-read brings the credits in.
-          put({ ...latest, pending: null, ...(credits ? { revision } : {}) });
-          if (!hasUpdates(read())) {
+        // A receipt one past the frozen revision means this operation itself
+        // committed on that revision, even when it is a replay after a lost response.
+        if (revision === record.pending.revision + 1) {
+          put({ ...latest, revision, pending: null, base: record.pending.snapshot });
+          if (credits) {
             const remote = await request('/game/play-state');
-            if (!stopped && !hasUpdates(read())) await adopt(remote, undefined, true);
+            if (!stopped && (!hasUpdates(read()) ||
+                equalJson(comparable(record.pending.snapshot), comparable(remote.snapshot)))) {
+              await adopt(remote, undefined, true);
+            }
           }
         } else {
-          put({ ...latest, revision, pending: null, base: record.pending.snapshot });
+          // Rebased onto another device's save. Parent-credit rebases report `credits`
+          // so queued drafts can continue from that revision on both old and new tabs;
+          // other rebases keep the stale revision so the server still guards newer edits.
+          put({ ...latest, pending: null, ...(credits ? { revision } : {}) });
+          const remote = await request('/game/play-state');
+          if (stopped) return;
+          if (!hasUpdates(read()) || equalJson(comparable(record.pending.snapshot), comparable(remote.snapshot))) {
+            await adopt(remote, undefined, true);
+          }
         }
       } catch (error) {
         if (![400, 409, 413].includes(error.status)) throw error;

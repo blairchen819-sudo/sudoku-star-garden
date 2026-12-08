@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { endRound, lookAndPick, openObservation, playRound, pressDetective, waitDetective } from './detective-driver.mjs';
 
 const require = createRequire(import.meta.url);
 const { webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -127,9 +128,9 @@ try {
   await back();
   assert.equal((await load()).protection.rounds.filter(row => row.game === 'insect-light').length, 0);
   await open('number-detective');
-  await byId('new-game-mode').selectOption('practice');
-  await start.click();
-  await page.getByRole('button', { name: '结束本局' }).click();
+  await pressDetective(page, '开始看线索', { touch: true });
+  await waitDetective(page, 'watch');
+  await endRound(page, { touch: true });
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).protection.rounds.some(row =>
     row.game === 'number-detective' && row.end_reason === 'manual_exit'), key);
   await back();
@@ -154,30 +155,24 @@ try {
   assert.match(await byId('new-game-quota').textContent(), /已由家长暂停/);
   await back();
   await open('number-detective');
-  await byId('new-game-mode').selectOption('observation');
   await page.clock.install();
-  await start.click();
+  await openObservation(page, '入门观察', { touch: true });
   await page.getByRole('button', { name: '结束本局' }).waitFor();
   await page.clock.fastForward(121_000);
   await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).protection.rounds.some(row =>
     row.game === 'number-detective' && row.end_reason === 'timeout'), key);
   await back();
   await open('number-detective');
-  await byId('new-game-mode').selectOption('practice');
-  await start.click();
-  const detectorPlay = byId('new-game-play');
-  await detectorPlay.locator('.edu-game').waitFor();
-  const plan = (await load()).protection.rounds.filter(row => row.game === 'number-detective').at(-1).plan;
-  for (const question of plan.questions) {
-    await detectorPlay.locator('.edu-controls button').first().click();
-  }
+  const advance = ms => page.clock.runFor(ms);
+  await lookAndPick(page, { advance, touch: true, pick: 'fewer' });
+  await playRound(page, { advance, touch: true });
   await page.waitForFunction(key => Object.values(JSON.parse(localStorage.getItem(key)).rewards.months)
-    .some(month => month.completions.some(entry => entry.source === 'number-detective' && entry.points === 10)), key);
+    .some(month => month.completions.some(entry => entry.source === 'number-detective' && entry.points === 20)), key);
   await page.goto(host + '#dino');
   await byId('dino-title').waitFor();
   assert.deepEqual(errors, []);
   assert.deepEqual(privateRequests, []);
-  console.log('WebKit 触摸 iPad：五入口、大厅往返、#dino、数独填数/撤销/笔记、凑十两档各完成 10 题及积分/抽卡/图鉴/配音、新局退出与超时、普通局统一积分、观察零分、刷新、PIN 限额拒绝、独立暂停、匿名无私库请求均通过。');
+  console.log('WebKit 触摸 iPad：五入口、大厅往返、#dino、数独填数/撤销/笔记、凑十两档各完成 10 题及积分/抽卡/图鉴/配音、新局退出与超时、数字小侦探十关托盘局（错选重试）20 分、观察零分、刷新、PIN 限额拒绝、独立暂停、匿名无私库请求均通过。');
 } catch (error) {
   if (errors.length) console.error(errors.join(
 ));

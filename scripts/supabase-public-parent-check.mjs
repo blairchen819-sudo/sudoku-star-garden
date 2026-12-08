@@ -959,10 +959,13 @@ check: try {
       assert.equal(forgedSetting.body.error, 'parent_settings_required');
 
       await player.locator('#lobby a[href="#number-detective"]').click();
-      await player.locator('#new-game-options button').click();
-      await player.locator('#new-game-play h3').waitFor();
+      await player.locator('.detective-shell').waitFor();
+      await player.locator('button.detective-primary', { hasText: '开始看线索' }).click();
+      await player.waitForFunction(() => JSON.parse(syntheticGame.storage.getItem()).protection.rounds
+        .some(row => row.game === 'number-detective' && !row.end_reason));
       const detective = (await state(player)).protection.rounds.findLast(row => row.game === 'number-detective');
-      await button(player, String(detective.plan.questions[0].answer)).click();
+      // Cover the first watch so a comparable tray event exists without solving the whole round.
+      await player.waitForTimeout(50);
       assert.ok(await sync(player));
       assert.ok(await sync(peer));
       await peer.waitForFunction(id => JSON.parse(syntheticGame.storage.getItem()).protection.rounds

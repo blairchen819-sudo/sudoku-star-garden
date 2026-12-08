@@ -4,6 +4,7 @@ import { roles, seedSynthetic } from '../private/seed.js';
 import { openStore } from '../private/store.js';
 import { routes } from '../private/routes.js';
 import { allowance, insectLevelRules, shanghaiDate } from '../dist/games-common.js';
+import { settleEggDaily, startEggLevel } from '../dist/egg-delivery.js';
 import { readFamily, remainingStarts, reserveStart, resetLocalStarts, serializeFamily } from '../dist/family.js';
 import { insectScoredToday, planInsect, settleExpiredInsect } from '../dist/insect-light.js';
 import { currentQuestion, dinoAction, dinoRoundDuration, startDino } from '../dist/dino.js';
@@ -227,6 +228,32 @@ test('reset today: limit 3 → 3 → 2, idempotent, keeps pause, points and othe
   assert.equal(tomorrow.games.sudoku.remaining.total, 3);
 });
 
+test('old family tab keeps queued offline points after a parent credit without advancing revision', async t => {
+  const env = await setup(t);
+  const { store, parent, profile, dev1, dev2 } = env;
+  store.playSettings(parent, profile.id, { gift_id: null, name: '贴纸', cost: 3 });
+  store.playCredit(parent, profile.id, { credit_id: 'credit-stale-unlock', points: 800 });
+  const offline = insectRound(env, dev2, 'stale-a', 4);
+  const pending = offline.snapshot;
+  const progress = monthlyProgress(pending.rewards, env.clock());
+  assert.equal(redeemGift(pending.rewards, redemptionOffer(progress, pending.rewards.gifts[0]), env.clock(), 'stale-redeem'), null);
+  store.playCredit(parent, profile.id, { credit_id: 'credit-stale-five', points: 5 });
+  const firstWrite = offline.write('stale-a');
+  assert.equal(firstWrite.credits, 1);
+  // Live v24 tabs clear pending but keep the stale base revision after a rebase.
+  const queued = structuredClone(pending);
+  queued.clockFloor += 1;
+  const again = store.accountWrite(dev2, {
+    operation_id: 'stale-b', revision: offline.base.revision, snapshot: queued,
+  });
+  assert.equal(again.duplicate, false);
+  assert.ok(again.credits >= 1);
+  const merged = store.accountRead(dev1);
+  assert.equal(monthlyProgress(merged.snapshot.rewards, env.clock()).earned, 809);
+  assert.equal(available(merged.snapshot, env.clock()), 809 - 3);
+  assert.equal(entries(merged.snapshot.rewards).filter(entry => entry.source === 'parent').length, 2);
+});
+
 test('reset keeps away slots already handed to a paired device counted', async t => {
   const env = await setup(t);
   const { store, parent, profile, dev1 } = env;
@@ -248,7 +275,7 @@ test('reset keeps away slots already handed to a paired device counted', async t
   assert.equal(left(), 0);
 });
 
-test('reset reopens the insect challenge without a second score; the egg challenge stays once a day', async t => {
+test('reset reopens the insect challenge without a second score; egg reopens after reset', async t => {
   const env = await setup(t);
   const { store, parent, profile, dev1 } = env;
   const day = shanghaiDate(env.clock());
@@ -275,9 +302,9 @@ test('reset reopens the insect challenge without a second score; the egg challen
   env.advance(1000);
   store.resetLimit(parent, profile.id, 'egg-delivery', { reset_id: 'reset-egg', day });
   egg = store.gameLimits(dev1).games['egg-delivery'].remaining;
-  assert.deepEqual([egg.total, egg.play, egg.observation], [3, 0, 1]);
-  assert.throws(() => store.start(dev1, { round_id: 'ui-egg-2', game: 'egg-delivery', mode: 'play' }),
-    { status: 409, message: 'daily_limit' });
+  assert.deepEqual([egg.total, egg.play, egg.observation], [3, 1, 1]);
+  store.start(dev1, { round_id: 'ui-egg-2', game: 'egg-delivery', mode: 'play' });
+  assert.equal(store.gameLimits(dev1).games['egg-delivery'].remaining.play, 0);
   store.start(dev1, { round_id: 'ui-egg-obs2', game: 'egg-delivery', mode: 'observation' });
 });
 
@@ -376,16 +403,49 @@ test('public device: reset restores starts today only, survives saving limits an
   assert.equal(remainingStarts(family, 'number-detective', at + 70), 2);
   family.protection.settings['number-detective'] = { dailyLimit: 4, paused: false };
   const reloaded = readFamily(serializeFamily(family), false);
-  assert.equal(remainingStarts(reloaded, 'number-detective', at + 80), 3);
+  assert.equal(remainingStarts(reloaded, 'number-detective', at + 80), 2); // DETECTIVE_PLAY_LIMIT 3 − 1 after reset
   assert.equal(remainingStarts(reloaded, 'sudoku', at + 80), 3);
   // Tomorrow the reset no longer applies and the day starts fresh.
-  assert.equal(remainingStarts(reloaded, 'number-detective', at + 86_400_000), 4);
+  assert.equal(remainingStarts(reloaded, 'number-detective', at + 86_400_000), 3); // capped by DETECTIVE_PLAY_LIMIT
 
   const rows = [{ game: 'egg-delivery', mode: 'practice', started_shanghai_date: '2026-12-07', started_at: at, end_reason: 'completed' }];
-  assert.equal(allowance(rows, { game: 'egg-delivery', mode: 'practice', date: '2026-12-07', resetAt: at + 1 }), 0);
+  assert.equal(allowance(rows, { game: 'egg-delivery', mode: 'practice', date: '2026-12-07', resetAt: at + 1 }), 1);
   assert.equal(allowance(rows, { game: 'egg-delivery', mode: 'observation', date: '2026-12-07', resetAt: at + 1 }), 1);
+  assert.equal(allowance(rows, { game: 'egg-delivery', mode: 'practice', date: '2026-12-07' }), 0);
   assert.equal(allowance(rows, { game: 'egg-delivery', mode: 'practice', date: '2026-12-07', resetAt: at + 1, paused: true }), 0);
   assert.equal(resetLocalStarts(family, 'chess', at, 'x'), '请选择游戏。');
+});
+
+
+test('public egg: reset reopens today and settleEggDaily keeps the first award', () => {
+  const at = start;
+  const family = readFamily(null, true);
+  const first = startEggLevel(family, at, { roundId: 'egg-a', length: 3 });
+  assert.ok(first.route);
+  family.egg.daily.bestPassed = 3;
+  family.egg.daily.passedLengths = [3];
+  family.egg.daily.cleared = [family.egg.daily.route.slice(0, 4)];
+  // Mirror a finished walk long enough to settle.
+  family.egg.daily.presented = family.egg.daily.presented.slice(0, 1);
+  family.egg.daily.phase = 'passed';
+  const awarded = settleEggDaily(family, at + 1000, 'manual_end');
+  assert.equal(awarded.points, 3);
+  assert.equal(monthlyProgress(family.rewards, at + 1000).earned, 3);
+  assert.equal(resetLocalStarts(family, 'egg-delivery', at + 2000, 'reset-egg'), null);
+  assert.equal(remainingStarts(family, 'egg-delivery', at + 2100, 'practice'), 1);
+  assert.equal(family.egg.daily, null);
+  const replay = startEggLevel(family, at + 2200, { roundId: 'egg-b', length: 3, replay: true });
+  assert.ok(replay.route);
+  family.egg.daily.bestPassed = 4;
+  family.egg.daily.passedLengths = [3, 4];
+  family.egg.daily.cleared = [family.egg.daily.route.slice(0, 4), family.egg.daily.route.slice(0, 5)];
+  family.egg.daily.presented = family.egg.daily.presented.slice(0, 2);
+  family.egg.daily.phase = 'passed';
+  const second = settleEggDaily(family, at + 3000, 'manual_end');
+  assert.equal(second.points, 0);
+  assert.equal(second.replay, true);
+  assert.equal(family.egg.last.roundId, 'egg-a');
+  assert.equal(monthlyProgress(family.rewards, at + 3000).earned, 3);
 });
 
 test('public device: dino reset clears today usage; insect replay after reset settles without points', () => {

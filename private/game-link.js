@@ -45,6 +45,15 @@ export function mapRendererEvent(event, { plan, item }) {
       opportunity: event.effective_opportunity, clicked: event.response == null ? undefined : event.response === 'tap',
       presentation_ms: event.presentation_ms, window_ms: event.response_window_ms, reaction_ms: event.reaction_ms };
     if (event.response) common.response = { action: event.response };
+  } else if (event.question_type === 'tray_compare' || event.question_type === 'tray_count') {
+    details = { kind: event.question_type, level: event.level, counts: event.counts, watch_ms: event.watch_ms,
+      selection: event.question_type === 'tray_compare' ? event.response ?? undefined : undefined,
+      guesses: event.guess, exact: event.exact };
+    if (event.question_type === 'tray_compare' && event.response != null) {
+      common.response = { action: 'select', selection: event.response };
+    } else if (event.guess) {
+      common.response = { action: 'enter', values: event.guess };
+    }
   } else {
     const kinds = { quantity: 'quantity_match', comparison: 'comparison', 'number-line': 'number_line' };
     details = { kind: kinds[event.question_type], min: event.range?.[0], max: event.range?.[1],
@@ -470,6 +479,10 @@ async function launch(status) {
     const { round_id, game, mode } = result;
     if (rounds.has(localId)) {
       const existing = rounds.get(localId);
+      if (existing.ended && !result.ended && grant.account && (!grant.collect || existing.collect === false)) {
+        existing.ended = false;
+        saveState(localId);
+      }
       if (unconsumed && !existing.ended && !result.ended && !result.provisional && !existing.unconsumed) {
         existing.unconsumed = true;
         saveState(localId);
@@ -496,14 +509,16 @@ async function launch(status) {
 
   async function attachSaved(saved) {
     const active = (saved?.protection?.rounds ?? []).filter(row => !row.end_reason && !row.migrated && !row.imported_play &&
-      (row.plan || row.round_id === saved.dino?.run?.id ||
+      (row.plan || row.trays || row.round_id === saved.dino?.run?.id ||
         Object.values(saved.rounds ?? {}).some(round => round?.id === row.round_id) ||
         (grant.account && Object.values(saved.queuedRounds ?? {}).flat().some(round => round.id === row.round_id))));
-    if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id)).map(async row => {
+    if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id) ||
+      (grant.account && rounds.get(row.round_id)?.ended && (!grant.collect || rounds.get(row.round_id)?.collect === false))).map(async row => {
       try {
         const roundId = 'ui-' + row.round_id.replaceAll(':', '-');
         const result = await request('/game/rounds/' + roundId + '/attach', 'POST', {});
-        remember(row.round_id, result, { plan: row.plan ?? row.observation_plan, item: row.item_ids?.[0] ?? row.observation_plan?.item,
+        const savedPlan = row.plan ?? row.trays ?? row.observation_plan;
+        remember(row.round_id, result, { plan: savedPlan, item: row.item_ids?.[0] ?? savedPlan?.condition ?? row.observation_plan?.item,
           bankVersion: row.game === 'sudoku' ? 'sudoku-catalog' : row.game === 'egg-delivery' ? 'egg-memory-v1' : 'dino-v10' });
       } catch (error) {
         if (grant.account) throw error;

@@ -1,112 +1,93 @@
 # 家长加分与重置今日次数
 
-工单 W2-261207-F2EAB61E · STAR-SUDOKU-PARENT-1207。开发根为在服 `c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2`（公开 Sites v22、家庭 Edge v12 的共同源）。同一个提交同时给出 Sites 制品、Edge 制品和一份只加表的数据库迁移。只用隔离合成数据，未改动生产。
+工单 W2-261207-F2EAB61E · STAR-SUDOKU-PARENT-1207。本候选已与**实际在服 Sites v24 / Edge 源 `4e60a05d6166f9d0bfd046b9660dd67dc3da1444`** 合流（含数字小侦探托盘结算与家庭 `account-sync` 回执策略），并保留本单家长加分、按游戏重置。只用隔离合成数据，未改动生产。
 
 ## 规则
 
-- **旧积分保留（B1）**：存档格式不变，不需要先进家长页。公开本机旧档、家庭服务器旧档刷新、书签、主屏和离线打开后，分数、月积分、兑换和流水逐项不变（见下方对账）。
-- **家长加分（B2）**：给选定的孩子加 1–10000 分整数。确认框写明孩子、加分和新余额，例如「档案 1 · a43d9953：可兑换 800 + 5 = 805 分。确认加分？」。加分记一条 `source: 'parent'` 的流水（`parent-credit:<请求号>`），历史显示「家长加分」。它计入当月可兑换余额与 800 分解锁，按现有月／周规则兑换；不加数独总积分、胜局、贴纸、恐龙图鉴或任何游戏成绩。取消不提交；非法值（0、负数、小数、超过 10000、非数字）提示后不提交。
-- **重置今日次数（B3）**：按孩子、按游戏，把北京时间当天的次数恢复到已保存的每日次数（例如每日 3 次、已用 3 次 → 剩余 3 次 → 再开一局剩余 2 次）。积分、流水、礼物、限额设置和暂停都不变；暂停中的游戏重置后仍暂停。只对当天生效，第二天照常从 0 开始。
-- 一次性奖励不因重置而重领，各游戏口径如下。
+- **旧积分保留（B1）**：存档格式不变，不需要先进家长页。公开本机旧档、家庭服务器旧档刷新、书签、主屏和离线打开后，分数、月积分、兑换和流水逐项不变。
+- **未刷新的旧家庭标签**：家长加分后，服务端把「仅补家长加分」的设备写入记入 `play_credit_rebases`。仍停在在服 v24 客户端逻辑（变基后不推进本地 `revision`）的标签，后续排队存档仍可按旧修订号写入并收敛；新客户端在收到 `credits` 时推进修订号。连续排队增量、家长加分、兑换各自只入账一次。
+- **家长加分（B2）**：给选定的孩子加 1–10000 分整数。确认框写明孩子、加分和新余额。加分记 `source: 'parent'`，计入可兑换余额与 800 分解锁，不加游戏成绩。取消不提交；网络中断／5xx 保留同一请求号；取消后未确认前再提交同金额仍用原号。
+- **重置今日次数（B3）**：按孩子、按游戏，把北京时间当天的次数恢复到已保存的每日次数。积分、流水、礼物、限额和暂停不变。只对当天生效。
 
 | 游戏 | 代码里的限制与计数 | 重置后 |
 | --- | --- | --- |
-| 星星数独 | 每次开局（不含教学）计 1 次；观察另计（默认每日 3 次，其中观察 1 次）；通关积分按盘只记一次 | 重置前的开局不再计入；已结算的盘不会再给分 |
-| 恐龙凑十 | 开局计次；超时或中途结束、未满 10 题的普通局释放名额；每天最多完整结算 3 局（`DINO_DAILY_COMPLETE_ROUNDS`，服务器 `completedToday`）；公开本机另有 `dino.usage` 的开局与完成数 | 开局数和完成结算数都从重置时起算；公开本机当天 `usage` 清零、当天观察机会恢复 |
-| 恐龙送蛋 | 每日挑战 1 次，一天只结算一次（`egg.last.day`、服务器 `settledEggDays`）；观察另计 | 恢复总次数和观察；**每日挑战不重开**（确认框说明） |
-| 昆虫红绿灯 | 每日挑战 1 次（`INSECT_PLAY_LIMIT`）；同一上海日只有第一局得分挑战计分（服务器 `firstToday`）；观察另计 | 挑战可以再开，但当天已有得分挑战时，本局完成后显示「本局完成。今天已有一局计分挑战，这局不再加分。」，记 0 分；服务器拒绝第二次计分，同一份存档里同日两局计分挑战也拒绝 |
-| 数字小侦探 | 开局计次；观察另计 | 完全恢复 |
+| 星星数独 | 每次开局（不含教学）计 1 次；观察另计 | 重置前的开局不再计入；已结算的盘不会再给分 |
+| 恐龙凑十 | 开局计次；未满 10 题的普通局可释放；每天最多完整结算 3 局 | 开局数和完成结算数从重置时起算；公开本机当天 `usage` 清零 |
+| 恐龙送蛋 | 每日挑战 1 次；一天只发奖一次（`egg.last`／`settledEggDays`）；观察另计 | **可再开一局**；重玩记 0 分并提示「今天已发过奖，不再加分」，不改已有 `egg.last` 与流水 |
+| 昆虫红绿灯 | 每日挑战 1 次；同日只有第一局得分挑战计分 | 可再开；已有得分挑战时本局 0 分／服务器拒绝第二次计分 |
+| 数字小侦探 | 开局计次，另受 `DETECTIVE_PLAY_LIMIT`（3）约束（在服 v24） | 完全按重置后的开局重计 |
 
-已发给离家设备、尚未兑现的离家额度在重置后仍然占用（否则重置会连同旧额度一起多给），家长页会提示。兑现时按离家设备申报的开局时间判断属于重置前还是之后。
+已发给离家设备、尚未兑现的额度在重置后仍然占用。
 
 ## 家庭账户的服务器记账
 
-- 新路由（家长角色）：`POST /api/profiles/:id/play-credit {credit_id, points}`、`POST /api/profiles/:id/limits/:game/reset {reset_id, day}`。孩子的游戏会话、其他家庭和未登录请求都被拒绝（`wrong_role` / `profile_not_found` / 401）。家长页确认时生成请求号；网络中断或 5xx 时保留同一请求号重试，重复点击、超时重试、两个家长页同时提交都只到账一次（同号返回原回执 `duplicate: true`，同号不同内容 409 `operation_conflict`）。4xx 是确定结果，不重试。结果未确认时，即使取消确认框后重新提交同一笔（同一孩子、同样分数；或同一游戏同一天的重置），也沿用原请求号；分数不同时先提示确认上一笔。
-- 加分在一个事务里写 `parent_credits`（加分前后可兑换余额、修订号）并把存档修订号加 1。档案还没有存档时 409 `play_state_missing`（保留旧档一次性迁入的入口）。
-- 设备写存档：服务器把设备存档里缺的家长加分补回（`keepParentCredits`）；设备不能自己写家长加分（409 `parent_credit_required`），也不能改已有加分（409 `ledger_history_changed`）。设备的基准修订号之后只有家长加分时，按设备存档加上这些加分入账，不判 `save_conflict`，离线积分不丢；补回加分时修订号加 2，响应带 `credits`，设备据此继续送排队的存档，送完后重读一次拿到加分；回执丢失后同一写入重送，重复回执同样带 `credits`。之后若还有别的设备写入，仍按原规则冲突（送蛋照旧合并）。
-- 重置写 `quota_resets`。请求带家长看到的上海日；页面跨午夜后才送达时 409 `reset_day_changed`，不会重置新的一天。同一请求号重送返回原结果，不会把重置后已用的次数再恢复。
-- 配额：当天最近一次重置之后的开局才计入（`resetSince` / `usedStarts`），送蛋挑战仍按整天计。恐龙完整结算数只数重置后开局的局。
+- 新路由（家长角色）：`POST .../play-credit`、`POST .../limits/:game/reset`。
+- 加分写 `parent_credits` 并提高存档修订号。设备写存档时补回缺失的家长加分；仅有加分缺口时不判 `save_conflict`，修订号 +2，并写入 `play_credit_rebases(revision_after, revision_before)`，响应带 `credits`。
+- `onlyCreditsSince` 可沿 `parent_credits` 与 `play_credit_rebases` 回退，因此旧标签在变基后仍用旧修订号续写也不会丢排队积分。
+- 重置写 `quota_resets`；跨午夜拒绝；同请求号幂等。
 
 ## 数据库迁移
 
 只加表，不改已有表和数据：
 
-- SQLite `private/schema.sql`、本机 Postgres `private/migrations/003-parent-controls.sql`、Supabase `supabase/migrations/20261207120000_parent_controls.sql`：`parent_credits`、`quota_resets` 两表与索引。
-- Supabase 权限：撤销 PUBLIC、anon、authenticated、authenticator、service_role；游戏角色 `sudoku_family_edge` 只读（计算配额、判断补回加分），家长角色 `sudoku_family_parent_edge` 读写（SELECT、INSERT）。旧角色 `sudoku_family_lan` 不授权。
+- SQLite / 本机 Postgres：`private/schema.sql`、`private/migrations/003-parent-controls.sql`（`parent_credits`、`quota_resets`、`play_credit_rebases`）。
+- Supabase：`supabase/migrations/20261208120000_parent_controls.sql`（**编号避开家庭入口在研分支的 `20261207120000_family_entry.sql`**，可顺序同库应用）。
+- 权限：游戏角色读三表并可写 `play_credit_rebases`；家长角色读写 `parent_credits`／`quota_resets`。
 
 ## 公开站
 
-- 「每日限额」经家长 PIN 解锁后，每款游戏显示今日剩余（送蛋、昆虫分挑战与观察）和「重置今日次数」，下方有「家长加分」。确认框内联显示，每次确认一个请求号，连点只记一次。重置记在本机存档 `protection.resets`，与限额设置分开保存，保存限额不会丢；旧页面忽略它。
-- 家庭 `/play/` 的同一对话框不显示这两个入口，提示到家长页操作（家庭账号由服务器记账，本机写的家长加分会被服务器拒绝）。
-- 缓存升到 `star-garden-offline-v19-parent-controls`；家庭 `/play/` 清单由 `node scripts/play-manifest.mjs --write` 重算。
-- 按钮最小 44 px 触控高度。
+- 家长 PIN 解锁后：「重置今日次数」「家长加分」；缓存 `star-garden-offline-v20-parent-controls`（在服 v19 侦探托盘之上）。
+- 家庭 `/play/` 游戏内不显示这两个入口，提示到家长页。
+- 送蛋确认文案：可再开；今天已发过的奖不会再发。
 
-## 对账（合成数据，`output/evidence/parent-controls-1207/<引擎>/reconciliation.json`）
+## 对账（合成数据）
 
 | 步骤 | 分数 | 本月累计 | 可兑换 | 兑换 | 家长加分 |
 | --- | --- | --- | --- | --- | --- |
-| 公开：在服 c09cd7f 写入的旧档 | 63 | 900 | 800 | 1 | — |
-| 公开：刷新进候选（缓存 v18 → v19） | 63 | 900 | 800 | 1 | — |
-| 公开：书签 `/#number-detective`、主屏 `/`、离线打开 | 63 | 900 | 800 | 1 | — |
-| 公开：家长加 5 分（双击确认） | 63 | 905 | 805 | 1 | 5 |
-| 家庭：迁入旧档，两台设备 | 63 | 900 | 800 | 1 | — |
-| 家庭：设备 B 离线完成数字小侦探（未同步） | 63 | 910 | 810 | 1 | — |
-| 家庭：家长加 5 分（首个回执丢失后重试） | 63 | 905 | 805 | 1 | 5 |
-| 家庭：B 回连，A、B 同步 | 63 | 915 | 815 | 1 | 5 |
-| 家庭：重置小侦探 2 → 3，A 开局 → 2 | 63 | 915 | 815 | 1 | 5 |
+| 公开：在服 4e60a05 写入的旧档 | 63 | 900 | 800 | 1 | — |
+| 公开：刷新进候选（缓存 v19 → v20） | 63 | 900 | 800 | 1 | — |
+| 公开：书签／主屏／离线 | 63 | 900 | 800 | 1 | — |
+| 公开：家长加 5 分 | 63 | 905 | 805 | 1 | 5 |
+| 家庭：迁入后两设备 | 63 | 900 | 800 | 1 | — |
+| 家庭：家长 +5（回执丢失后重试） | 63 | 905 | 805 | 1 | 5 |
+| 家庭：B 回连同步 | 63 | 905 | 805 | 1 | 5 |
+| 家庭：重置小侦探 0→3 后开局→2 | 63 | 905 | 805 | 1 | 5 |
+| 单元：旧标签陈旧 revision 下离线积分+加分连续入账 | 见 `tests/parent-controls.test.js` | | | | |
 
 ## 发布与回退
 
-发布顺序（Peter 按原单授权执行，本单未执行）：
+发布顺序（Peter 授权后执行；本单未执行）：
 
-1. 数据库：应用 `supabase/migrations/20261207120000_parent_controls.sql`（只加表，旧 Edge 不受影响）。
-2. Edge：`node scripts/stage-supabase-direct.mjs` 后部署 `family` 函数（与 v12 模块集相同，6 个文件内容变化）。
-3. Sites：发布 `dist/`。家庭 `/play/` 刷新一次进入新外壳，其他已开标签随之重载；公开站下次打开换到 v19。
+1. 数据库：应用 `20261208120000_parent_controls.sql`（只加表）。若同库还将应用家庭入口 `20261207120000_family_entry.sql`，按时间戳顺序即可。
+2. Edge：`node scripts/stage-supabase-direct.mjs` 后部署 `family`（相对在服 v13／源 4e60a05）。
+3. Sites：发布 `dist/`（相对在服 v24）。
 
-必须先 Edge 后 Sites：新家长页的两个入口在旧 Edge 上返回 404。旧页面在新 Edge 上正常（不会产生家长加分；能读含家长加分的存档并照常兑换，只是历史里这条显示为「星星数独」）。数据库必须先于 Edge：新 Edge 计算配额时要读 `quota_resets`。
+必须先库、后 Edge、再 Sites。
 
-回退：Sites 重新发布 v22（c09cd7f），Edge 重新部署 v12；两张新表保留即可，无需删除。回退后已到账的家长加分仍在存档里、照常可兑换（旧 Edge 只核验新增流水）；重置不再生效，当天次数按整天重新计算（`parent-controls-rollback-check.mjs` 在同一合成库上验证：805 → 旧版兑换 3 分 → 802，再升级仍为 802，加分重试不重复）。
+回退：Sites 回到 v24（`4e60a05`），Edge 回到同一源的 v13 产物；新表保留。已到账加分在旧版仍可兑换；重置不再生效；送蛋重开入口随 Sites 回退消失。
 
-## 本机合成试玩入口
+## 本机合成试玩
 
-`node scripts/parent-controls-acceptance.mjs` 同时启动：
-
-- 候选公开站，先开 `http://127.0.0.1:<端口>/synthetic-save.html` 写入合成旧档（63 分、本月 900 分、兑换 1 次、小侦探今天 3/3、家长 PIN 246810）；
-- 内存合成家庭私库 `https://127.0.0.1:<端口>/`（自签证书），档案 1 已迁入同样的旧档、小侦探今天 3/3，合成家长账号打印在终端。
-
-按 Ctrl-C 停止，不保留数据。
+`node scripts/parent-controls-acceptance.mjs`：候选公开站 + 内存家庭私库（合成家长账号打印在终端）。Ctrl-C 停止。
 
 | 范围 | 命令 |
 | --- | --- |
-| 单元与服务器 | `npm test`；`node --test tests/parent-controls.test.js` |
-| iPad 触控：公开旧档升级、书签／主屏／离线、重置与加分；家庭离线回连、回执丢失重试、重置 | `node scripts/parent-controls-browser.mjs webkit`、`node scripts/parent-controls-browser.mjs chromium` |
-| 家庭 `/play/` 外壳从 c09cd7f 升级 | `node scripts/family-shell-upgrade-browser.mjs webkit c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2 "lobby-host.js:家庭账号请在家长页给孩子加积分"`（chromium 同） |
-| 回退：候选写入加分与重置后，c09cd7f 服务器读、兑换、保存同一库，候选再打开 | `node scripts/parent-controls-rollback-check.mjs` |
-| 本机 Postgres：迁移、两个连接池并发加分与重置 | `PRIVATE_TEST_PG_BIN=… npm run private:test:postgres`；`PRIVATE_TEST_ACCOUNT=only …` |
-| 托管家庭（临时 Postgres TLS、Edge 角色、Chromium 与 WebKit 家长页加分与重置） | `PRIVATE_TEST_HOSTED=1 PRIVATE_TEST_PG_BIN=… npm run private:test:postgres` |
-| Edge 制品 | `node scripts/edge-artifact-check.mjs c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2` |
+| 单元 | `npm test`；`node --test tests/parent-controls.test.js` |
+| iPad 触控（相对在服 v24） | `node scripts/parent-controls-browser.mjs webkit`／`chromium` |
+| 家庭外壳升级 | `node scripts/family-shell-upgrade-browser.mjs webkit 4e60a05d6166f9d0bfd046b9660dd67dc3da1444 "lobby-host.js:家庭账号请在家长页给孩子加积分"` |
+| 回退 | `node scripts/parent-controls-rollback-check.mjs 4e60a05d6166f9d0bfd046b9660dd67dc3da1444` |
+| Postgres | `PRIVATE_TEST_PG_BIN=… npm run private:test:postgres`（可加 `PRIVATE_TEST_HOSTED=1`／`PRIVATE_TEST_ACCOUNT=only`） |
+| Edge 制品 | `node scripts/edge-artifact-check.mjs 4e60a05d6166f9d0bfd046b9660dd67dc3da1444` |
 
 ## 已知情况
 
-- 送蛋每日挑战重置后不重开，这是对「可再开」的明确偏离：送蛋每天只结算一次，重开要另做不计分的重玩模式。
-- 家长加分计入当月 800 分解锁（按「可用积分」理解）；若只应计余额、不计解锁，需要改 `monthlyProgress` 口径。
-- 公开站的加分和重置只在这台浏览器本机，由本机 PIN 保护，与原有家长设置边界相同。
-- 已打开、未刷新的旧版家庭页面在加分后若连续送多份离线存档，第二份起仍会按旧逻辑冲突、丢弃未送改动（与旧版遇到其他设备写入时相同）；刷新一次即进入新逻辑。
-- 在服 c09cd7f 的 `dist/play/offline-worker.js` 清单与当时文件不符（基线遗留，`play-manifest.mjs` 在基线即报不一致）；本候选已重算。
-- 家长页（`/parent/`）本身没有样式表（基线即如此），新按钮只加了触控高度。
-- 客户端「重复回执带 `credits` 时前移修订号」这一行：浏览器场景里 503 之后客户端会先重读服务器，所以该场景没有它也不丢分，无法单独证明；服务端由单元测试覆盖（去掉修复即失败）。
-- 浏览器验收在 WebKit 下偶发：基线 c09cd7f 首次安装离线缓存 30 秒未就绪（离线工作线程停在 installing、未建缓存，发生在候选代码加载前，约三成）。重载不能恢复；脚本对这一步换一个全新上下文重装一次，并在结果里记 `NOTE`。
-- 真机 iPad Safari 未测，iPad 证据为 WebKit / Chromium 的 iPad Pro 11 触控视口模拟。
+- 家长加分计入当月 800 分解锁（按「可用积分」理解）。
+- 真机 iPad Safari 未测；证据为 WebKit／Chromium iPad Pro 11 触控视口。
+- WebKit 下基线离线缓存偶发 installing 卡住：脚本换全新上下文重装并记 `NOTE`。
+- 未改生产、未推送；其它工单（含家庭入口）代码未并入，仅避开迁移编号冲突。
 
-## 工程复盘
+## 工程复盘（续修）
 
-- 范围：B1–B3 全部实现；服务器、两种数据库、Edge 角色、公开本机、家庭家长页、家庭客户端同步各一处改动，均有用例。
-- 发现并修复的问题：
-  1. 家长加分会让并发设备的写入变成 `save_conflict` 并丢掉离线积分。改为服务器补回加分并在只有加分时变基。
-  2. 浏览器验收发现，离线设备排队的第二份存档仍按旧修订号发送而冲突，离线 10 分被丢。增加 `credits` 响应标记，客户端据此前移修订号；补了单元与浏览器用例。
-  3. 家长页把 5xx 当作确定失败，回执丢失时重试会换新请求号、造成重复加分。改为只有 4xx 是确定结果。
-  4. 家庭 `/play/` 复用了公开的家长对话框，本机加分会被服务器拒收。家庭模式下隐藏两个入口。
-  5. 重置后，已发给离家设备的旧额度不再计入会造成多给。改为始终计入。
-  6. 独立只读代码评审（本 PM 会话内的原生子代理，非独立会话）发现三项并已修复、补测：设备写入回执丢失后的重复回执不带 `credits`，排队存档可能冲突丢分；重置后两局昆虫计分挑战放在同一份存档里能同时计分；家长取消未确认的请求再提交会换新请求号。
-- 偏离：送蛋挑战不重开（见上）。
-- 可改进：浏览器验收应在实现早期就跑家庭多设备离线场景，第 2 项问题是在单元测试全绿之后才由浏览器场景暴露的。
+- 合流在服 v24：保留侦探托盘与「仅 +1 回执才推进 revision」策略，并叠加 `credits`／`play_credit_rebases`。
+- 送蛋：配额与公开 `allowance` 在重置后可再开；结算重玩 0 分、保留首奖。
+- 迁移改为 `20261208120000`，与 `20261207120000_family_entry` 可同库顺序应用。

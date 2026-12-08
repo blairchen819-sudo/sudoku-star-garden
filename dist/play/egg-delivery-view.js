@@ -499,6 +499,13 @@ export function setupEggMemory({
         return;
       }
       if (privateGame) await privateGame.refreshQuota?.();
+      await update((family, t) => {
+        // After a parent reset, drop the settled daily so the challenge can reopen.
+        if (family.egg?.daily?.settled && remainingStarts(family, EGG_GAME, t, 'practice')) {
+          family.egg.daily = null;
+        }
+        return null;
+      }, { checkpoint: false });
       const family = getFamily();
       if (gameSetting(family, EGG_GAME).paused) {
         setNotice(PARENT_PAUSED_NOTICE);
@@ -558,7 +565,10 @@ export function setupEggMemory({
         if (!bookingExpired && reservedDay && reservedDay > shanghaiDate(t)) acknowledgedServerDay = reservedDay;
         const startAt = Number.isFinite(trustedStartAt) ? trustedStartAt : t;
         const targetDay = reservedDay ?? shanghaiDate(startAt);
-        if (!bookingExpired && fam.egg?.last?.day === targetDay) return '今天的挑战已经开始或结束了。';
+        const replay = fam.egg?.last?.day === targetDay;
+        if (!bookingExpired && replay && !remainingStarts(fam, EGG_GAME, t, 'practice')) {
+          return '今天的挑战已经开始或结束了。';
+        }
         if (gameSetting(fam, EGG_GAME).paused) return PARENT_PAUSED_NOTICE;
         if (bookingExpired) {
           privateGame?.consumeReservation?.(roundId);
@@ -573,6 +583,7 @@ export function setupEggMemory({
           day: reservedDay ?? undefined,
           trustedStartAt: trustedStartAt ?? undefined,
           length: 3,
+          replay,
         });
         if (outcome.error) {
           fam.protection.rounds = fam.protection.rounds.filter(row => row.round_id !== roundId);

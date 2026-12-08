@@ -206,8 +206,11 @@ export function normalizeEggState(raw) {
     if (localStartedAt !== null && !Number.isFinite(localStartedAt)) return null;
     if (trustedStartedAt !== null && !Number.isFinite(trustedStartedAt)) return null;
     if (d.settlementReason !== null && typeof d.settlementReason !== 'string') return null;
+    const replay = Boolean(d.replay);
     if (!Number.isSafeInteger(d.outcomePoints) || d.outcomePoints < 0 ||
-        (d.settled ? d.outcomePoints !== d.bestPassed : d.outcomePoints !== 0)) return null;
+        (d.settled
+          ? (replay ? d.outcomePoints !== 0 : d.outcomePoints !== d.bestPassed)
+          : d.outcomePoints !== 0)) return null;
     if (d.note !== null && typeof d.note !== 'string') return null;
     if (!validPresented(d.presented) || d.presented.length !== (d.route ? d.length - 2 : 0) ||
         (d.route && d.presented.at(-1) !== routeSignature(d.route, d.layout))) return null;
@@ -237,6 +240,7 @@ export function normalizeEggState(raw) {
       note: d.note,
       presented: [...d.presented],
       cleared: d.cleared.map(walk => [...walk]),
+      ...(replay ? { replay: true } : {}),
     };
   }
   let last = null;
@@ -373,28 +377,38 @@ export function settleEggDaily(family, at, reason = 'manual_end') {
   daily.phase = 'done';
   daily.settled = true;
   daily.settlementReason = reason;
-  daily.outcomePoints = points;
-  family.egg.last = {
-    roundId: daily.roundId,
-    day: daily.day,
-    bestPassed: points,
-    passedLengths: [...daily.passedLengths],
-    points,
-    reason,
-    at: settleAt,
-    presented: [...daily.presented],
-    cleared: (daily.cleared ?? []).map(walk => [...walk]),
-  };
+  const isReplay = Boolean(daily.replay) ||
+    (family.egg.last?.day === daily.day && family.egg.last?.roundId !== daily.roundId);
+  // Replay after a parent reset keeps the first award and records 0 points.
+  const award = points >= 3 && !isReplay ? points : 0;
+  daily.outcomePoints = award;
+  if (isReplay) {
+    daily.note = daily.note || '本局是重置后的重玩，今天已发过奖，不再加分。';
+  } else {
+    family.egg.last = {
+      roundId: daily.roundId,
+      day: daily.day,
+      bestPassed: points,
+      passedLengths: [...daily.passedLengths],
+      points,
+      reason,
+      at: settleAt,
+      presented: [...daily.presented],
+      cleared: (daily.cleared ?? []).map(walk => [...walk]),
+    };
+  }
   const round = family.protection?.rounds?.find(row => row.game === EGG_GAME && row.round_id === daily.roundId);
   if (round && !round.end_reason) {
     round.end_reason = points >= 3 ? 'completed' : (reason === 'first_failure' ? 'failed' : reason);
     round.settlement_reason = reason;
-    round.summary = { points, bestPassed: points };
+    round.summary = { points: award, bestPassed: points, ...(isReplay ? { replay: true } : {}) };
   }
-  if (points >= 3) {
-    recordCompletion(family.rewards, daily.roundId, points, settleAt, EGG_GAME);
+  if (award) {
+    recordCompletion(family.rewards, daily.roundId, award, settleAt, EGG_GAME);
   }
-  return family.egg.last;
+  return isReplay
+    ? { roundId: daily.roundId, day: daily.day, bestPassed: points, points: award, reason, at: settleAt, replay: true }
+    : family.egg.last;
 }
 
 // The original 120-second round limit applies to each remembered walk. Pauses
@@ -447,6 +461,7 @@ export function startEggLevel(family, at, {
   excludeSigs,
   candidatesByLayout,
   layouts,
+  replay = false,
 } = {}) {
   if (!family.egg) family.egg = newEggState();
   rollEggDaily(family, Number.isFinite(trustedStartAt) ? trustedStartAt : at);
@@ -455,7 +470,8 @@ export function startEggLevel(family, at, {
     const startTime = Number.isFinite(trustedStartAt) ? trustedStartAt : at;
     const today = day ?? shanghaiDate(startTime);
     if (length !== 3 || !roundId) return { error: 'invalid_start' };
-    if (family.egg.last?.day === today) return { error: 'already_played_today' };
+    // A parent reset may reopen today's challenge; the first award stays on egg.last.
+    if (family.egg.last?.day === today && !replay) return { error: 'already_played_today' };
     daily = family.egg.daily = {
       roundId,
       day: today,
@@ -481,6 +497,7 @@ export function startEggLevel(family, at, {
       note: null,
       presented: [],
       cleared: [],
+      replay: Boolean(replay),
     };
   } else {
     const today = shanghaiDate(eggTrustedNow(daily, at));

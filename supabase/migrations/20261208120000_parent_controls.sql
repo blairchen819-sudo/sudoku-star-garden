@@ -29,10 +29,19 @@ CREATE TABLE IF NOT EXISTS family_direct.quota_resets (
 );
 CREATE INDEX IF NOT EXISTS quota_resets_day ON family_direct.quota_resets(profile_id, game, day);
 
-REVOKE ALL ON family_direct.parent_credits, family_direct.quota_resets
+CREATE TABLE IF NOT EXISTS family_direct.play_credit_rebases (
+  profile_id TEXT NOT NULL REFERENCES family_direct.profiles(id) ON DELETE CASCADE,
+  revision_after BIGINT NOT NULL,
+  revision_before BIGINT NOT NULL,
+  PRIMARY KEY (profile_id, revision_after)
+);
+
+
+REVOKE ALL ON family_direct.parent_credits, family_direct.quota_resets, family_direct.play_credit_rebases
   FROM PUBLIC, anon, authenticated, authenticator, service_role;
--- The game Edge reads both to count quotas and to rebase saves over credits.
-GRANT SELECT ON family_direct.parent_credits, family_direct.quota_resets TO sudoku_family_edge;
+-- The game Edge reads credits/resets/rebases; parents write credits and resets.
+GRANT SELECT ON family_direct.parent_credits, family_direct.quota_resets, family_direct.play_credit_rebases TO sudoku_family_edge;
 GRANT SELECT, INSERT ON family_direct.parent_credits, family_direct.quota_resets TO sudoku_family_parent_edge;
+GRANT SELECT, INSERT ON family_direct.play_credit_rebases TO sudoku_family_edge;
 
 COMMIT;

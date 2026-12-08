@@ -47,9 +47,9 @@ const detailsByGame = {
     expected_direction: one('up', 'down', 'left', 'right'), direction: one('up', 'down', 'left', 'right') },
   'insect-light': { trial: int, target: one('go', 'no_go'), opportunity: bool, presentation_ms: int,
     window_ms: int, clicked: bool, reaction_ms: int },
-  'number-detective': { kind: one('quantity_match', 'comparison', 'number_line'), min: signed,
+  'number-detective': { kind: one('quantity_match', 'comparison', 'number_line', 'tray_compare', 'tray_count'), min: signed,
     max: signed, distractors: list(signed), ticks: list(signed), target: signed, selection: signed,
-    correct_item: id, absolute_error: int },
+    correct_item: id, absolute_error: int, level: int, counts: list(int), guesses: list(int), exact: int, watch_ms: int },
 };
 const hint = { status: one('shown', 'none', 'not_applicable', 'missing'), timing: one('before', 'after'),
   type: one('visual', 'audio', 'rule', 'solution'), reviewed: bool, elapsed_ms: int };

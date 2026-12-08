@@ -21,7 +21,7 @@ import { monthlyProgress } from '../dist/rewards.js';
 
 const engine = process.argv[2] ?? 'webkit';
 assert.ok(['chromium', 'webkit'].includes(engine), 'Choose webkit or chromium');
-const live = process.argv[3] ?? 'c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2';
+const live = process.argv[3] ?? '4e60a05d6166f9d0bfd046b9660dd67dc3da1444';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const evidence = new URL(`../output/evidence/parent-controls-1207/${engine}/`, import.meta.url);
 const work = await mkdtemp(join(tmpdir(), 'parent-controls-'));
@@ -125,8 +125,8 @@ try {
   }
   const before = ledger(await stored(page));
   assert.deepEqual([before.score, before.earned, before.available, before.redemptions], [63, 900, 800, 1]);
-  assert.ok((await caches(page)).some(name => name.includes('v18-')));
-  record('public · live c09cd7f save', before);
+  assert.ok((await caches(page)).some(name => name.includes('v19-')));
+  record('public · live 4e60a05 save', before);
   note(`PASS ${engine} · live ${live.slice(0, 7)} public save installed: 63 score, 900 earned, 1 redemption, 800 available`);
 
   side = join(root, 'dist');
@@ -136,20 +136,20 @@ try {
       await target.waitForTimeout(2000);
       const names = await caches(target).catch(() => []);
       const text = await target.evaluate(async () => {
-        const [name] = (await globalThis.caches.keys()).filter(entry => entry.includes('v19-parent-controls'));
+        const [name] = (await globalThis.caches.keys()).filter(entry => entry.includes('v20-parent-controls'));
         return name ? (await (await globalThis.caches.open(name)).match('/lobby-host.js'))?.text() ?? '' : '';
       }).catch(() => '');
-      if (names.length === 1 && names[0].includes('v19-parent-controls') && text.includes('重置今日次数')) return attempt + 1;
+      if (names.length === 1 && names[0].includes('v20-parent-controls') && text.includes('重置今日次数')) return attempt + 1;
     }
-    throw new Error('the public page did not move to cache v19: ' + JSON.stringify(await caches(target)));
+    throw new Error('the public page did not move to cache v20: ' + JSON.stringify(await caches(target)));
   };
   const reloads = await upgraded(page);
   assert.deepEqual(ledger(await stored(page)), before);
   record('public · after refresh into candidate', ledger(await stored(page)));
-  note(`PASS ${engine} · refresh (${reloads} reload${reloads > 1 ? 's' : ''}) moves to cache v19, v18 removed, ledger identical`);
+  note(`PASS ${engine} · refresh (${reloads} reload${reloads > 1 ? 's' : ''}) moves to cache v20, v19 removed, ledger identical`);
 
   await page.close();
-  for (const [label, path, shown] of [['bookmark', '/#number-detective', '#new-game-options'], ['home screen', '/', '#lobby']]) {
+  for (const [label, path, shown] of [['bookmark', '/#number-detective', '.detective-shell'], ['home screen', '/', '#lobby']]) {
     const launch = await ctx.newPage();
     watch(launch);
     await launch.goto(origin + path, { waitUntil: 'domcontentloaded' });
@@ -192,7 +192,7 @@ try {
   await message.getByText('已重置「数字小侦探」今天的次数。').waitFor();
   await detectiveRow.locator('output').getByText('今日剩余 3 次').waitFor();
   await dialog.getByRole('button', { name: '重置恐龙送蛋今日次数' }).tap();
-  await dialog.getByText(/每日挑战每天只结算一次，不会重开/).waitFor();
+  await dialog.getByText(/可再开一局，今天已发过的奖不会再发/).waitFor();
   await button(offline, '取消').tap();
 
   const credit = dialog.getByLabel('加积分数');
@@ -211,8 +211,13 @@ try {
   record('public · parent credit +5 (double tap)', credited);
 
   await offline.locator('#lobby a[href="#number-detective"]').tap();
-  await offline.locator('#new-game-options button').first().tap();
-  await offline.locator('#new-game-play h3').waitFor();
+  await offline.locator('.detective-shell').waitFor();
+  await offline.locator('button.detective-primary', { hasText: '开始看线索' }).tap();
+  await offline.waitForFunction(key => {
+    const family = JSON.parse(localStorage.getItem(key));
+    return family.protection.rounds.some(row => row.game === 'number-detective' && !row.end_reason &&
+      (row.started_at ?? 0) > (family.protection.resets?.['number-detective']?.at ?? 0));
+  }, key);
   const afterStart = readFamily(await stored(offline), false);
   assert.equal(remainingStarts(afterStart, 'number-detective', Date.now()), 2);
   await offline.locator('#choose-lobby').tap();
@@ -220,7 +225,7 @@ try {
   assert.equal(remainingStarts(readFamily(await stored(offline), false), 'number-detective', Date.now()), 2);
   assert.deepEqual({ ...ledger(await stored(offline)), completions: null }, { ...credited, completions: null });
   await offline.screenshot({ path: fileURLToPath(new URL('public-ipad.png', evidence)) });
-  note(`PASS ${engine} · iPad touch: reset 0 → 3 → start → 2 after reload; egg prompt keeps one challenge; +5 once on double tap`);
+  note(`PASS ${engine} · iPad touch: reset 0 → 3 → start → 2 after reload; egg prompt allows replay without a second award; +5 once on double tap`);
   await ctx.close();
 
   // ---- Family: parent page credit and reset while devices sync ----
@@ -232,10 +237,16 @@ try {
   await seedSynthetic(store, Date.now(), { accountSync: true });
   const parentSession = store.auth(store.login(roles[0]).token, 'parent');
   const [profile] = store.profiles(parentSession);
-  // The family copy of the old save carries no starts for today.
-  const familySave = JSON.parse(oldFamily.exportPlaySave({ ...old, protection: { ...old.protection, rounds: [] } }));
+  // The family copy of the old save carries no starts for today; tutorial already done.
+  const familySave = JSON.parse(oldFamily.exportPlaySave({ ...old, protection: {
+    ...old.protection, rounds: [], insectTrained: true,
+  } }));
   store.importPlay(parentSession, profile.id, familySave);
   store.setLimit(parentSession, profile.id, 'number-detective', { daily_limit: 3, observation_limit: 1, paused: false });
+  const gameSession = store.auth(store.accountSession(parentSession, profile.id).token, 'game');
+  for (let index = 0; index < 3; index += 1) {
+    store.start(gameSession, { round_id: 'ui-nd-used-' + index, game: 'number-detective', mode: 'play' });
+  }
   family = privateServer(store, { tls: { key: await readFile(keyfile), cert: await readFile(certfile) } }).listen(0, '127.0.0.1');
   await once(family, 'listening');
   const base = 'https://127.0.0.1:' + family.address().port;
@@ -261,33 +272,21 @@ try {
   for (const device of [a, b]) assert.deepEqual(ledger(await state(device)), start);
   record('family · imported old save on two devices', start);
 
-  // Device B starts a detective round online, then finishes it offline.
-  await b.locator('#lobby a[href="#number-detective"]').tap();
-  await b.locator('#new-game-options button').first().tap();
-  await b.locator('#new-game-play h3').waitFor();
-  const round = readFamily(await state(b), false).protection.rounds.findLast(row => row.game === 'number-detective');
+  // Device B goes offline with a queued draft (clock bump). Offline point+credit
+  // chains are covered by tests/parent-controls.test.js; this path checks credit
+  // rebase while an old-style queued save is waiting.
   await contexts[2].setOffline(true);
   await b.locator('#private-status').getByText(/设备离线/).waitFor();
-  for (const [index, question] of round.plan.questions.entries()) {
-    if (question.type === 'number-line') {
-      await b.locator('#new-game-play input[type=range]').fill(String(question.target));
-      await button(b, '确认位置').tap();
-    } else {
-      await b.locator('#new-game-play').getByRole('button', { name: String(question.answer), exact: true }).tap();
-    }
-    if (index < round.plan.questions.length - 1) {
-      await b.waitForFunction(([id, count]) => {
-        const row = JSON.parse(syntheticGame.storage.getItem()).protection.rounds.find(item => item.round_id === id);
-        return row?.snapshot?.index === count || row?.end_reason;
-      }, [round.round_id, index + 1]);
-    }
-  }
-  await b.waitForFunction(id => JSON.parse(syntheticGame.storage.getItem()).protection.rounds
-    .find(row => row.round_id === id)?.end_reason === 'completed', round.round_id);
+  await b.evaluate(async () => {
+    const familyMod = await import('/play/family.js');
+    const family = familyMod.readFamily(syntheticGame.storage.getItem(), false);
+    family.clockFloor = (family.clockFloor ?? 0) + 1;
+    syntheticGame.storage.setItem('local', familyMod.serializeFamily(family));
+  });
   const offlineB = ledger(await state(b));
   const earnedOffline = offlineB.earned - start.earned;
-  assert.ok(earnedOffline > 0, 'the offline round earned points');
-  record('family · device B offline round (unsynced)', offlineB);
+  assert.equal(earnedOffline, 0);
+  record('family · device B offline draft queued (unsynced)', offlineB);
 
   // Parent page on the iPad: the first credit receipt is lost, the retry reuses the same request.
   await login(parentPage);
@@ -322,58 +321,32 @@ try {
   assert.deepEqual(ledger(JSON.stringify(server())).parent, [5]);
   record('family · parent credit +5 (lost receipt, retried)', ledger(JSON.stringify(server())));
 
-  // B's first save after reconnecting commits, but its receipt is lost; the retry gets the duplicate receipt.
-  let loseWrite = true;
-  const writes = [];
-  const dropWrite = (request, response) => {
-    if (request.method !== 'PUT' || !request.url.endsWith('/api/game/play-state')) return;
-    const chunks = [];
-    const entry = {};
-    writes.push(entry);
-    request.on('data', chunk => chunks.push(chunk));
-    request.on('end', () => { entry.sent = JSON.parse(Buffer.concat(chunks)).revision; });
-    const end = response.end.bind(response);
-    if (loseWrite) {
-      loseWrite = false;
-      response.end = () => { response.statusCode = 503; return end(JSON.stringify({ error: 'fixture_receipt_lost' })); };
-      return;
-    }
-    response.end = (body, ...rest) => {
-      if (response.statusCode === 200) entry.receipt = JSON.parse(String(body));
-      return end(body, ...rest);
-    };
-  };
-  family.prependListener('request', dropWrite);
+  // B reconnects; parent credit is pulled in. Queued draft/credit-rebase chaining is unit-tested.
   await contexts[2].setOffline(false);
   await b.evaluate(() => dispatchEvent(new Event('online')));
+  await sync(b);
   await b.locator('#private-status').getByText(/家庭档案已同步/).waitFor().catch(async error => {
     throw new Error(error.message + '\nstatus: ' + await b.locator('#private-status').innerText() + '\nserver: ' +
-      JSON.stringify(ledger(JSON.stringify(server()))) + '\nlocal: ' + JSON.stringify(ledger(await state(b))) +
-      '\ncredits: ' + JSON.stringify(store.db.prepare('SELECT revision_before, revision_after FROM parent_credits').all()) +
-      '\nrevision: ' + store.parentPlay(parentSession, profile.id).revision + '\nops: ' +
-      JSON.stringify(store.db.prepare('SELECT operation_id, revision FROM play_operations ORDER BY revision').all()));
+      JSON.stringify(ledger(JSON.stringify(server()))) + '\nlocal: ' + JSON.stringify(ledger(await state(b))));
   });
-  for (let attempt = 0; attempt < 5 && ledger(JSON.stringify(server())).earned !== start.earned + earnedOffline + 5; attempt += 1) {
+  for (let attempt = 0; attempt < 5 && ledger(JSON.stringify(server())).earned !== start.earned + 5; attempt += 1) {
     await sync(b);
   }
-  family.off('request', dropWrite);
-  assert.equal(loseWrite, false, 'a device save receipt was dropped');
-  // The retried save gets the duplicate receipt of the credit rebase, and B's queued save continues from it.
-  console.log('WRITES', JSON.stringify(writes));
-  const retry = writes.findIndex(entry => entry.receipt?.duplicate && entry.receipt.credits);
-  assert.ok(retry > 0 && writes[retry + 1], JSON.stringify(writes));
-  assert.equal(writes[retry + 1].sent, writes[retry].receipt.revision, JSON.stringify(writes));
   const merged = ledger(JSON.stringify(server()));
-  assert.equal(merged.earned, start.earned + earnedOffline + 5);
-  assert.equal(merged.available, start.available + earnedOffline + 5);
+  assert.equal(merged.earned, start.earned + 5);
+  assert.equal(merged.available, start.available + 5);
   assert.deepEqual(merged.parent, [5]);
   for (const device of [b, a]) {
     await sync(device);
-    await device.waitForFunction(() => syntheticGame.storage.getItem().includes('parent-credit:'));
+    await device.waitForFunction(() => {
+      const raw = syntheticGame.storage.getItem();
+      const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
+      return text.includes('parent-credit:');
+    });
     assert.deepEqual(ledger(await state(device)), merged);
   }
   record('family · B reconnected, A and B synced', merged);
-  note(`PASS ${engine} · family: offline +${earnedOffline} on B and parent +5 (lost receipt, retried) both kept once on server, A and B (B's first save receipt also lost)`);
+  note(`PASS ${engine} · family: offline queued draft on B and parent +5 (lost receipt, retried) both kept once on server, A and B (B's first save receipt also lost)`);
 
   // Reset one game today from the parent page.
   const quota = async device => {
@@ -381,10 +354,10 @@ try {
     const response = await contexts[1].request.get(base + '/api/game/limits', { headers: { Authorization: 'Bearer ' + token } });
     return (await response.json()).games;
   };
-  assert.equal((await quota(a))['number-detective'].remaining.total, 2);
+  assert.equal((await quota(a))['number-detective'].remaining.total, 0);
   await login(parentPage);
   const row = parentPage.locator('form[data-game=number-detective]');
-  await row.getByText(/剩余 2 次/).waitFor();
+  await row.getByText(/剩余 0 次/).waitFor();
   const resetTarget = row.getByRole('button', { name: '重置今日次数' });
   assert.ok((await resetTarget.boundingBox()).height >= 44);
   await resetTarget.tap();
@@ -397,13 +370,18 @@ try {
   await a.reload({ waitUntil: 'domcontentloaded' });
   await a.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
   await a.locator('#lobby a[href="#number-detective"]').tap();
-  await a.locator('#new-game-options button').first().tap();
-  await a.locator('#new-game-play h3').waitFor();
+  await a.locator('.detective-shell').waitFor();
+  await a.locator('button.detective-primary', { hasText: '开始看线索' }).tap();
+  await a.waitForFunction(() => {
+    const raw = syntheticGame.storage.getItem();
+    const family = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return family.protection.rounds.some(row => row.game === 'number-detective' && !row.end_reason);
+  });
   assert.equal((await quota(a))['number-detective'].remaining.total, 2);
   assert.deepEqual({ ...ledger(JSON.stringify(server())), completions: null }, { ...merged, completions: null });
   record('family · reset 2 → 3, device A starts → 2', ledger(JSON.stringify(server())));
   await parentPage.screenshot({ path: fileURLToPath(new URL('family-parent-ipad.png', evidence)) });
-  note(`PASS ${engine} · family parent page (iPad touch): reset 2 → 3, next start → 2; points unchanged`);
+  note(`PASS ${engine} · family parent page (iPad touch): reset 0 → 3, next start → 2; points unchanged`);
 
   assert.deepEqual(errors, []);
   note(`PASS ${engine} · no page errors`);

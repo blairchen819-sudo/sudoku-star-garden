@@ -11,10 +11,26 @@ import {
   redeemGift, validCreditPoints,
 } from '../dist/rewards.js';
 import { recomputeInsectLevels, shanghaiDayEnd } from '../dist/games-common.js';
+import { DETECTIVE_ROUND_MS, isTrayPlan, recomputeTrays, trayPlan } from '../dist/number-detective.js';
 import { dayMs, games, id, isUtc, requireThat, shape, shanghaiDate } from './events.js';
 
 const LEGACY_INSECT_BANK = 'insect-1';
 const LEGACY_INSECT_POINTS = 10;
+const TRAY_SETTLED_REASONS = ['completed', 'manual_exit', 'timeout', 'parent_pause'];
+const LEGACY_DETECTIVE_ROUND_MS = 120_000;
+// A device clock ahead by the settlement allowance may end a round as timed
+// out just before the server deadline.
+const TRAY_CLOCK_SLACK_MS = 5_000;
+const traysOf = round => round?.game === 'number-detective' ? trayPlan(round) : null;
+const trayRound = round => Boolean(traysOf(round));
+// Points already earned when a parent paused: the saved attempts, plus a right
+// comparison whose optional count was still open.
+function pausedTrayBound(round) {
+  const check = recomputeTrays(traysOf(round)?.attempts);
+  if (!trayRound(round) || !check.valid) return -1;
+  const { phase, choice } = round.snapshot ?? {};
+  return check.points + ((phase === 'offer' || phase === 'numbers') && (choice === 0 || choice === 1) ? 1 : 0);
+}
 import { flow } from './sql-flow.js';
 
 if ((await preloadLibraries()).some(result => result.status === 'rejected')) throw new Error('Cannot load play save catalogs');
@@ -36,7 +52,9 @@ function project(raw, importing) {
     for (const row of rounds) {
       const day = row.started_shanghai_date;
       if (!games.includes(row.game) || !roundKey(row.round_id) || ids.has(onlineRoundId(row.round_id)) ||
-          (day !== null && !isUtc(day + 'T00:00:00.000Z'))) throw new Error();
+          (day !== null && !isUtc(day + 'T00:00:00.000Z')) ||
+          (row.trays !== undefined && (row.game !== 'number-detective' || row.plan !== undefined ||
+            !isTrayPlan(row.trays) || !Array.isArray(row.trays.attempts)))) throw new Error();
       ids.add(onlineRoundId(row.round_id));
       if (importing) row.imported_play = true;
     }
@@ -270,6 +288,20 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         !equal(round.plan?.levels ?? [], prev?.plan?.levels ?? [])) {
         requireThat(!(yield limits(profile)).games['insect-light'].paused, 'game_paused', 409);
       }
+      // Tray attempts only grow, on the bank the round started with.
+      if (prev && (trayRound(prev) || trayRound(round))) {
+        const before = traysOf(prev)?.attempts;
+        const after = traysOf(round)?.attempts;
+        requireThat(trayRound(prev) && trayRound(round) && Boolean(prev.trays) === Boolean(round.trays) &&
+          Array.isArray(before) && Array.isArray(after) &&
+          after.length >= before.length && before.every((attempt, index) => equal(attempt, after[index])),
+        'round_history_changed', 409);
+      }
+      // While paused, a tray round cannot earn more than it had saved before.
+      if (trayRound(round) && !prev?.end_reason && !equal(round, prev) &&
+        (yield limits(profile)).games['number-detective'].paused) {
+        requireThat(pausedTrayBound(round) <= Math.max(0, pausedTrayBound(prev)), 'game_paused', 409);
+      }
     }
     requireThat([...priorRounds.keys()].every(id => nextRounds.has(id)), 'round_history_changed', 409);
     if (snapshot.dino.run) requireThat(nextRounds.get(snapshot.dino.run.id)?.game === 'dino-ten', 'unreserved_play_round', 409);
@@ -377,8 +409,9 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     for (const entry of earned) {
       const round = nextRounds.get(entry.roundId);
       const { game } = round ?? {};
-      if (game === 'insect-light') {
-        requireThat(['completed', 'manual_exit', 'timeout', 'parent_pause'].includes(round?.end_reason), 'round_not_completed', 409);
+      const trays = trayRound(round);
+      if (game === 'insect-light' || trays) {
+        requireThat(TRAY_SETTLED_REASONS.includes(round?.end_reason), 'round_not_completed', 409);
       } else {
         requireThat(round?.end_reason === 'completed', 'round_not_completed', 409);
       }
@@ -436,7 +469,11 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         }
         continue;
       }
-      if (game === 'insect-light' && (round.end_reason === 'timeout' || round.end_reason === 'parent_pause')) {
+      if (trays && (round.end_reason === 'timeout' || round.end_reason === 'parent_pause')) {
+        if (round.end_reason === 'parent_pause') {
+          requireThat(pausedTrayBound(priorRounds.get(entry.roundId)) >= entry.points, 'game_paused', 409);
+        }
+      } else if (game === 'insect-light' && (round.end_reason === 'timeout' || round.end_reason === 'parent_pause')) {
         if (round.end_reason === 'parent_pause') {
           const before = priorRounds.get(entry.roundId)?.plan;
           const verified = recomputeInsectLevels(before?.levels);
@@ -451,7 +488,14 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       const legacyInsect = game === 'insect-light' && round.plan?.bank_version === LEGACY_INSECT_BANK &&
         (Boolean(round.imported_play) || (Number.isFinite(round.started_at) && Number.isFinite(round.deadline) &&
           round.deadline !== shanghaiDayEnd(round.started_at)));
-      if (game === 'insect-light' && !legacyInsect) {
+      if (trays) {
+        // A tray round may continue past midnight until its deadline, and a
+        // device that was offline settles it within the offline queue window.
+        requireThat(entry.at <= acceptance + 5000 && Number.isFinite(round.started_at) && Number.isFinite(round.deadline) &&
+          entry.at >= round.started_at - 1000 && entry.at < round.deadline &&
+          (round.end_reason !== 'timeout' || acceptance >= round.deadline - TRAY_CLOCK_SLACK_MS) &&
+          acceptance < round.deadline + 8 * dayMs, 'settlement_expired', 409);
+      } else if (game === 'insect-light' && !legacyInsect) {
         const settledDay = shanghaiDate(new Date(entry.at).toISOString());
         requireThat(settledDay === round.started_shanghai_date && entry.at <= acceptance + 5000 &&
           (!round.started_at || entry.at >= round.started_at) &&
@@ -479,6 +523,17 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
           !priorRounds.get(entry.roundId)?.end_reason && newDraws.some(([key]) => key === entry.roundId) &&
           last.score === entry.points && entry.points === DINO_ROUND_POINTS &&
           last.base + last.bonus === entry.points && last.credited === true, 'invalid_settlement', 409);
+      } else if (trays) {
+        // Points follow only from the recorded attempts of a round this server
+        // reserved for tray play, and every attempt needs a minimum time.
+        const check = recomputeTrays(traysOf(round).attempts);
+        const earliest = round.started_at + check.minDurationMs;
+        requireThat(entry.source === game && round.mode !== 'observation' && !round.imported_play &&
+          !priorRounds.get(entry.roundId)?.end_reason && round.deadline - round.started_at === DETECTIVE_ROUND_MS &&
+          check.valid && check.points >= 1 && (round.end_reason !== 'completed' || check.completed) &&
+          round.summary?.points === check.points && entry.points === check.points &&
+          acceptance >= earliest && entry.at + 5000 >= earliest && earliest <= round.deadline,
+        'invalid_settlement', 409);
       } else if (game === 'insect-light') {
         const startedAt = round.started_at;
         const fresh = entry.source === 'insect-light' && round.mode !== 'observation' &&
@@ -504,7 +559,14 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
           scoredInsectDays.add(round.started_shanghai_date);
         }
       } else {
-        requireThat(entry.source === game && entry.points === 10 && round.summary?.points === 10, 'invalid_settlement', 409);
+        // Only a question round reserved by the previous client (two minutes),
+        // or imported in flight on the old bank, keeps the fixed 10 points.
+        requireThat(entry.source === game && entry.points === 10 && round.summary?.points === 10 &&
+          (game !== 'number-detective' || (round.mode !== 'observation' && !priorRounds.get(entry.roundId)?.end_reason &&
+            (round.imported_play
+              ? priorRounds.get(entry.roundId)?.plan?.bank_version === 'detective-1'
+              : round.deadline - round.started_at === LEGACY_DETECTIVE_ROUND_MS))),
+        'invalid_settlement', 409);
       }
     }
     requireThat(snapshot.score === prior.score + sudokuPoints, 'invalid_score', 409);
@@ -519,22 +581,30 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         monthKey(now) === progress.month && weekKey(now) === progress.week && entry.at <= now + 5000 &&
         !redeemGift(rewards, redemptionOffer(progress, gift), entry.at, entry.id), 'redemption_rejected', 409);
     }
-    const next = revision + (restoredCredits ? 2 : 1);
+    const creditRebase = Boolean(restoredCredits && !mergedOntoPrior);
+    const next = revision + (creditRebase ? 2 : 1);
     yield run(`INSERT INTO play_state VALUES (?, ?, ?, NULL) ON CONFLICT(profile_id) DO UPDATE
       SET revision = excluded.revision, snapshot = excluded.snapshot`, profile, next, JSON.stringify(snapshot));
     yield run('INSERT INTO play_operations VALUES (?, ?, ?, ?)', profile, body.operation_id, signature, next);
+    // Old tabs that keep a stale revision after a credit rebase can still walk
+    // forward: each credit-only write records the jump for onlyCreditsSince.
+    if (creditRebase) {
+      yield run('INSERT INTO play_credit_rebases VALUES (?, ?, ?)', profile, next, body.revision);
+    }
     // The saved state is exactly this save plus parent credits, so the device can keep writing on top of it.
-    return { revision: next, duplicate: false, ...(restoredCredits && !mergedOntoPrior ? { credits: restoredCredits } : {}) };
+    return { revision: next, duplicate: false, ...(creditRebase ? { credits: restoredCredits } : {}) };
   });
 
-  // True when every revision after the device's base was a parent credit, so the
-  // device save plus those credits is the complete next state.
+  // True when every revision after the device's base was a parent credit or a
+  // credit-only rebase of a device save, so queued offline edits still apply.
   const onlyCreditsSince = flow(function* (profile, base, current) {
     let at = current;
     while (at > base) {
-      const step = yield get('SELECT revision_before FROM parent_credits WHERE profile_id = ? AND revision_after = ?', profile, at);
-      if (!step) return false;
-      at = step.revision_before;
+      const credit = yield get('SELECT revision_before FROM parent_credits WHERE profile_id = ? AND revision_after = ?', profile, at);
+      if (credit) { at = credit.revision_before; continue; }
+      const rebase = yield get('SELECT revision_before FROM play_credit_rebases WHERE profile_id = ? AND revision_after = ?', profile, at);
+      if (!rebase) return false;
+      at = rebase.revision_before;
     }
     return at === base;
   });

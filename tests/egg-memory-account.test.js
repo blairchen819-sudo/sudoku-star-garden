@@ -678,6 +678,113 @@ test('offline egg points survive another device editing an existing Sudoku board
   assert.match(syncA.notice(), /其他设备/);
 });
 
+for (const lostReceipt of [false, true]) {
+  test(`a rebased egg receipt${lostReceipt ? ' replayed after a lost response' : ''} keeps the stale revision on a draft over another device's notes`, async t => {
+    const { editCell, ensureRound, puzzleForRound } = await import('../dist/progress.js');
+    const { createAccountSync } = await loadAccountSync();
+    const contents = new Map();
+    const previousStorage = globalThis.localStorage;
+    const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    globalThis.localStorage = { getItem: key => contents.get(key) ?? null, setItem: (key, value) => contents.set(key, value),
+      removeItem: key => contents.delete(key) };
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request: (_, work) => work() } } });
+    t.after(() => {
+      globalThis.localStorage = previousStorage;
+      if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator);
+    });
+
+    const clock = createFixture(t, '2026-12-05T02:00:00.000Z');
+    const { store, now } = clock;
+    await seedSynthetic(store, now(), { accountSync: true });
+    const parent = store.auth(store.login(roles[0]).token, 'parent');
+    const { id: profile } = store.profiles(parent)[0];
+    const deviceA = store.auth(store.accountSession(parent, profile).token, 'game');
+    const deviceB = store.auth(store.accountSession(parent, profile).token, 'game');
+
+    const readB = store.accountRead(deviceB);
+    const level = readB.snapshot.level;
+    const board = ensureRound(readB.snapshot, level);
+    store.start(deviceB, { round_id: 'ui-' + board.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play' });
+    readB.snapshot.protection.rounds.push({ game: 'sudoku', mode: 'play', round_id: board.id, level, started_at: now(),
+      started_shanghai_date: '2026-12-05', end_reason: null });
+    const puzzle = puzzleForRound(level, board);
+    const blanks = puzzle.clues.flatMap((clue, idx) => clue ? [] : [idx]);
+    editCell(board, blanks[0], puzzle.solution[blanks[0]]);
+    const opened = store.accountWrite(deviceB, { operation_id: 'op-b-open', revision: readB.revision, snapshot: readB.snapshot });
+
+    const puts = [];
+    let onPut = null;
+    const syncA = createAccountSync({
+      key: 'sync-device-a',
+      grant: { epoch: 1, collect: false },
+      request: async (path, method = 'GET', body) => {
+        if (method !== 'PUT') return store.accountRead(deviceA);
+        try {
+          const result = store.accountWrite(deviceA, body);
+          puts.push([body.revision, 200, result.revision, result.duplicate]);
+          if (onPut) {
+            const hook = onPut;
+            onPut = null;
+            await hook();
+          }
+          return result;
+        } catch (error) {
+          if (!error.status) throw error;
+          puts.push([body.revision, error.status, error.message]);
+          throw error;
+        }
+      },
+      beforeAdopt: async () => {},
+      changed: () => {},
+    });
+    await syncA.sync();
+
+    // Device A settles 6 egg points offline without touching the board.
+    const familyA = readFamily(syncA.storage.getItem(), false);
+    const roundId = reserveDaily(store, deviceA, familyA, '2026-12-05', now());
+    playDaily(familyA, roundId, 6, clock);
+    assert.equal(settleEggDaily(familyA, now(), 'manual_end').points, 6);
+
+    // Device B writes ordinary pencil notes on the shared board.
+    const readB2 = store.accountRead(deviceB);
+    editCell(readB2.snapshot.rounds[level], blanks[1], 0, 0b0101);
+    const noted = store.accountWrite(deviceB, { operation_id: 'op-b-notes', revision: opened.revision, snapshot: readB2.snapshot });
+    const notedBoard = structuredClone(readB2.snapshot.rounds[level]);
+
+    // While the egg operation is in flight, A edits the same board from its older copy.
+    onPut = async () => {
+      const changedA = readFamily(syncA.storage.getItem(), false);
+      editCell(changedA.rounds[level], blanks[2], puzzle.solution[blanks[2]]);
+      syncA.storage.setItem('family', serializeFamily(changedA));
+      if (lostReceipt) throw new TypeError('Failed to fetch');
+    };
+    const record = JSON.parse(contents.get('sync-device-a'));
+    contents.set('sync-device-a', JSON.stringify({ ...record, local: serializeFamily(familyA),
+      draft: JSON.parse(exportPlaySave(familyA, { includeOnline: true })).save }));
+    if (lostReceipt) await assert.rejects(syncA.sync(), TypeError);
+    assert.equal(await syncA.sync(), false);
+    assert.match(syncA.notice(), /其他设备/);
+
+    // The egg settlement is resent over B's notes and lands at noted + 1; A's board draft is still
+    // sent from the revision it was built on, so the server refuses it instead of overwriting the notes.
+    const merged = noted.revision + 1;
+    assert.deepEqual(puts, [
+      [opened.revision, 409, 'save_conflict'],
+      [opened.revision, 200, merged, false],
+      ...(lostReceipt ? [[opened.revision, 200, merged, true]] : []),
+      [opened.revision, 409, 'save_conflict'],
+    ]);
+    const server = store.accountRead(deviceA);
+    assert.equal(server.revision, merged);
+    assert.deepEqual(server.snapshot.rounds[level].marks, notedBoard.marks);
+    assert.deepEqual(server.snapshot.rounds[level].values, notedBoard.values);
+    assert.equal(server.snapshot.egg.last.points, 6);
+    assert.equal(monthlyProgress(server.snapshot.rewards, now()).earned, 6);
+    const adoptedA = readFamily(syncA.storage.getItem(), false);
+    assert.deepEqual(adoptedA.rounds[level].marks, notedBoard.marks);
+  });
+}
+
 test('a slow device taking over moves the preview and settlement onto the server clock', async t => {
   const clock = createFixture(t, '2026-12-05T02:00:00.000Z');
   const { store, now, advance } = clock;

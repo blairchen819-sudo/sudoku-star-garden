@@ -249,6 +249,10 @@ export function resetLocalStarts(family, game, at, id) {
     if (family.dino.usage?.day === day) family.dino.usage = { ...family.dino.usage, starts: 0, completes: 0 };
     if (family.dino.observationDay === day) family.dino.observationDay = null;
   }
+  if (game === 'egg-delivery') {
+    const day = shanghaiDate(at);
+    if (family.egg?.daily?.settled && family.egg.daily.day === day) family.egg.daily = null;
+  }
   return null;
 }
 

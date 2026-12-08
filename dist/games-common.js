@@ -13,6 +13,8 @@ export const PUBLIC_STAR_ASSETS = Object.freeze([
 export const DAILY_LIMIT = 3;
 export const OBSERVATION_LIMIT = 1;
 export const INSECT_PLAY_LIMIT = 1;
+// Normal Number Detective rounds never open more than three a day, whatever the stored limit.
+export const DETECTIVE_PLAY_LIMIT = 3;
 export const INSECT_BANK_VERSION = 'insect-2';
 export const INSECT_OBS_SEED = 120701;
 export const MODES = Object.freeze(['practice', 'observation']);
@@ -55,12 +57,14 @@ export function allowance(rounds, { game, mode, date, dailyLimit = DAILY_LIMIT, 
   const total = Math.max(0, dailyLimit - today.length);
   const observation = Math.max(0, OBSERVATION_LIMIT - today.filter(round => round.mode === 'observation').length);
   const usedPlay = today.filter(round => round.mode !== 'observation').length;
-  // The egg daily challenge is one route settlement per day, so a reset never reopens it.
+  // Egg may reopen after a parent reset; a second award the same day is refused elsewhere.
   const play = game === 'egg-delivery'
-    ? Math.max(0, 1 - day.filter(round => round.mode !== 'observation').length)
+    ? Math.max(0, 1 - usedPlay)
     : game === 'insect-light'
       ? Math.max(0, INSECT_PLAY_LIMIT - usedPlay)
-      : total;
+      : game === 'number-detective'
+        ? Math.max(0, DETECTIVE_PLAY_LIMIT - usedPlay)
+        : total;
   return paused ? 0 : mode === 'observation' ? Math.min(total, observation) : Math.min(total, play);
 }
 
@@ -352,7 +356,7 @@ export function prepareOfflineGames() {
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
   const scope = self.registration.scope;
   const cachePrefix = 'star-garden-offline-';
-  const cacheGeneration = 19;
+  const cacheGeneration = 20;
   const cacheName = `${cachePrefix}v${cacheGeneration}-parent-controls:${scope}`;
   const paths = [
     '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',

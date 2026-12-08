@@ -1,6 +1,6 @@
 import { EGG_OBSERVATION_DIFFICULTY, planEggObservation } from '../dist/egg-delivery.js';
 import {
-  DAILY_LIMIT, INSECT_BANK_VERSION, INSECT_PLAY_LIMIT, OBSERVATION_LIMIT,
+  DAILY_LIMIT, DETECTIVE_PLAY_LIMIT, INSECT_BANK_VERSION, INSECT_PLAY_LIMIT, OBSERVATION_LIMIT,
   insectLevelRules, insectSignatureToGoals, nextInsectObservationSequence, shanghaiDayEnd,
 } from '../dist/games-common.js';
 import { LEVELS, puzzleFor } from '../dist/puzzles.js';
@@ -204,18 +204,18 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
     const released = game === 'dino-ten' ? (yield releasedDino(profile, day, since)) : 0;
     const total = Math.max(0, settings.daily_limit - counts.total - reserved - extra + released);
     const playUsed = Math.max(0, (counts.total - counts.observation) + reserved + extra - released);
-    // The egg daily challenge is one route settlement per day, so a reset never reopens it.
-    const eggDay = game === 'egg-delivery' && since ? yield usedStarts(profile, game, day, '') : null;
-    const eggUsed = eggDay ? eggDay.counts.play + eggDay.reserved + eggDay.extra : counts.play + reserved + extra;
+    // After a parent reset, egg may reopen like other games; awards stay once a day in play-state.
     const play = game === 'egg-delivery'
-      ? Math.min(total, Math.max(0, 1 - eggUsed))
+      ? Math.max(0, Math.min(total, 1 - (counts.play + reserved + extra)))
       : game === 'insect-light'
         ? Math.max(0, Math.min(total, INSECT_PLAY_LIMIT - playUsed))
-        : total;
+        : game === 'number-detective'
+          ? Math.max(0, Math.min(total, DETECTIVE_PLAY_LIMIT - playUsed))
+          : total;
     return { ...settings, paused: Boolean(settings.paused), reset_at: since || null, remaining: {
       total,
       observation: Math.min(total, Math.max(0, settings.observation_limit - counts.observation)),
-      ...((game === 'egg-delivery' || game === 'insect-light') ? { play } : {}),
+      ...(['egg-delivery', 'insect-light', 'number-detective'].includes(game) ? { play } : {}),
     } };
   });
 
@@ -363,9 +363,10 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
       requireThat(!(yield get('SELECT 1 FROM rounds WHERE profile_id = ? AND round_id = ?', profile, body.round_id)),
         'round_conflict', 409);
       if (slot.game === 'egg-delivery') {
+        const since = yield resetSince(profile, 'egg-delivery', slot.day);
         requireThat(!(yield get(`SELECT 1 FROM rounds WHERE profile_id = ? AND game = 'egg-delivery'
-          AND start_shanghai_date = ? AND mode NOT IN ('teaching', 'observation')`, profile, slot.day)),
-        'daily_limit', 409);
+          AND start_shanghai_date = ? AND mode NOT IN ('teaching', 'observation') AND started_at_utc >= ?`,
+          profile, slot.day, since)), 'daily_limit', 409);
       }
       (yield run('INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?)', profile, body.round_id, slot.game, 'play',
         body.started_at, slot.day, slot.game === 'insect-light'
