@@ -539,6 +539,47 @@ test('dual device: different local edits from the same revision keep both', asyn
   assert.equal(merged.wallFloor, bSnap.wallFloor);
 });
 
+test('dual device: each opens a different sudoku board and fills one cell — both kept', async t => {
+  const { editCell, newRound, puzzleForRound } = await import('../dist/progress.js');
+  const env = await setup(t);
+  const { store, dev1, dev2 } = env;
+  insectRound(env, dev1, 'sudoku-dual-seed', 3).write('sudoku-dual-seed');
+  const base = store.accountRead(dev1);
+  const level = 'easy';
+  const fillOne = (snap, serial) => {
+    const board = newRound(level, serial);
+    const puzzle = puzzleForRound(level, board);
+    const blank = puzzle.clues.findIndex(clue => !clue);
+    editCell(board, blank, puzzle.solution[blank]);
+    snap.rounds = { ...snap.rounds, [level]: board };
+    snap.level = level;
+    snap.protection.rounds.push({
+      game: 'sudoku', mode: 'play', round_id: board.id, level,
+      started_at: env.clock(), started_shanghai_date: shanghaiDate(env.clock()), end_reason: null,
+    });
+    return board;
+  };
+  const aSnap = structuredClone(base.snapshot);
+  const bSnap = structuredClone(base.snapshot);
+  const boardA = fillOne(aSnap, 0);
+  const boardB = fillOne(bSnap, 1);
+  assert.notEqual(boardA.id, boardB.id);
+  store.start(dev1, { round_id: 'ui-' + boardA.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play' });
+  store.start(dev2, { round_id: 'ui-' + boardB.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play' });
+  const first = store.accountWrite(dev1, { operation_id: 'sudoku-a-open', revision: base.revision, snapshot: aSnap });
+  assert.equal(first.duplicate, false);
+  const second = store.accountWrite(dev2, { operation_id: 'sudoku-b-open', revision: base.revision, snapshot: bSnap });
+  assert.equal(second.duplicate, false);
+  const merged = store.accountRead(dev1).snapshot;
+  const active = merged.rounds[level];
+  const queued = merged.queuedRounds?.[level] ?? [];
+  const ids = new Set([active?.id, ...queued.map(board => board.id)].filter(Boolean));
+  assert.ok(ids.has(boardA.id), 'board A kept');
+  assert.ok(ids.has(boardB.id), 'board B kept');
+  assert.ok(merged.protection.rounds.some(row => row.round_id === boardA.id));
+  assert.ok(merged.protection.rounds.some(row => row.round_id === boardB.id));
+});
+
 test('egg replay settle is readable by candidate and by exact v24 normalize rules', () => {
   const at = start;
   const family = readFamily(null, true);

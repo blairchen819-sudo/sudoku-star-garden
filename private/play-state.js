@@ -661,6 +661,25 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     return null;
   }
 
+  function queueBoardIds(snapshot, level) {
+    const ids = new Set();
+    const active = snapshot.rounds?.[level];
+    if (active?.id) ids.add(active.id);
+    for (const board of snapshot.queuedRounds?.[level] ?? []) {
+      if (board?.id) ids.add(board.id);
+    }
+    return ids;
+  }
+
+  function appendQueuedBoard(target, level, board) {
+    if (!board?.id) return false;
+    const known = queueBoardIds(target, level);
+    if (known.has(board.id)) return false;
+    target.queuedRounds ??= {};
+    (target.queuedRounds[level] ??= []).push(structuredClone(board));
+    return true;
+  }
+
   // Merge additive offline progress onto the newer server save: egg, insect-style
   // completions already validated later, and sudoku boards from either device.
   function mergeOfflineOntoPrior(prior, incoming) {
@@ -708,12 +727,39 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     const clockFloor = Math.max(prior.clockFloor ?? 0, incoming.clockFloor ?? 0);
     const wallFloor = Math.max(prior.wallFloor ?? 0, incoming.wallFloor ?? 0);
     const boardChanges = {};
+    const queuedAdds = {};
+    let boardActivity = false;
     for (const [level, board] of Object.entries(incoming.rounds ?? {})) {
-      const nextBoard = mergeSudokuBoards(prior.rounds?.[level], board);
-      if (board && prior.rounds?.[level] && nextBoard === null) return null;
-      if (nextBoard && !equal(nextBoard, prior.rounds?.[level] ?? null)) boardChanges[level] = nextBoard;
+      if (!board) continue;
+      const priorBoard = prior.rounds?.[level];
+      if (!priorBoard) {
+        boardChanges[level] = structuredClone(board);
+        boardActivity = true;
+        continue;
+      }
+      if (priorBoard.id === board.id) {
+        const nextBoard = mergeSudokuBoards(priorBoard, board);
+        if (nextBoard === null) return null;
+        if (!equal(nextBoard, priorBoard)) {
+          boardChanges[level] = nextBoard;
+          boardActivity = true;
+        }
+        continue;
+      }
+      // Different puzzles on the same tier: keep both (higher progress stays active).
+      boardActivity = true;
+      const preferIncoming = boardProgress(board) > boardProgress(priorBoard);
+      const active = structuredClone(preferIncoming ? board : priorBoard);
+      const other = structuredClone(preferIncoming ? priorBoard : board);
+      if (!equal(active, priorBoard)) boardChanges[level] = active;
+      (queuedAdds[level] ??= []).push(other);
+      for (const queued of incoming.queuedRounds?.[level] ?? []) {
+        if (queued?.id && queued.id !== active.id && queued.id !== other.id) {
+          (queuedAdds[level] ??= []).push(structuredClone(queued));
+        }
+      }
     }
-    if (!added.length && !newRedemptions.length && !Object.keys(boardChanges).length &&
+    if (!added.length && !newRedemptions.length && !Object.keys(boardChanges).length && !boardActivity &&
         clockFloor === (prior.clockFloor ?? 0) && wallFloor === (prior.wallFloor ?? 0)) {
       // No additive offline progress — refuse a stale full snapshot that omits server work.
       return null;
@@ -722,12 +768,25 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     merged.clockFloor = clockFloor;
     merged.wallFloor = wallFloor;
     merged.rounds = { ...structuredClone(prior.rounds ?? {}), ...boardChanges };
+    merged.queuedRounds = structuredClone(prior.queuedRounds ?? {});
+    for (const [level, boards] of Object.entries(queuedAdds)) {
+      for (const board of boards) appendQueuedBoard(merged, level, board);
+    }
     merged.score = Math.max(prior.score ?? 0, incoming.score ?? 0);
+    const keptBoardIds = new Set();
+    for (const level of new Set([
+      ...Object.keys(merged.rounds ?? {}),
+      ...Object.keys(merged.queuedRounds ?? {}),
+    ])) {
+      for (const id of queueBoardIds(merged, level)) keptBoardIds.add(id);
+    }
     for (const row of incoming.protection.rounds) {
       const prev = priorRounds.get(row.round_id);
       if (!prev) {
-        // Only fold in brand-new rounds that also carry a new ledger entry (settlement).
-        if (!added.some(entry => entry.roundId === row.round_id)) return null;
+        const settledNew = added.some(entry => entry.roundId === row.round_id);
+        const sudokuOpen = row.game === 'sudoku' && !row.end_reason && keptBoardIds.has(row.round_id);
+        // Settlements need a ledger row; open sudoku boards may arrive without one.
+        if (!settledNew && !sudokuOpen) return null;
         merged.protection.rounds.push(structuredClone(row));
       } else if (!prev.end_reason && row.end_reason) {
         const idx = merged.protection.rounds.findIndex(item => item.round_id === row.round_id);

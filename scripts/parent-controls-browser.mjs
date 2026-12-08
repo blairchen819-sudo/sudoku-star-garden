@@ -430,6 +430,129 @@ try {
   await parentPage.screenshot({ path: fileURLToPath(new URL('family-parent-ipad.png', evidence)) });
   note(`PASS ${engine} · family parent page (iPad touch): reset 0 → 3, next start → 2; points unchanged`);
 
+  // Family egg remote reset: settle on child A, parent confirms reset, child reloads alone.
+  // Do not call resetLocalStarts — that would forge the child-side clear.
+  await a.locator('#choose-lobby').tap().catch(() => {});
+  await a.locator('#lobby').waitFor();
+  await a.evaluate(async () => {
+    const { readFamily, serializeFamily, localId, reserveStart } = await import('/play/family.js');
+    const { startEggLevel, settleEggDaily, EGG_MEMORY_BANK_VERSION } = await import('/play/egg-delivery.js');
+    const { shanghaiDate } = await import('/play/games-common.js');
+    const roundId = localId();
+    const refused = await syntheticGame.reserve(roundId, 'egg-delivery', {
+      mode: 'play', bankVersion: EGG_MEMORY_BANK_VERSION,
+    });
+    if (refused) throw new Error(refused);
+    const family = readFamily(syntheticGame.storage.getItem(), false);
+    const at = Date.now();
+    const reserved = reserveStart(family, 'egg-delivery', 'practice', at, roundId, {
+      plan: { mode: 'play', bank_version: EGG_MEMORY_BANK_VERSION },
+    });
+    if (!reserved) throw new Error('egg reserveStart failed');
+    reserved.started_shanghai_date = shanghaiDate(at);
+    const started = startEggLevel(family, at, { roundId, length: 3 });
+    if (started.error) throw new Error(started.error);
+    family.egg.daily.bestPassed = 3;
+    family.egg.daily.passedLengths = [3];
+    family.egg.daily.cleared = [family.egg.daily.route.slice(0, 4)];
+    family.egg.daily.presented = family.egg.daily.presented.slice(0, 1);
+    family.egg.daily.phase = 'passed';
+    settleEggDaily(family, at + 1000, 'manual_end');
+    // First settle leaves the settled daily shell on disk (the remote-reset bug surface).
+    if (!family.egg?.daily?.settled) throw new Error('expected settled daily shell');
+    syntheticGame.storage.setItem('local', serializeFamily(family));
+  });
+  await sync(a);
+  assert.equal((await quota(a))['egg-delivery'].remaining.play, 0);
+  await a.reload({ waitUntil: 'domcontentloaded' });
+  await a.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+  await a.locator('#lobby a[href="#egg-delivery"]').tap();
+  const familyEggPrimary = a.locator('#egg-primary');
+  await familyEggPrimary.getByText('明天再挑战').waitFor();
+  assert.equal(await familyEggPrimary.isDisabled(), true);
+  const eggLocked = {
+    play: (await quota(a))['egg-delivery'].remaining.play,
+    settled: await a.evaluate(() => {
+      const raw = syntheticGame.storage.getItem();
+      const family = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      return Boolean(family.egg?.daily?.settled);
+    }),
+  };
+  assert.equal(eggLocked.play, 0);
+  assert.equal(eggLocked.settled, true);
+  reconciliation.push({ step: 'family · egg settled, child locked on 明天再挑战', ...eggLocked });
+  note(`family · egg settled, child locked · play=${eggLocked.play} settled=${eggLocked.settled}`);
+
+  await login(parentPage);
+  const eggRow = parentPage.locator('form[data-game=egg-delivery]');
+  await eggRow.getByRole('button', { name: '重置今日次数' }).tap();
+  await parentPage.getByText(/送蛋可再开一局，今天已发过的奖不会再发/).waitFor();
+  await button(parentPage, '确认重置').tap();
+  await status.getByText(/已重置「恐龙送蛋」今天的次数/).waitFor();
+  assert.equal((await quota(a))['egg-delivery'].remaining.play, 1);
+
+  await a.reload({ waitUntil: 'domcontentloaded' });
+  await a.locator('#private-status').getByText(/家庭档案已同步/).waitFor();
+  // Reload may restore #egg-delivery with the shell already open; open via lobby if needed.
+  if (!await familyEggPrimary.isVisible().catch(() => false)) {
+    await a.locator('#choose-lobby').tap().catch(() => {});
+    await a.locator('#lobby a[href="#egg-delivery"]').tap();
+  }
+  await familyEggPrimary.getByText('今日挑战').waitFor();
+  assert.equal(await familyEggPrimary.isDisabled(), false);
+  const eggUnlocked = {
+    play: (await quota(a))['egg-delivery'].remaining.play,
+    primary: await familyEggPrimary.innerText(),
+  };
+  reconciliation.push({ step: 'family · parent confirm egg reset → child refresh → 今日挑战', ...eggUnlocked });
+  note(`PASS ${engine} · family egg remote reset: parent confirm + independent child refresh unlocks 今日挑战 (no resetLocalStarts) · ${JSON.stringify(eggUnlocked)}`);
+
+  // Dual-device different boards: A writes first, B's conflicting revision merges both.
+  {
+    const { editCell, newRound, puzzleForRound } = await import('../dist/progress.js');
+    const { shanghaiDate: dayOf } = await import('../dist/games-common.js');
+    const baseSnap = store.accountRead(gameSession);
+    const level = 'easy';
+    const openBoard = (snap, serial, device) => {
+      const board = newRound(level, serial);
+      const puzzle = puzzleForRound(level, board);
+      const blank = puzzle.clues.findIndex(clue => !clue);
+      editCell(board, blank, puzzle.solution[blank]);
+      snap.rounds = { ...snap.rounds, [level]: board };
+      snap.level = level;
+      store.start(device, { round_id: 'ui-' + board.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play' });
+      snap.protection.rounds.push({
+        game: 'sudoku', mode: 'play', round_id: board.id, level,
+        started_at: Date.now(), started_shanghai_date: dayOf(Date.now()), end_reason: null,
+      });
+      return board;
+    };
+    const sessionB = store.auth(store.accountSession(parentSession, profile.id).token, 'game');
+    const aSnap = structuredClone(baseSnap.snapshot);
+    const bSnap = structuredClone(baseSnap.snapshot);
+    const boardA = openBoard(aSnap, 0, gameSession);
+    const boardB = openBoard(bSnap, 1, sessionB);
+    const wroteA = store.accountWrite(gameSession, {
+      operation_id: 'browser-sudoku-a', revision: baseSnap.revision, snapshot: aSnap,
+    });
+    assert.equal(wroteA.duplicate, false);
+    const wroteB = store.accountWrite(sessionB, {
+      operation_id: 'browser-sudoku-b', revision: baseSnap.revision, snapshot: bSnap,
+    });
+    assert.equal(wroteB.duplicate, false);
+    const mergedBoards = store.accountRead(gameSession).snapshot;
+    const kept = new Set([
+      mergedBoards.rounds[level]?.id,
+      ...(mergedBoards.queuedRounds?.[level] ?? []).map(board => board.id),
+    ].filter(Boolean));
+    assert.ok(kept.has(boardA.id) && kept.has(boardB.id));
+    reconciliation.push({
+      step: 'family · dual different boards fill-one merge',
+      a: boardA.id, b: boardB.id, kept: [...kept],
+    });
+    note(`PASS ${engine} · dual device different boards: A then B both kept (no 409) · ${boardA.id} + ${boardB.id}`);
+  }
+
   assert.deepEqual(errors, []);
   note(`PASS ${engine} · no page errors`);
 } finally {

@@ -295,11 +295,17 @@ export function setupEggMemory({
 
   function currentDailyView(family, at) {
     const daily = family.egg?.daily;
-    if (daily && daily.day === shanghaiDate(eggTrustedNow(daily, at))) return daily;
+    const playLeft = remainingStarts(family, EGG_GAME, at, 'practice');
+    // First settle leaves a settled daily on disk; a remote parent reset restores
+    // play quota without clearing it. Ignore that settled shell when a start remains.
+    if (daily && daily.day === shanghaiDate(eggTrustedNow(daily, at))) {
+      if (daily.settled && playLeft) return null;
+      return daily;
+    }
     const today = effectiveToday(at, family);
     // After a parent reset, egg.last still holds today's first award while another
     // start is allowed — stay on home so the primary button can open a replay.
-    if (family.egg?.last?.day === today && !remainingStarts(family, EGG_GAME, at, 'practice')) {
+    if (family.egg?.last?.day === today && !playLeft) {
       return {
         phase: 'done',
         length: Math.max(3, family.egg.last.bestPassed || 3),
@@ -994,6 +1000,15 @@ export function setupEggMemory({
     const at = now();
     const family = getFamily();
     const today = effectiveToday(at, family);
+
+    // Drop the settled first-award shell once a parent reset restores a start.
+    if (family.egg?.daily?.settled && remainingStarts(family, EGG_GAME, at, 'practice')) {
+      void update((f, t) => {
+        if (f.egg?.daily?.settled && remainingStarts(f, EGG_GAME, t, 'practice')) f.egg.daily = null;
+        return null;
+      }, { checkpoint: false }).then(() => render());
+      return;
+    }
 
     const picked = family.egg?.daily;
     // A challenge picked up from another device stays on hold, with no route
