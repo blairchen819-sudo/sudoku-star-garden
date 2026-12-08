@@ -305,7 +305,12 @@ export function setupEggMemory({
     const today = effectiveToday(at, family);
     // After a parent reset, egg.last still holds today's first award while another
     // start is allowed — stay on home so the primary button can open a replay.
-    if (family.egg?.last?.day === today && !playLeft) {
+    // A live booking (quota already spent on POST /game/rounds) must not fall back
+    // to the synthetic "done" shell, or beginDailyChallenge exits without a route.
+    const held = readHeldRecord();
+    const liveBooking = Boolean(held && typeof held.id === 'string' &&
+      (privateGame?.hasReservation?.(held.id) || (!held.confirmed && playLeft)));
+    if (family.egg?.last?.day === today && !playLeft && !liveBooking) {
       return {
         phase: 'done',
         length: Math.max(3, family.egg.last.bestPassed || 3),
@@ -477,11 +482,16 @@ export function setupEggMemory({
       Date.parse(`${serverToday}T00:00:00+08:00`) - Date.parse(`${held.day}T00:00:00+08:00`) === 86_400_000 &&
       !remainingStarts(family, EGG_GAME, at, 'practice');
     const dayUsable = typeof held.day === 'string' && (held.day >= targetDay || midnightSpan);
-    const notSettled = family.egg?.last?.day !== targetDay &&
-      (midnightSpan || family.egg?.last?.day !== held.day);
+    const alreadyOpen = family.protection?.rounds?.some(row => row.round_id === held.id);
+    const awardSettledToday = family.egg?.last?.day === targetDay;
+    // Parent reset reopens today while egg.last still marks the first award; the
+    // held / reserved booking is the remaining start, not a duplicate first play.
+    const replayReopen = awardSettledToday && !family.egg?.daily &&
+      (localHeld || Boolean(privateGame?.hasReservation?.(held.id)) || !held.confirmed);
+    const notSettled = (!awardSettledToday &&
+      (midnightSpan || family.egg?.last?.day !== held.day)) || replayReopen;
     const usable = epochMatch && typeof held.id === 'string' && dayUsable &&
-      !family.egg?.daily && notSettled &&
-      !family.protection?.rounds?.some(row => row.round_id === held.id);
+      !family.egg?.daily && notSettled && !alreadyOpen;
     if (usable) return held.id;
     // A confirmed booking from an earlier server day stays recorded until the
     // start click has checked the parent pause and released it. Clearing it
@@ -562,7 +572,10 @@ export function setupEggMemory({
         const reservedDay = privateGame?.roundDay?.(roundId);
         const trustedStartAt = privateGame?.roundStartedAt?.(roundId);
         rollEggDaily(fam, Number.isFinite(trustedStartAt) ? trustedStartAt : t);
-        if (currentDailyView(fam, t)) return null;
+        // Only an in-progress daily blocks reopen. Settled / synthetic "done" after
+        // egg.last must not abort once the server already accepted this booking.
+        const existingDaily = currentDailyView(fam, t);
+        if (existingDaily && !existingDaily.settled) return null;
         const message = !privateGame && startMessage(fam, EGG_GAME, t, 'practice');
         if (message) return message;
         // The server's booking day wins. A booking on a day that has already
@@ -574,7 +587,11 @@ export function setupEggMemory({
         const startAt = Number.isFinite(trustedStartAt) ? trustedStartAt : t;
         const targetDay = reservedDay ?? shanghaiDate(startAt);
         const replay = fam.egg?.last?.day === targetDay;
-        if (!bookingExpired && replay && !remainingStarts(fam, EGG_GAME, t, 'practice')) {
+        const bookingHeld = Boolean(privateGame?.hasReservation?.(roundId) || heldStart(fam) === roundId ||
+          fam.protection.rounds.some(row => row.round_id === roundId && row.game === EGG_GAME && !row.end_reason));
+        // Quota is already 0 after a successful POST /game/rounds; a held booking
+        // is the proof that this reopen still owns today's remaining start.
+        if (!bookingExpired && replay && !remainingStarts(fam, EGG_GAME, t, 'practice') && !bookingHeld) {
           return '今天的挑战已经开始或结束了。';
         }
         if (gameSetting(fam, EGG_GAME).paused) return PARENT_PAUSED_NOTICE;

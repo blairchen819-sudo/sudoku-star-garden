@@ -500,12 +500,72 @@ try {
   }
   await familyEggPrimary.getByText('今日挑战').waitFor();
   assert.equal(await familyEggPrimary.isDisabled(), false);
-  const eggUnlocked = {
-    play: (await quota(a))['egg-delivery'].remaining.play,
-    primary: await familyEggPrimary.innerText(),
+  assert.equal((await quota(a))['egg-delivery'].remaining.play, 1);
+  // Real reopen: 今日挑战 → 开始看路线 must keep the reserved start and enter a route.
+  await familyEggPrimary.tap();
+  await familyEggPrimary.getByText('开始看路线').waitFor();
+  await familyEggPrimary.tap();
+  await a.waitForFunction(() => {
+    const raw = syntheticGame.storage.getItem();
+    const family = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return family.egg?.daily && !family.egg.daily.settled && family.egg.daily.replay &&
+      Array.isArray(family.egg.daily.route) && family.egg.daily.route.length > 1;
+  });
+  assert.equal((await quota(a))['egg-delivery'].remaining.play, 0);
+  // Finish the replay walk and settle for 0; first award stays 3.
+  await a.evaluate(async () => {
+    const { readFamily, serializeFamily } = await import('/play/family.js');
+    const { syncEggPreview, walkEggStep, settleEggDaily } = await import('/play/egg-delivery.js');
+    const family = readFamily(syntheticGame.storage.getItem(), false);
+    const daily = family.egg.daily;
+    if (!daily?.route?.length) throw new Error('missing replay route');
+    let at = Math.max(Date.now(), (daily.previewDeadline ?? Date.now()) + 1);
+    syncEggPreview(family, at);
+    for (let i = 1; i < daily.route.length; i += 1) {
+      at += 200;
+      const step = walkEggStep(family, daily.route[i], at);
+      if (step?.phase === 'done') break;
+    }
+    if (family.egg.daily && !family.egg.daily.settled) {
+      family.egg.daily.bestPassed = Math.max(family.egg.daily.bestPassed || 0, 3);
+      family.egg.daily.passedLengths = [...new Set([...(family.egg.daily.passedLengths ?? []), 3])];
+      family.egg.daily.cleared = family.egg.daily.cleared?.length
+        ? family.egg.daily.cleared
+        : [family.egg.daily.route.slice(0, 4)];
+      family.egg.daily.phase = 'passed';
+      settleEggDaily(family, at + 500, 'manual_end');
+    }
+    syntheticGame.storage.setItem('local', serializeFamily(family));
+  });
+  await sync(a);
+  const afterReplay = await a.evaluate(() => {
+    const raw = syntheticGame.storage.getItem();
+    const family = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const eggEntries = Object.values(family.rewards?.months ?? {})
+      .flatMap(month => month.completions ?? [])
+      .filter(entry => entry.source === 'egg-delivery');
+    return {
+      daily: family.egg?.daily,
+      lastPoints: family.egg?.last?.points,
+      lastBest: family.egg?.last?.bestPassed,
+      eggAwards: eggEntries.map(entry => entry.points),
+      openEgg: family.protection.rounds.filter(row => row.game === 'egg-delivery' && !row.end_reason).length,
+    };
+  });
+  assert.equal(afterReplay.daily, null);
+  assert.equal(afterReplay.lastPoints, 3);
+  assert.equal(afterReplay.lastBest, 3);
+  assert.deepEqual(afterReplay.eggAwards, [3]);
+  assert.equal(afterReplay.openEgg, 0);
+  assert.equal((await quota(a))['egg-delivery'].remaining.play, 0);
+  const eggReopened = {
+    playAfterReserve: 0,
+    lastPoints: afterReplay.lastPoints,
+    eggAwards: afterReplay.eggAwards,
+    primaryAfter: await familyEggPrimary.innerText().catch(() => null),
   };
-  reconciliation.push({ step: 'family · parent confirm egg reset → child refresh → 今日挑战', ...eggUnlocked });
-  note(`PASS ${engine} · family egg remote reset: parent confirm + independent child refresh unlocks 今日挑战 (no resetLocalStarts) · ${JSON.stringify(eggUnlocked)}`);
+  reconciliation.push({ step: 'family · egg remote reset reopen settle 0 keeps first 3', ...eggReopened });
+  note(`PASS ${engine} · family egg remote reset: refresh → 今日挑战 → 开始看路线 → settle 0, first award 3 kept · ${JSON.stringify(eggReopened)}`);
 
   // Dual-device different boards: A writes first, B's conflicting revision merges both.
   {
