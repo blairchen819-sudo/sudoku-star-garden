@@ -122,12 +122,13 @@ function mergeEggOntoPrior(prior, incoming) {
     if (!equal(priorRedemptions.get(redemptionKey(entry)), entry)) return null;
   }
   const priorRounds = new Map(prior.protection.rounds.map(row => [row.round_id, row]));
+  // Egg-only rebase keeps the server's newer non-egg progress. A stale device
+  // board or tray snapshot must not block today's egg settlement.
   for (const [level, board] of Object.entries(incoming.rounds ?? {})) {
     if (!board) continue;
     const priorBoard = prior.rounds?.[level];
-    if (priorBoard?.id === board.id) {
-      if (!equal(board, priorBoard)) return null;
-    } else if (!priorRounds.has(board.id)) {
+    if (priorBoard?.id === board.id) continue;
+    if (!priorRounds.has(board.id)) {
       const clues = puzzleForRound(level, board)?.clues;
       const untouched = clues && !board.completed && board.marks.every(mark => !mark) &&
         board.values.every((value, idx) => !value || (value === clues[idx] && Boolean(clues[idx])));
@@ -146,8 +147,8 @@ function mergeEggOntoPrior(prior, incoming) {
     if (row.game === 'egg-delivery') continue;
     const prev = priorRounds.get(row.round_id);
     if (!prev) return null;
-    if (row.end_reason && prev.end_reason !== row.end_reason) return null;
-    if (row.snapshot && prev.snapshot && !equal(row.snapshot, prev.snapshot) && !prev.end_reason) return null;
+    if (row.end_reason && prev.end_reason && prev.end_reason !== row.end_reason) return null;
+    // Stale open-round snapshots from the offline device are ignored; prior wins.
   }
 
   const incomingEggRounds = incoming.protection.rounds.filter(row => row.game === 'egg-delivery' && row.mode !== 'observation');
@@ -159,19 +160,25 @@ function mergeEggOntoPrior(prior, incoming) {
       equal(prevSettled.summary, snapSettled.summary), 'round_already_ended', 409);
   }
   const hasNewSettlement = Boolean(snapSettled && !prevSettled?.end_reason);
+  // Zero-point replay after a parent reset ends a new round while egg.last stays on the first award.
+  const replaySettled = incomingEggRounds.find(row => row.end_reason && !priorRounds.get(row.round_id)?.end_reason &&
+    row.summary?.replay && row.summary?.points === 0 &&
+    incoming.egg?.last?.day === row.started_shanghai_date);
+  const hasReplaySettlement = Boolean(replaySettled);
   const activeId = incoming.egg?.daily && !incoming.egg.daily.settled ? incoming.egg.daily.roundId : null;
   const snapActive = activeId ? incomingEggRounds.find(row => row.round_id === activeId && !row.end_reason) : null;
   const prevActive = activeId ? priorRounds.get(activeId) : null;
   const hasNewActive = Boolean(snapActive && !prevActive?.end_reason &&
     (!prior.egg?.daily || (prior.egg.daily.roundId === activeId && !prior.egg.daily.settled &&
       !equal(prior.egg.daily, incoming.egg.daily))));
-  if (!hasNewSettlement && !hasNewActive) return null;
+  if (!hasNewSettlement && !hasNewActive && !hasReplaySettlement) return null;
   if (newEggCompletions.length > 1 ||
       (newEggCompletions.length === 1 && (!hasNewSettlement || newEggCompletions[0].roundId !== settledId))) {
     return null;
   }
   for (const row of incomingEggRounds) {
-    if ((hasNewSettlement && row.round_id === settledId) || (hasNewActive && row.round_id === activeId)) continue;
+    if ((hasNewSettlement && row.round_id === settledId) || (hasNewActive && row.round_id === activeId) ||
+        (hasReplaySettlement && row.round_id === replaySettled.round_id)) continue;
     const prev = priorRounds.get(row.round_id);
     if (!prev || (row.end_reason && prev.end_reason !== row.end_reason)) return null;
   }
@@ -203,6 +210,11 @@ function mergeEggOntoPrior(prior, incoming) {
       merged.rewards.months[month] ??= { completions: [], redemptions: [] };
       merged.rewards.months[month].completions.push(entry);
     }
+  }
+  if (hasReplaySettlement) {
+    upsertRound(replaySettled);
+    // Replay leaves egg.last on the first award; drop settled daily so v24 can still read the save.
+    merged.egg.daily = null;
   }
   if (hasNewActive) {
     upsertRound(snapActive);
@@ -258,8 +270,10 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         return { revision, duplicate: true };
       }
       requireThat(body.revision < revision, 'save_conflict', 409);
-      if (!(yield onlyCreditsSince(profile, body.revision, revision))) {
-        const merged = mergeEggOntoPrior(prior, snapshot);
+      // Full replace only when the gap is pure parent credits. Device credit-rebases in
+      // between must merge, or a later stale tab would wipe the earlier device's write.
+      if (!(yield onlyParentCreditsSince(profile, body.revision, revision))) {
+        const merged = mergeOfflineOntoPrior(prior, snapshot);
         requireThat(merged, 'save_conflict', 409);
         snapshot = merged.snapshot;
         rebasedEggLast = merged.settledLast;
@@ -591,12 +605,22 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     if (creditRebase) {
       yield run('INSERT INTO play_credit_rebases VALUES (?, ?, ?)', profile, next, body.revision);
     }
-    // The saved state is exactly this save plus parent credits, so the device can keep writing on top of it.
-    return { revision: next, duplicate: false, ...(creditRebase ? { credits: restoredCredits } : {}) };
+    // Report restored credits even on merge rebases so unrefreshed tabs advance.
+    return { revision: next, duplicate: false, ...(restoredCredits ? { credits: restoredCredits } : {}) };
   });
 
-  // True when every revision after the device's base was a parent credit or a
-  // credit-only rebase of a device save, so queued offline edits still apply.
+  // Pure parent credits only — used to decide a full-snapshot replace.
+  const onlyParentCreditsSince = flow(function* (profile, base, current) {
+    let at = current;
+    while (at > base) {
+      const credit = yield get('SELECT revision_before FROM parent_credits WHERE profile_id = ? AND revision_after = ?', profile, at);
+      if (!credit) return false;
+      at = credit.revision_before;
+    }
+    return at === base;
+  });
+
+  // Receipt retries still walk credit-only rebases so old tabs learn the jump size.
   const onlyCreditsSince = flow(function* (profile, base, current) {
     let at = current;
     while (at > base) {
@@ -608,6 +632,123 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     }
     return at === base;
   });
+
+  function boardProgress(board) {
+    if (!board) return -1;
+    const filled = (board.values ?? []).filter(Boolean).length;
+    const marks = (board.marks ?? []).filter(mark => mark).length;
+    return filled * 1000 + marks + (board.completed ? 1_000_000 : 0);
+  }
+
+  function boardBehind(older, newer) {
+    if (!older) return true;
+    if (!newer || older.id !== newer.id) return false;
+    if (!(older.values ?? []).every((value, index) => !value || value === newer.values[index])) return false;
+    // Pencil marks on empty cells must not be dropped by a "fast-forward".
+    return (older.marks ?? []).every((mark, index) => !mark || newer.values?.[index] || mark === newer.marks?.[index]);
+  }
+
+  function mergeSudokuBoards(priorBoard, incomingBoard) {
+    if (!incomingBoard) return priorBoard ? structuredClone(priorBoard) : null;
+    if (!priorBoard) return structuredClone(incomingBoard);
+    if (priorBoard.id !== incomingBoard.id) {
+      return structuredClone(boardProgress(incomingBoard) > boardProgress(priorBoard) ? incomingBoard : priorBoard);
+    }
+    if (equal(priorBoard, incomingBoard)) return structuredClone(priorBoard);
+    // Fast-forward only; concurrent fills on the same puzzle still conflict.
+    if (boardBehind(priorBoard, incomingBoard)) return structuredClone(incomingBoard);
+    if (boardBehind(incomingBoard, priorBoard)) return structuredClone(priorBoard);
+    return null;
+  }
+
+  // Merge additive offline progress onto the newer server save: egg, insect-style
+  // completions already validated later, and sudoku boards from either device.
+  function mergeOfflineOntoPrior(prior, incoming) {
+    const eggMerged = mergeEggOntoPrior(prior, incoming);
+    if (eggMerged) {
+      const withBoards = eggMerged.snapshot;
+      // Egg rebase keeps the server's boards; stale incoming boards are ignored.
+      withBoards.clockFloor = Math.max(prior.clockFloor ?? 0, incoming.clockFloor ?? 0);
+      withBoards.wallFloor = Math.max(prior.wallFloor ?? 0, incoming.wallFloor ?? 0);
+      return { snapshot: withBoards, settledLast: eggMerged.settledLast };
+    }
+    // Additive offline play (insect / detective / sudoku fills): keep prior progress and
+    // fold in new completions, ended rounds, and board digits. Settlement rules still run.
+    const priorCompletions = new Map(ledger(prior.rewards, 'completions').map(entry => [entry.roundId, entry]));
+    const added = [];
+    for (const entry of ledger(incoming.rewards, 'completions')) {
+      const seen = priorCompletions.get(entry.roundId);
+      if (seen) {
+        if (!equal(seen, entry)) return null;
+      } else if (entry.source === PARENT_CREDIT_SOURCE) {
+        return null;
+      } else {
+        added.push(entry);
+      }
+    }
+    for (const [id, entry] of priorCompletions) {
+      const match = ledger(incoming.rewards, 'completions').find(item => item.roundId === id);
+      // Stale devices must already carry prior earnings (parent credits were restored above).
+      if (!equal(match, entry)) return null;
+    }
+    for (const entry of ledger(prior.rewards, 'redemptions')) {
+      const match = ledger(incoming.rewards, 'redemptions').find(item => redemptionKey(item) === redemptionKey(entry));
+      if (!equal(match, entry)) return null;
+    }
+    const newRedemptions = ledger(incoming.rewards, 'redemptions').filter(entry =>
+      !ledger(prior.rewards, 'redemptions').some(item => redemptionKey(item) === redemptionKey(entry)));
+    const priorRounds = new Map(prior.protection.rounds.map(row => [row.round_id, row]));
+    const incomingRounds = new Map(incoming.protection.rounds.map(row => [row.round_id, row]));
+    for (const [id, prev] of priorRounds) {
+      const row = incomingRounds.get(id);
+      if (!row) continue; // Keep server-only rounds the offline device has not read yet.
+      if (prev.end_reason && row.end_reason && prev.end_reason !== row.end_reason) return null;
+      if (prev.end_reason && !row.end_reason) return null;
+    }
+    const merged = structuredClone(prior);
+    merged.clockFloor = Math.max(prior.clockFloor ?? 0, incoming.clockFloor ?? 0);
+    merged.wallFloor = Math.max(prior.wallFloor ?? 0, incoming.wallFloor ?? 0);
+    merged.rounds = { ...structuredClone(prior.rounds ?? {}) };
+    for (const [level, board] of Object.entries(incoming.rounds ?? {})) {
+      const nextBoard = mergeSudokuBoards(merged.rounds[level], board);
+      if (board && merged.rounds[level] && nextBoard === null) return null;
+      if (nextBoard) merged.rounds[level] = nextBoard;
+    }
+    merged.score = Math.max(prior.score ?? 0, incoming.score ?? 0);
+    for (const row of incoming.protection.rounds) {
+      const prev = priorRounds.get(row.round_id);
+      if (!prev) {
+        // Only fold in brand-new rounds that also carry a new ledger entry (settlement).
+        if (!added.some(entry => entry.roundId === row.round_id)) return null;
+        merged.protection.rounds.push(structuredClone(row));
+      } else if (!prev.end_reason && row.end_reason) {
+        const idx = merged.protection.rounds.findIndex(item => item.round_id === row.round_id);
+        merged.protection.rounds[idx] = structuredClone(row);
+      } else if (!prev.end_reason && !equal(row, prev)) {
+        // Open-round progress stays on the normal +1 path so concurrent trays conflict.
+        return null;
+      }
+    }
+    for (const entry of added) {
+      const month = monthKey(entry.at);
+      merged.rewards.months[month] ??= { completions: [], redemptions: [] };
+      merged.rewards.months[month].completions.push(structuredClone(entry));
+    }
+    for (const entry of newRedemptions) {
+      const month = monthKey(entry.at);
+      merged.rewards.months[month] ??= { completions: [], redemptions: [] };
+      merged.rewards.months[month].redemptions.push(structuredClone(entry));
+    }
+    if (incoming.egg) {
+      merged.egg ??= structuredClone(incoming.egg);
+      merged.egg.taught = Boolean(prior.egg?.taught || incoming.egg?.taught);
+      merged.egg.seen ??= {};
+      for (const [len, list] of Object.entries(incoming.egg.seen ?? {})) {
+        merged.egg.seen[len] = [...new Set([...(merged.egg.seen[len] ?? []), ...list])];
+      }
+    }
+    return { snapshot: merged, settledLast: null };
+  }
 
   const credit = flow(function* (session, profile, body) {
     shape(body, { credit_id: id, points: validCreditPoints });

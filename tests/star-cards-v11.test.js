@@ -77,18 +77,17 @@ test('a pending card marker survives the family save and is consumed by the draw
   assert.equal(settleStarDraw(stored, id, [5]).id, draw.id);
 });
 
-test('public offline cache lists every album module and card image at cache v15, shell keyed by /', () => {
+test('album assets stay listed while the retired public worker drops every old offline cache', () => {
   assert.deepEqual(PUBLIC_STAR_ASSETS, ['star-album.js', 'star-ledger.js', 'star-view.js', 'star-cards.css',
     'media/constellations/catalog.js', 'media/constellations/credits.html',
     'media/constellations/D3-CELESTIAL-LICENSE.txt', ...STAR_CARDS.map(card => card.image.src)]);
   for (const path of PUBLIC_STAR_ASSETS) assert.ok(statSync(new URL(path, dist)).size > 0, path);
   const worker = read('../dist/games-common.js');
-  // Advance past live v19 so installed tabs pick up parent controls on top of tray detective.
-  assert.match(worker, /const cacheGeneration = 20;/);
-  assert.match(worker, /-parent-controls:\$\{scope\}/);
-  assert.match(worker, /const paths = \[\n {4}'', 'style\.css'/);
-  assert.doesNotMatch(worker, /'index\.html', 'style\.css'/);
-  assert.match(worker, /\.\.\.PUBLIC_STAR_ASSETS,\n {2}\];/);
+  // The welcome page needs the family code, so installed v19 public tabs must not keep serving the old shell.
+  assert.match(worker, /RETIRED_PUBLIC_CACHE_PREFIX = 'star-garden-offline-'/);
+  assert.match(worker, /if \(name\.startsWith\(RETIRED_PUBLIC_CACHE_PREFIX\)\) await caches\.delete\(name\);/);
+  assert.match(worker, /await self\.registration\.unregister\(\);/);
+  assert.doesNotMatch(worker, /addEventListener\('fetch'|cache\.addAll/);
 });
 
 test('private shell, Edge bundle and family modules do not load the album', () => {

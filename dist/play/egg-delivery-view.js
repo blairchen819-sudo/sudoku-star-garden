@@ -297,7 +297,9 @@ export function setupEggMemory({
     const daily = family.egg?.daily;
     if (daily && daily.day === shanghaiDate(eggTrustedNow(daily, at))) return daily;
     const today = effectiveToday(at, family);
-    if (family.egg?.last?.day === today) {
+    // After a parent reset, egg.last still holds today's first award while another
+    // start is allowed — stay on home so the primary button can open a replay.
+    if (family.egg?.last?.day === today && !remainingStarts(family, EGG_GAME, at, 'practice')) {
       return {
         phase: 'done',
         length: Math.max(3, family.egg.last.bestPassed || 3),

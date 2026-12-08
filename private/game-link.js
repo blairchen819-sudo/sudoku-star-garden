@@ -132,8 +132,16 @@ async function launch(status) {
     return;
   }
   const grant = JSON.parse(sessionStorage.getItem(grantKey) ?? localStorage.getItem(pairedGrantKey) ?? 'null');
+  // Hosted play opens only with a grant from the welcome page's family code (or a parent-paired device),
+  // so tabs still holding an email or portal grant from before the family entry go through the code too.
+  if (directFamily() && (!grant || (!grant.paired && (!grant.entry || Date.parse(grant.expires_at) <= Date.now())))) {
+    if (grant) clearGameGrant(grant, { discardQueue: false });
+    status.textContent = '请先在欢迎页输入家庭密码。';
+    location.replace('/' + location.hash);
+    return;
+  }
   if (!grant) {
-    status.textContent = directFamily() ? '请登录已获授权的家庭玩法账号。' : '请从家长私库发游戏会话。';
+    status.textContent = '请从家长私库发游戏会话。';
     return;
   }
   const shell = document.getElementById('private-shell');
@@ -168,6 +176,7 @@ async function launch(status) {
     }
     return result;
   }
+  const closedNotice = directFamily() ? '会话已失效，请退出家庭后重新输入家庭密码。' : '会话已失效，请返回家长私库。';
   let revoked = false;
   let assetUnavailable = false;
   let retrying = 0;
@@ -295,9 +304,15 @@ async function launch(status) {
     if ([401, 403].includes(error.status)) {
       queue.discard();
       clearGameGrant(grant);
+      if (directFamily() && !grant.paired) {
+        status.textContent = '家庭密码已更换或入口已关闭，请重新输入家庭密码。';
+        location.replace('/' + location.hash);
+        return;
+      }
       if (grant.account && error.message === 'session_revoked') {
         clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch + 1 });
-        status.textContent = '会话已撤回，旧待送改动已丢弃。请返回家长私库。';
+        status.textContent = directFamily() ? '会话已撤回，旧待送改动已丢弃。请退出家庭后重新输入家庭密码。'
+          : '会话已撤回，旧待送改动已丢弃。请返回家长私库。';
         return;
       }
     }
@@ -337,7 +352,7 @@ async function launch(status) {
     queue.discard();
     clearGameGrant(grant);
     shell.hidden = shell.inert = true;
-    status.textContent = directFamily() ? '会话已失效。请切换玩法账号后重新登录。'
+    status.textContent = directFamily() ? '会话已失效。请退出家庭后重新输入家庭密码。'
       : grant.account ? '会话已失效，旧待送改动已丢弃。请返回家长私库。' : '会话已失效，请返回家长私库。';
   }
   let readingLimits;
@@ -635,7 +650,7 @@ async function launch(status) {
       pendingStarts.add(id);
     },
     async updateLobby(update, change, options) {
-      if (closed()) return '会话已失效，请返回家长私库。';
+      if (closed()) return closedNotice;
       if (options?.checkpoint !== false) return update(change, options);
       if (!closed() && !offline) {
         try { await refreshLimits(); } catch { /* Check the previously authorized device slots. */ }
@@ -653,7 +668,7 @@ async function launch(status) {
       }, options);
     },
     async reserve(localId, game, { plan, item, bankVersion, duration, mode, difficulty, signature } = {}) {
-      if (closed()) return '会话已失效，请返回家长私库。';
+      if (closed()) return closedNotice;
       if (importedStarts(game) && !this.quota(game, mode ?? plan?.mode).available) return '今天的开局次数已用完。';
       const ticket = {
         round_id: 'ui-' + localId.replaceAll(':', '-'), game,

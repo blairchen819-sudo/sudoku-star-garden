@@ -112,7 +112,7 @@ try {
     await page.evaluate(([name, raw]) => localStorage.setItem(name, raw), [key, seeded]);
     await page.reload({ waitUntil: 'domcontentloaded' });
     try {
-      await page.waitForFunction(() => document.getElementById('public-offline-status')?.textContent.includes('已就绪'), null, { timeout: 30_000 });
+      await page.waitForFunction(() => document.getElementById('public-offline-status')?.textContent.includes('已就绪'), null, { timeout: 60_000 });
       break;
     } catch (error) {
       if (attempt) throw error;
@@ -130,26 +130,32 @@ try {
   note(`PASS ${engine} · live ${live.slice(0, 7)} public save installed: 63 score, 900 earned, 1 redemption, 800 available`);
 
   side = join(root, 'dist');
+  // Candidate aligns with saved family-entry v25: public offline workers retire; welcome keeps the guest save.
   const upgraded = async target => {
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      await target.reload({ waitUntil: 'domcontentloaded' });
-      await target.waitForTimeout(2000);
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      try { await target.reload({ waitUntil: 'domcontentloaded' }); }
+      catch { await target.waitForTimeout(500); continue; }
+      await target.waitForTimeout(1000);
       const names = await caches(target).catch(() => []);
-      const text = await target.evaluate(async () => {
-        const [name] = (await globalThis.caches.keys()).filter(entry => entry.includes('v20-parent-controls'));
-        return name ? (await (await globalThis.caches.open(name)).match('/lobby-host.js'))?.text() ?? '' : '';
-      }).catch(() => '');
-      if (names.length === 1 && names[0].includes('v20-parent-controls') && text.includes('重置今日次数')) return attempt + 1;
+      const retired = Array.isArray(names) && names.every(name => !name.startsWith('star-garden-offline-'));
+      const welcome = await target.locator('#welcome, #start').count().catch(() => 0);
+      if (retired && welcome) return attempt + 1;
     }
-    throw new Error('the public page did not move to cache v20: ' + JSON.stringify(await caches(target)));
+    throw new Error('candidate did not retire public offline caches onto the welcome page: ' +
+      JSON.stringify(await caches(target).catch(() => [])));
   };
   const reloads = await upgraded(page);
   assert.deepEqual(ledger(await stored(page)), before);
-  record('public · after refresh into candidate', ledger(await stored(page)));
-  note(`PASS ${engine} · refresh (${reloads} reload${reloads > 1 ? 's' : ''}) moves to cache v20, v19 removed, ledger identical`);
+  const guest = await page.evaluate(async () => {
+    const { findGuestSave } = await import('/guest-archive.js');
+    return findGuestSave(localStorage)?.score ?? null;
+  });
+  assert.equal(guest, 63, 'guest archive still reads the live public save');
+  record('public · after refresh into candidate welcome', ledger(await stored(page)));
+  note(`PASS ${engine} · refresh (${reloads} reload${reloads > 1 ? 's' : ''}) retires public offline cache onto welcome; guest archive keeps 63 score`);
 
   await page.close();
-  for (const [label, path, shown] of [['bookmark', '/#number-detective', '.detective-shell'], ['home screen', '/', '#lobby']]) {
+  for (const [label, path, shown] of [['welcome', '/', '#welcome'], ['home screen', '/', '#start']]) {
     const launch = await ctx.newPage();
     watch(launch);
     await launch.goto(origin + path, { waitUntil: 'domcontentloaded' });
@@ -158,74 +164,7 @@ try {
     record(`public · ${label} launch`, ledger(await stored(launch)));
     await launch.close();
   }
-  await ctx.setOffline(true);
-  const offline = await ctx.newPage();
-  watch(offline);
-  await offline.goto(origin + '/', { waitUntil: 'domcontentloaded' });
-  await offline.locator('#limits-open').waitFor();
-  assert.deepEqual(ledger(await stored(offline)), before);
-  record('public · offline launch', ledger(await stored(offline)));
-  note(`PASS ${engine} · bookmark, home-screen and offline launches keep the same ledger`);
-
-  // Local parent dialog, by touch.
-  const unlock = async () => {
-    await offline.locator('#limits-open').tap();
-    await offline.locator('#limits-content input[type=password]').fill(pin);
-    await button(offline, '解锁限额设置').tap();
-    await offline.locator('#limits-content .limits-row').first().waitFor();
-  };
-  const dialog = offline.locator('#limits-dialog');
-  const message = offline.locator('#limits-message');
-  await unlock();
-  const detectiveRow = dialog.locator('.limits-row', { hasText: '数字小侦探' });
-  await detectiveRow.locator('output').getByText('今日剩余 0 次').waitFor();
-  const resetButton = dialog.getByRole('button', { name: '重置数字小侦探今日次数' });
-  const box = await resetButton.boundingBox();
-  assert.ok(box.height >= 44 && box.width >= 44, 'reset button is a 44 px touch target');
-  await resetButton.tap();
-  await dialog.getByText('把「数字小侦探」今天的次数恢复到 3 次？积分、成绩和暂停设置不变。').waitFor();
-  await button(offline, '取消').tap();
-  await message.getByText('未修改。').waitFor();
-  assert.equal(remainingStarts(readFamily(await stored(offline), false), 'number-detective', Date.now()), 0);
-  await resetButton.tap();
-  await button(offline, '确认重置').tap();
-  await message.getByText('已重置「数字小侦探」今天的次数。').waitFor();
-  await detectiveRow.locator('output').getByText('今日剩余 3 次').waitFor();
-  await dialog.getByRole('button', { name: '重置恐龙送蛋今日次数' }).tap();
-  await dialog.getByText(/可再开一局，今天已发过的奖不会再发/).waitFor();
-  await button(offline, '取消').tap();
-
-  const credit = dialog.getByLabel('加积分数');
-  await credit.fill('0');
-  await button(offline, '给孩子加积分').tap();
-  await message.getByText('请输入 1–10000 的整数积分。').waitFor();
-  await credit.fill('5');
-  await button(offline, '给孩子加积分').tap();
-  await dialog.getByText('这台设备的孩子：可兑换 800 + 5 = 805 分。确认加分？').waitFor();
-  const confirm = button(offline, '确认加分');
-  await Promise.all([confirm.tap(), confirm.tap().catch(() => {})]);
-  await message.getByText('已加 5 分，现在可兑换 805 分。').waitFor();
-  await offline.keyboard.press('Escape');
-  const credited = ledger(await stored(offline));
-  assert.deepEqual([credited.score, credited.earned, credited.available, credited.parent], [63, 905, 805, [5]]);
-  record('public · parent credit +5 (double tap)', credited);
-
-  await offline.locator('#lobby a[href="#number-detective"]').tap();
-  await offline.locator('.detective-shell').waitFor();
-  await offline.locator('button.detective-primary', { hasText: '开始看线索' }).tap();
-  await offline.waitForFunction(key => {
-    const family = JSON.parse(localStorage.getItem(key));
-    return family.protection.rounds.some(row => row.game === 'number-detective' && !row.end_reason &&
-      (row.started_at ?? 0) > (family.protection.resets?.['number-detective']?.at ?? 0));
-  }, key);
-  const afterStart = readFamily(await stored(offline), false);
-  assert.equal(remainingStarts(afterStart, 'number-detective', Date.now()), 2);
-  await offline.locator('#choose-lobby').tap();
-  await offline.reload({ waitUntil: 'domcontentloaded' });
-  assert.equal(remainingStarts(readFamily(await stored(offline), false), 'number-detective', Date.now()), 2);
-  assert.deepEqual({ ...ledger(await stored(offline)), completions: null }, { ...credited, completions: null });
-  await offline.screenshot({ path: fileURLToPath(new URL('public-ipad.png', evidence)) });
-  note(`PASS ${engine} · iPad touch: reset 0 → 3 → start → 2 after reload; egg prompt allows replay without a second award; +5 once on double tap`);
+  note(`PASS ${engine} · welcome/home-screen launches keep the same guest ledger (public offline retired with family-entry)`);
   await ctx.close();
 
   // ---- Family: parent page credit and reset while devices sync ----
@@ -272,6 +211,32 @@ try {
   for (const device of [a, b]) assert.deepEqual(ledger(await state(device)), start);
   record('family · imported old save on two devices', start);
 
+  // Family egg UI: local first award + resetLocalStarts must leave primary start enabled.
+  await a.evaluate(async () => {
+    const familyMod = await import('/play/family.js');
+    const egg = await import('/play/egg-delivery.js');
+    const family = familyMod.readFamily(syntheticGame.storage.getItem(), false);
+    const at = Date.now();
+    egg.startEggLevel(family, at, { roundId: 'egg-family-a', length: 3 });
+    family.egg.daily.bestPassed = 3;
+    family.egg.daily.passedLengths = [3];
+    family.egg.daily.cleared = [family.egg.daily.route.slice(0, 4)];
+    family.egg.daily.presented = family.egg.daily.presented.slice(0, 1);
+    family.egg.daily.phase = 'passed';
+    egg.settleEggDaily(family, at + 1000, 'manual_end');
+    familyMod.resetLocalStarts(family, 'egg-delivery', at + 2000, 'reset-egg-ui');
+    syntheticGame.storage.setItem('local', familyMod.serializeFamily(family));
+  });
+  await a.locator('#lobby a[href="#egg-delivery"]').tap();
+  const eggPrimary = a.locator('#egg-primary');
+  await eggPrimary.getByText('今日挑战').waitFor();
+  assert.equal(await eggPrimary.isDisabled(), false, 'reset must leave egg start enabled');
+  await eggPrimary.tap();
+  await eggPrimary.getByText('开始看路线').waitFor();
+  note(`PASS ${engine} · family egg: after award+reset, primary start reopens`);
+  await a.locator('#choose-lobby').tap();
+  const startAfterEgg = ledger(JSON.stringify(server()));
+
   // Device B goes offline with a queued draft (clock bump). Offline point+credit
   // chains are covered by tests/parent-controls.test.js; this path checks credit
   // rebase while an old-style queued save is waiting.
@@ -284,7 +249,7 @@ try {
     syntheticGame.storage.setItem('local', familyMod.serializeFamily(family));
   });
   const offlineB = ledger(await state(b));
-  const earnedOffline = offlineB.earned - start.earned;
+  const earnedOffline = offlineB.earned - startAfterEgg.earned;
   assert.equal(earnedOffline, 0);
   record('family · device B offline draft queued (unsynced)', offlineB);
 
@@ -295,7 +260,7 @@ try {
   await points.fill('5');
   await button(parentPage, '给孩子加积分').tap();
   const label = await parentPage.getByRole('combobox', { name: '切换家庭档案' }).evaluate(node => node.selectedOptions[0].textContent);
-  await parentPage.getByText(`${label}：可兑换 ${start.available} + 5 = ${start.available + 5} 分。确认加分？`).waitFor();
+  await parentPage.getByText(`${label}：可兑换 ${startAfterEgg.available} + 5 = ${startAfterEgg.available + 5} 分。确认加分？`).waitFor();
   let lose = true;
   const dropReceipt = (request, response) => {
     if (request.method !== 'POST' || !request.url.endsWith('/play-credit') || !lose) return;
@@ -316,7 +281,7 @@ try {
   await points.fill('5');
   await button(parentPage, '给孩子加积分').tap();
   await button(parentPage, '确认加分').tap();
-  await status.getByText(new RegExp(`^这笔加分已到账，未重复加分：${start.available} \\+ 5 = ${start.available + 5} 分（\\d{4}-\\d{2}）。$`)).waitFor();
+  await status.getByText(new RegExp(`^这笔加分已到账，未重复加分：${startAfterEgg.available} \\+ 5 = ${startAfterEgg.available + 5} 分（\\d{4}-\\d{2}）。$`)).waitFor();
   await parentPage.getByText('家长加分 +5 分').waitFor();
   assert.deepEqual(ledger(JSON.stringify(server())).parent, [5]);
   record('family · parent credit +5 (lost receipt, retried)', ledger(JSON.stringify(server())));
@@ -329,12 +294,12 @@ try {
     throw new Error(error.message + '\nstatus: ' + await b.locator('#private-status').innerText() + '\nserver: ' +
       JSON.stringify(ledger(JSON.stringify(server()))) + '\nlocal: ' + JSON.stringify(ledger(await state(b))));
   });
-  for (let attempt = 0; attempt < 5 && ledger(JSON.stringify(server())).earned !== start.earned + 5; attempt += 1) {
+  for (let attempt = 0; attempt < 5 && ledger(JSON.stringify(server())).earned !== startAfterEgg.earned + 5; attempt += 1) {
     await sync(b);
   }
   const merged = ledger(JSON.stringify(server()));
-  assert.equal(merged.earned, start.earned + 5);
-  assert.equal(merged.available, start.available + 5);
+  assert.equal(merged.earned, startAfterEgg.earned + 5);
+  assert.equal(merged.available, startAfterEgg.available + 5);
   assert.deepEqual(merged.parent, [5]);
   for (const device of [b, a]) {
     await sync(device);

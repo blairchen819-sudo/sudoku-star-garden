@@ -296,7 +296,7 @@ function showProfile() {
   if (directFamily() || policy.publicParent) $('pair').hidden = true;
   if (policy.publicParent) {
     $('launch').textContent = '进入家庭游戏';
-    $('launch').disabled = !profile || !parentPlayEnabled;
+    $('launch').disabled = !profile || (!directFamily() && !parentPlayEnabled);
   }
   accessControls.hidden = !profile || !policy.publicParent;
   if (policy.publicParent) {
@@ -314,7 +314,7 @@ async function showGameAccess() {
   if (!profile) return;
   const parentPlay = await parent(path() + '/parent-play');
   parentPlayEnabled = parentPlay.enabled;
-  $('launch').disabled = !parentPlayEnabled;
+  $('launch').disabled = !directFamily() && !parentPlayEnabled;
   const parentToggle = document.createElement('button');
   parentToggle.textContent = parentPlayEnabled ? '关闭家长账号续玩' : '开启家长账号续玩';
   parentToggle.onclick = run(async () => {
@@ -323,6 +323,13 @@ async function showGameAccess() {
     await showGameAccess();
   });
   accessControls.append(parentToggle);
+  const unlockEntry = document.createElement('button');
+  unlockEntry.textContent = '清除家庭入口试错锁定';
+  unlockEntry.onclick = run(async () => {
+    await parent('/family/entry/unlock', 'POST', {});
+    $('status').textContent = '家庭入口试错锁定已清除，可重新输入家庭密码。';
+  });
+  accessControls.append(unlockEntry);
   const state = await parent(path() + '/game-access');
   const label = document.createElement('p');
   label.textContent = state.assigned ? (state.enabled ? '家庭玩法账号同步已开启' : '家庭玩法账号同步已关闭') : '此档案尚未绑定玩法账号';
@@ -391,6 +398,11 @@ for (const [id, enabled] of [['consent', true], ['revoke', false]]) {
   });
 }
 $('launch').onclick = run(async () => {
+  // Hosted play opens only through the family code on the welcome page.
+  if (directFamily()) {
+    location.assign('/');
+    return;
+  }
   if (policy.accountSync) {
     const previous = currentGrant();
     if (!policy.publicParent && previous?.account && previous.profile === profile.id && !localGrantClosed(localStorage, previous) &&

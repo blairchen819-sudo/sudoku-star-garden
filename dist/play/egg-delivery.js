@@ -406,9 +406,12 @@ export function settleEggDaily(family, at, reason = 'manual_end') {
   if (award) {
     recordCompletion(family.rewards, daily.roundId, award, settleAt, EGG_GAME);
   }
-  return isReplay
-    ? { roundId: daily.roundId, day: daily.day, bestPassed: points, points: award, reason, at: settleAt, replay: true }
-    : family.egg.last;
+  if (isReplay) {
+    // Drop the zero-award settled daily so exact v24 parsers can still read the save.
+    family.egg.daily = null;
+    return { roundId: daily.roundId, day: daily.day, bestPassed: points, points: award, reason, at: settleAt, replay: true };
+  }
+  return family.egg.last;
 }
 
 // The original 120-second round limit applies to each remembered walk. Pauses

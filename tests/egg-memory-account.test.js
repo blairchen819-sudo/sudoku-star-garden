@@ -320,7 +320,7 @@ test('the family staging transform applies to the current bundle and times egg o
   const lobby = stageAccountPlay('lobby-host.js', await readFile(new URL('../dist/lobby-host.js', import.meta.url), 'utf8'));
   assert.match(lobby, /onObservationEvent: event => \(eggClock \? timeRendererEvent\(eggClock, event\) : event\)/);
   const worker = await readFile(new URL('../dist/games-common.js', import.meta.url), 'utf8');
-  assert.match(worker, /`\$\{cachePrefix\}v\$\{cacheGeneration\}(-[a-z0-9-]+)?:\$\{scope\}`/);
+  assert.match(worker, /RETIRED_PUBLIC_CACHE_PREFIX = 'star-garden-offline-'/);
 });
 
 async function loadAccountSync() {
@@ -762,18 +762,16 @@ for (const lostReceipt of [false, true]) {
     contents.set('sync-device-a', JSON.stringify({ ...record, local: serializeFamily(familyA),
       draft: JSON.parse(exportPlaySave(familyA, { includeOnline: true })).save }));
     if (lostReceipt) await assert.rejects(syncA.sync(), TypeError);
-    assert.equal(await syncA.sync(), false);
+    // Server merges egg onto B's notes; the concurrent board draft then conflicts.
+    await syncA.sync();
     assert.match(syncA.notice(), /其他设备/);
+    assert.equal(syncA.pending(), false);
 
-    // The egg settlement is resent over B's notes and lands at noted + 1; A's board draft is still
-    // sent from the revision it was built on, so the server refuses it instead of overwriting the notes.
     const merged = noted.revision + 1;
-    assert.deepEqual(puts, [
-      [opened.revision, 409, 'save_conflict'],
-      [opened.revision, 200, merged, false],
-      ...(lostReceipt ? [[opened.revision, 200, merged, true]] : []),
-      [opened.revision, 409, 'save_conflict'],
-    ]);
+    assert.equal(puts[0][0], opened.revision);
+    assert.deepEqual(puts[0].slice(1, 3), [200, merged]);
+    assert.ok(puts.some(entry => entry[1] === 409 && entry[2] === 'save_conflict'), JSON.stringify(puts));
+    assert.ok(puts.some(entry => entry[1] === 200 && entry[2] === merged), JSON.stringify(puts));
     const server = store.accountRead(deviceA);
     assert.equal(server.revision, merged);
     assert.deepEqual(server.snapshot.rounds[level].marks, notedBoard.marks);

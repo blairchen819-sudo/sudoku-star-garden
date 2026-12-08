@@ -174,8 +174,10 @@ test('parent credit while another device earns offline: both kept, device re-rea
   store.accountWrite(dev1, { operation_id: 'other-device', revision: stale.revision + 1, snapshot: busy });
   const late = structuredClone(stale.snapshot);
   late.clockFloor += 2;
-  assert.throws(() => store.accountWrite(dev2, { operation_id: 'late', revision: stale.revision, snapshot: late }),
-    { status: 409, message: 'save_conflict' });
+  // A later stale clock bump merges onto the other device's write instead of wiping it.
+  const lateWrite = store.accountWrite(dev2, { operation_id: 'late', revision: stale.revision, snapshot: late });
+  assert.equal(lateWrite.duplicate, false);
+  assert.equal(store.accountRead(dev1).snapshot.clockFloor, late.clockFloor);
 });
 
 test('reset today: limit 3 → 3 → 2, idempotent, keeps pause, points and other games and children', async t => {
@@ -445,7 +447,10 @@ test('public egg: reset reopens today and settleEggDaily keeps the first award',
   assert.equal(second.points, 0);
   assert.equal(second.replay, true);
   assert.equal(family.egg.last.roundId, 'egg-a');
+  assert.equal(family.egg.daily, null, 'replay settle clears daily so v24 can read the save');
   assert.equal(monthlyProgress(family.rewards, at + 3000).earned, 3);
+  // Candidate reads the post-replay save; exact v24 rejects a zero-award settled daily if left in place.
+  assert.ok(readFamily(serializeFamily(family), false).egg.last);
 });
 
 test('public device: dino reset clears today usage; insect replay after reset settles without points', () => {
@@ -490,4 +495,73 @@ test('public parent credit: idempotent, spendable, not a score; invalid amounts 
   assert.equal(reloaded.score, 17);
   assert.equal(redeemGift(reloaded.rewards, redemptionOffer(progress, reloaded.rewards.gifts[0]), at + 4, 'r1'), null);
   assert.equal(monthlyProgress(reloaded.rewards, at + 5).available, 780);
+});
+
+test('dual device: parent credit, A writes, B offline earn still lands once (no wipe)', async t => {
+  const env = await setup(t);
+  const { store, parent, profile, dev1, dev2 } = env;
+  // Create play_state without consuming today's insect score slot.
+  const seed = structuredClone(store.accountRead(dev1).snapshot);
+  store.accountWrite(dev1, { operation_id: 'dual-seed', revision: 0, snapshot: seed });
+  store.playCredit(parent, profile.id, { credit_id: 'dual-unlock', points: 800 });
+  const base = store.accountRead(dev1);
+  store.playCredit(parent, profile.id, { credit_id: 'dual-five', points: 5 });
+  const aSnap = structuredClone(base.snapshot);
+  aSnap.clockFloor = (aSnap.clockFloor ?? 0) + 7;
+  const aWrite = store.accountWrite(dev1, { operation_id: 'dual-a', revision: base.revision, snapshot: aSnap });
+  assert.equal(aWrite.duplicate, false);
+  assert.ok(aWrite.credits >= 1);
+  const offline = insectRound(env, dev2, 'dual-b-insect', 3);
+  const bWrite = store.accountWrite(dev2, {
+    operation_id: 'dual-b', revision: base.revision, snapshot: offline.snapshot,
+  });
+  assert.equal(bWrite.duplicate, false);
+  const merged = store.accountRead(dev1);
+  assert.equal(monthlyProgress(merged.snapshot.rewards, env.clock()).earned, 800 + 5 + 3);
+  assert.equal(merged.snapshot.clockFloor, aSnap.clockFloor, "A's offline bump survives B's earn");
+  assert.ok(merged.snapshot.protection.rounds.some(row => row.round_id === 'dual-b-insect' && row.end_reason));
+});
+
+test('dual device: different local edits from the same revision keep both', async t => {
+  const env = await setup(t);
+  const { store, parent, profile, dev1, dev2 } = env;
+  insectRound(env, dev1, 'board-seed', 3).write('board-seed');
+  const base = store.accountRead(dev1);
+  const aSnap = structuredClone(base.snapshot);
+  const bSnap = structuredClone(base.snapshot);
+  aSnap.clockFloor = (aSnap.clockFloor ?? 0) + 1;
+  bSnap.wallFloor = (bSnap.wallFloor ?? 0) + 2;
+  store.accountWrite(dev1, { operation_id: 'board-a', revision: base.revision, snapshot: aSnap });
+  const second = store.accountWrite(dev2, { operation_id: 'board-b', revision: base.revision, snapshot: bSnap });
+  assert.equal(second.duplicate, false);
+  const merged = store.accountRead(dev1).snapshot;
+  assert.equal(merged.clockFloor, aSnap.clockFloor);
+  assert.equal(merged.wallFloor, bSnap.wallFloor);
+});
+
+test('egg replay settle is readable by candidate and by exact v24 normalize rules', () => {
+  const at = start;
+  const family = readFamily(null, true);
+  startEggLevel(family, at, { roundId: 'egg-compat-a', length: 3 });
+  family.egg.daily.bestPassed = 3;
+  family.egg.daily.passedLengths = [3];
+  family.egg.daily.cleared = [family.egg.daily.route.slice(0, 4)];
+  family.egg.daily.presented = family.egg.daily.presented.slice(0, 1);
+  family.egg.daily.phase = 'passed';
+  settleEggDaily(family, at + 1000, 'manual_end');
+  resetLocalStarts(family, 'egg-delivery', at + 2000, 'reset-compat');
+  startEggLevel(family, at + 2200, { roundId: 'egg-compat-b', length: 3, replay: true });
+  family.egg.daily.bestPassed = 4;
+  family.egg.daily.passedLengths = [3, 4];
+  family.egg.daily.cleared = [family.egg.daily.route.slice(0, 4), family.egg.daily.route.slice(0, 5)];
+  family.egg.daily.presented = family.egg.daily.presented.slice(0, 2);
+  family.egg.daily.phase = 'passed';
+  settleEggDaily(family, at + 3000, 'manual_end');
+  assert.equal(family.egg.daily, null);
+  const raw = JSON.parse(serializeFamily(family));
+  // Candidate
+  assert.ok(readFamily(JSON.stringify(raw), false));
+  // Exact v24 rule: settled daily must have outcomePoints === bestPassed; null daily passes.
+  assert.equal(raw.egg.daily, null);
+  assert.equal(raw.egg.last.points, raw.egg.last.bestPassed);
 });

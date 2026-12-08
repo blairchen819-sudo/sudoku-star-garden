@@ -91,3 +91,10 @@
 - 合流在服 v24：保留侦探托盘与「仅 +1 回执才推进 revision」策略，并叠加 `credits`／`play_credit_rebases`。
 - 送蛋：配额与公开 `allowance` 在重置后可再开；结算重玩 0 分、保留首奖。
 - 迁移改为 `20261208120000`，与 `20261207120000_family_entry` 可同库顺序应用。
+
+
+## 续修：双端保档与送蛋重玩（相对 6b7474d）
+
+- 纯家长加分间隙才整档替换；设备变基后走 `mergeOfflineOntoPrior`，保住双方积分/开局/结算。
+- 送蛋重置后 `currentDailyView` 在仍有次数时不再锁死；重玩结算清空 `daily`，v24 可回读。
+- 已合流保存版家庭入口 e4adaf6（公开离线退役 + guest archive）；迁移 `20261207120000_family_entry` 与 `20261208120000_parent_controls` 共存。
