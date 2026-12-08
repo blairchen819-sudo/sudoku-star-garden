@@ -58,7 +58,7 @@ test('wrong codes back off and the rolling hour caps all guesses', () => {
   assert.deepEqual([fresh.window_failures, fresh.locked_until], [1, null]);
 });
 
-test('the family code opens the original family profile; lockout refuses even the right code', async () => {
+test('the family code opens the original family profile; lockout still accepts the right code', async () => {
   const fixture = await createEntryEdge({ now: noon, allowedOrigin: origin });
   const { enter, game } = client(fixture.handler);
   const guard = () => fixture.sql.get('SELECT failures, window_failures, locked_until FROM family_entry');
@@ -70,18 +70,18 @@ test('the family code opens the original family profile; lockout refuses even th
   }
   let response = await enter({ code: '000000' });
   assert.deepEqual([response.status, await response.json()], [401, { error: 'entry_incorrect', retry_after_s: 30 }]);
-  response = await enter({ code: SYNTHETIC_FAMILY_CODE });
+  response = await enter({ code: '000000' });
   assert.deepEqual([response.status, await response.json()], [429, { error: 'entry_locked', retry_after_s: 30 }]);
-  assert.equal(guard().failures, ENTRY_FREE_FAILURES, 'a locked request is not checked or counted');
+  assert.equal(guard().failures, ENTRY_FREE_FAILURES, 'a wrong guess while locked is not counted again');
 
-  fixture.clock.now += 30_001;
   response = await enter({ code: SYNTHETIC_FAMILY_CODE });
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, 'the correct code opens the family while wrong guesses are locked out');
   const grant = await response.json();
   assert.deepEqual(Object.keys(grant).sort(), ['account', 'collect', 'epoch', 'expires_at', 'profile', 'queue_scope', 'token']);
   assert.equal(grant.profile, fixture.profile.id);
   assert.equal(grant.account, true);
   assert.equal(guard().failures, 0);
+  assert.equal(guard().locked_until, null);
   assert.equal(guard().window_failures, ENTRY_FREE_FAILURES, 'success does not reset the hourly budget');
 
   const state = await (await game(grant.token, '/game/play-state')).json();
@@ -100,6 +100,15 @@ test('the family code opens the original family profile; lockout refuses even th
   assert.notEqual(second.token, grant.token);
   assert.deepEqual((await (await game(second.token, '/game/play-state')).json()).snapshot, state.snapshot);
   assert.equal((await game(grant.token, '/game/check', 'POST')).status, 200);
+
+  // After a lock expires without a success, consecutive failures start over.
+  for (let index = 0; index < ENTRY_FREE_FAILURES; index++) assert.equal((await enter({ code: '000000' })).status, 401);
+  assert.ok(guard().locked_until);
+  fixture.clock.now = Date.parse(guard().locked_until) + 1;
+  response = await enter({ code: '000000' });
+  assert.deepEqual([response.status, await response.json()], [401, { error: 'entry_incorrect' }]);
+  assert.equal(guard().failures, 1);
+  assert.equal(guard().locked_until, null);
   assert.deepEqual(fixture.errors, []);
 });
 
@@ -126,9 +135,22 @@ test('malformed or credentialed entry requests are refused without counting a gu
   assert.deepEqual(fixture.errors, []);
 });
 
-test('changing or closing the family code ends the grants it issued; email play login still works', async () => {
+test('changing or closing the family code ends the grants it issued; email play is closed while entry is on', async () => {
   const fixture = await createEntryEdge({ now: noon, allowedOrigin: origin });
   const { enter, game } = client(fixture.handler);
+  const login = () => fixture.handler(new Request(base + '/game/login', {
+    method: 'POST', headers: { origin, Authorization: 'Bearer synthetic-play-jwt' },
+  }));
+
+  // An email ticket issued before cutover cannot open family play once entry is enabled.
+  fixture.sql.run('UPDATE family_entry SET enabled = 0');
+  const prior = await (await login()).json();
+  assert.equal((await game(prior.token, '/game/check', 'POST')).status, 200);
+  fixture.sql.run('UPDATE family_entry SET enabled = 1');
+  assert.equal((await game(prior.token, '/game/check', 'POST')).status, 403);
+  assert.deepEqual([ (await login()).status, await (await login()).json() ],
+    [403, { error: 'family_entry_required' }]);
+
   const old = await (await enter({ code: SYNTHETIC_FAMILY_CODE })).json();
   setFamilyCode(fixture.sql, fixture.profile.id, '908172');
   assert.equal((await game(old.token, '/game/check', 'POST')).status, 403);
@@ -136,17 +158,13 @@ test('changing or closing the family code ends the grants it issued; email play 
   const renewed = await (await enter({ code: '908172' })).json();
   assert.equal((await game(renewed.token, '/game/check', 'POST')).status, 200);
 
+  // Disabling entry is the rollback: password grants close, email play login works again.
   fixture.sql.run('UPDATE family_entry SET enabled = 0, generation = generation + 1');
   assert.equal((await game(renewed.token, '/game/check', 'POST')).status, 403);
   const closed = await enter({ code: '908172' });
   assert.deepEqual([closed.status, await closed.json()], [503, { error: 'family_entry_unavailable' }]);
-
-  // Cached v24 /play/ pages keep their email game account login until the parent disables it.
-  const login = await fixture.handler(new Request(base + '/game/login', {
-    method: 'POST', headers: { origin, Authorization: 'Bearer synthetic-play-jwt' },
-  }));
-  assert.equal(login.status, 200);
-  assert.equal((await game((await login.json()).token, '/game/check', 'POST')).status, 200);
+  const restored = await (await login()).json();
+  assert.equal((await game(restored.token, '/game/check', 'POST')).status, 200);
 });
 
 test('the configuration script prints only a salted keyed hash of the code', () => {

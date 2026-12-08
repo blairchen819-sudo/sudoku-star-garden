@@ -1,6 +1,6 @@
 import { bearer } from './supabase-auth.js';
 import { RequestError, requireThat } from './events.js';
-import { enterFamily, familyEntryAuthorized, validEntryKey } from './family-entry.js';
+import { enterFamily, familyEntryActive, familyEntryAuthorized, validEntryKey } from './family-entry.js';
 import { gameAccess, parentPlayAccess, parentPlaySession } from './parent-access.js';
 import { routes } from './routes.js';
 
@@ -86,6 +86,8 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       if (login) {
         const user = await identity(bearer(request.headers.get('authorization')));
         return reply(await usingStore(clock, async (store, sql) => {
+          // While the family code entry is on, only that path issues game grants.
+          requireThat(!await familyEntryActive(sql), 'family_entry_required', 403);
           const membership = await sql.get('SELECT profile_id, family_id FROM public_game_accounts WHERE user_id = ?', user);
           requireThat(membership, 'game_account_not_authorized', 403);
           const grant = await store.accountSession(membership, membership.profile_id);
@@ -113,12 +115,16 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       let body = await readBody(request, path === '/game/play-state' ? 5_000_000 : 65536, bodyless.test(path));
       return reply(await usingStore(clock, async (store, sql) => {
         const session = await store.auth(grant, 'game');
-        const parentPlay = session.account && await sql.get('SELECT 1 FROM active_parent_play_sessions WHERE token_hash = ?',
-          session.token_hash);
-        const authorized = parentPlay || await sql.get(`SELECT 1 FROM public_game_sessions s
+        const entryOn = await familyEntryActive(sql);
+        const parentPlay = !entryOn && session.account && await sql.get(
+          'SELECT 1 FROM active_parent_play_sessions WHERE token_hash = ?', session.token_hash);
+        // Family code entry is the only hosted game authorization while enabled.
+        // Email play tickets and parent-play game grants stay for rollback when entry is off.
+        const authorized = entryOn ? await familyEntryAuthorized(sql, session)
+          : parentPlay || await sql.get(`SELECT 1 FROM public_game_sessions s
           JOIN public_game_accounts a USING (user_id)
           WHERE s.token_hash = ? AND a.profile_id = ? AND a.family_id = ?`,
-        session.token_hash, session.profile_id, session.family_id) || await familyEntryAuthorized(sql, session);
+          session.token_hash, session.profile_id, session.family_id) || await familyEntryAuthorized(sql, session);
         requireThat(session.account && authorized, 'account_session_required', 403);
         if (path === '/game/play-state' && request.method === 'PUT') {
           // v4 clients omit epoch. The parent-issued grant has already passed

@@ -61,6 +61,8 @@ export function failedEntry(row, now) {
 
 const retryAfter = (until, now) => Math.max(1, Math.ceil((Date.parse(until) - now) / 1000));
 
+export const familyEntryActive = sql => sql.get('SELECT 1 FROM family_entry WHERE singleton = 1 AND enabled');
+
 // Runs inside the Edge request transaction. Refusals are returned rather than
 // thrown so the guard update commits with them.
 export async function enterFamily(store, sql, body, now, key) {
@@ -70,19 +72,32 @@ export async function enterFamily(store, sql, body, now, key) {
   const row = await sql.get(`SELECT profile_id, salt, code_hash, generation, failures, window_start, window_failures,
     locked_until FROM family_entry WHERE singleton = 1 AND enabled`);
   requireThat(row, 'family_entry_unavailable', 503);
-  if (row.locked_until && Date.parse(row.locked_until) > now) {
-    return { status: 429, body: { error: 'entry_locked', retry_after_s: retryAfter(row.locked_until, now) } };
+  // After a lock ends, consecutive failures start over so a waiting family is not
+  // immediately re-locked by one more wrong guess. The rolling hour still caps total tries.
+  if (row.locked_until && Date.parse(row.locked_until) <= now && row.failures) {
+    await sql.run('UPDATE family_entry SET failures = 0, locked_until = NULL WHERE singleton = 1');
+    row.failures = 0;
+    row.locked_until = null;
   }
+  const locked = row.locked_until && Date.parse(row.locked_until) > now;
   const expected = Buffer.from(row.code_hash, 'hex');
   const actual = Buffer.from(familyCodeHash(body.code, row.salt, key), 'hex');
-  if (expected.length !== actual.length || !timingSafeEqual(actual, expected)) {
+  const correct = expected.length === actual.length && timingSafeEqual(actual, expected);
+  // Wrong guesses are rate-limited for every source together. The correct code still
+  // opens the family while locked, so a stranger's mistakes cannot keep the family out.
+  if (!correct) {
+    if (locked) {
+      return { status: 429, body: { error: 'entry_locked', retry_after_s: retryAfter(row.locked_until, now) } };
+    }
     const next = failedEntry(row, now);
     await sql.run(`UPDATE family_entry SET failures = ?, window_start = ?, window_failures = ?, locked_until = ?
       WHERE singleton = 1`, next.failures, next.window_start, next.window_failures, next.locked_until);
     return { status: 401, body: { error: 'entry_incorrect',
       ...(next.locked_until && { retry_after_s: retryAfter(next.locked_until, now) }) } };
   }
-  if (row.failures) await sql.run('UPDATE family_entry SET failures = 0 WHERE singleton = 1');
+  if (row.failures || row.locked_until) {
+    await sql.run('UPDATE family_entry SET failures = 0, locked_until = NULL WHERE singleton = 1');
+  }
   const profile = await sql.get('SELECT id, family_id FROM profiles WHERE id = ?', row.profile_id);
   requireThat(profile, 'family_entry_unavailable', 503);
   const grant = await store.accountSession({ family_id: profile.family_id }, profile.id);

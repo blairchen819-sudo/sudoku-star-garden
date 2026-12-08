@@ -158,7 +158,7 @@ try {
     }
   });
 
-  await check('five wrong codes lock the entry; the right code is refused until the lock ends', async () => {
+  await check('five wrong codes lock further wrong guesses; the right code still opens', async () => {
     resetGuard();
     const ctx = await context(390, 844);
     const page = await ctx.newPage();
@@ -177,14 +177,14 @@ try {
     }
     await submit(page, '000000');
     await waitForError(page, /试错次数太多，请 1 分钟后再试。/);
-    await submit(page, code);
+    await submit(page, '111111');
     await waitForError(page, /试错次数太多，请 1 分钟后再试。/);
     assert.equal(new URL(page.url()).pathname, '/');
     await shot(page, '手机-试错锁定');
     assert.equal(fixture.sql.get('SELECT failures FROM family_entry').failures, 5);
-    resetGuard();
     await submit(page, code);
     await lobbyReady(page);
+    assert.equal(fixture.sql.get('SELECT failures FROM family_entry').failures, 0);
     await noCodeLeak(page, 'lock');
     await ctx.close();
   });
@@ -200,12 +200,23 @@ try {
       assert.ok(['/', '/index.html'].includes(new URL(page.url()).pathname), path + ' left the welcome page');
       assert.equal(await page.locator('#private-shell').count(), 0, path + ' shows the family shell');
     }
-    // A tab still holding a pre-upgrade email game grant also has to enter the family code.
+    // Email play login is refused while the family entry is on. A ticket issued
+    // before cutover also cannot open /play/ once entry is re-enabled.
     const edge = fixture.edge(site);
-    const login = await (await edge(new Request(servers.edgeOrigin + '/functions/v1/family/game/login', {
+    const loginRequest = () => edge(new Request(servers.edgeOrigin + '/functions/v1/family/game/login', {
       method: 'POST', headers: { origin: site, Authorization: 'Bearer synthetic-play-jwt' },
-    }))).json();
-    await page.evaluate(grant => sessionStorage.setItem('synthetic-game-grant', JSON.stringify(grant)), login);
+    }));
+    assert.equal((await loginRequest()).status, 403);
+    fixture.sql.run('UPDATE family_entry SET enabled = 0');
+    const prior = await (await loginRequest()).json();
+    assert.equal((await edge(new Request(servers.edgeOrigin + '/functions/v1/family/game/check', {
+      method: 'POST', headers: { origin: site, 'X-Sudoku-Game-Grant': prior.token },
+    }))).status, 200);
+    fixture.sql.run('UPDATE family_entry SET enabled = 1');
+    assert.equal((await edge(new Request(servers.edgeOrigin + '/functions/v1/family/game/check', {
+      method: 'POST', headers: { origin: site, 'X-Sudoku-Game-Grant': prior.token },
+    }))).status, 403);
+    await page.evaluate(grant => sessionStorage.setItem('synthetic-game-grant', JSON.stringify(grant)), prior);
     await page.goto(site + '/play/#sudoku');
     await welcomeReady(page);
     assert.equal(new URL(page.url()).pathname, '/');
@@ -256,6 +267,9 @@ try {
     const guestRaw = await page.evaluate(key => localStorage.getItem(key), FAMILY_SAVE_KEY);
     assert.equal(JSON.parse(guestRaw).score, 820);
     await shot(page, '升级前-v24公开首页');
+    // Before the family-entry cutover, v24 email play still works. After entry is
+    // enabled (next), that ticket cannot open family play on the new site.
+    fixture.sql.run('UPDATE family_entry SET enabled = 0');
     await page.goto(site + '/play/');
     await page.locator('#game-login input[name=username]').fill('synthetic@example.test');
     await page.locator('#game-login input[name=password]').fill('synthetic-email-password');
@@ -264,6 +278,7 @@ try {
     await limitsShown(page);
     await page.evaluate(() => navigator.serviceWorker.ready);
     await shot(page, '升级前-v24家庭大厅');
+    fixture.sql.run('UPDATE family_entry SET enabled = 1');
 
     servers.use('new');
     await page.goto(site + '/');
