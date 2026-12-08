@@ -8,7 +8,7 @@ import {
 } from '../private/family-entry.js';
 import { publicGame } from '../private/public-game.js';
 import {
-  createEntryEdge, setFamilyCode, SYNTHETIC_ENTRY_KEY, SYNTHETIC_FAMILY_CODE,
+  createEntryEdge, setFamilyCode, SYNTHETIC_ENTRY_KEY, SYNTHETIC_FAMILY_CODE, SYNTHETIC_PARENT_JWT,
 } from '../scripts/family-entry-fixture.mjs';
 
 const origin = 'https://family-site.test';
@@ -58,10 +58,13 @@ test('wrong codes back off and the rolling hour caps all guesses', () => {
   assert.deepEqual([fresh.window_failures, fresh.locked_until], [1, null]);
 });
 
-test('the family code opens the original family profile; lockout still accepts the right code', async () => {
+test('the family code opens the original family profile; lockout refuses before password work', async () => {
   const fixture = await createEntryEdge({ now: noon, allowedOrigin: origin });
   const { enter, game } = client(fixture.handler);
-  const guard = () => fixture.sql.get('SELECT failures, window_failures, locked_until FROM family_entry');
+  const guard = () => fixture.sql.get('SELECT failures, window_failures, locked_until, salt FROM family_entry');
+  const unlock = () => fixture.handler(new Request(base + '/family/entry/unlock', {
+    method: 'POST', headers: { origin, Authorization: `Bearer ${SYNTHETIC_PARENT_JWT}` },
+  }));
 
   for (let index = 1; index < ENTRY_FREE_FAILURES; index++) {
     const response = await enter({ code: '000000' });
@@ -70,19 +73,34 @@ test('the family code opens the original family profile; lockout still accepts t
   }
   let response = await enter({ code: '000000' });
   assert.deepEqual([response.status, await response.json()], [401, { error: 'entry_incorrect', retry_after_s: 30 }]);
-  response = await enter({ code: '000000' });
+  response = await enter({ code: SYNTHETIC_FAMILY_CODE });
   assert.deepEqual([response.status, await response.json()], [429, { error: 'entry_locked', retry_after_s: 30 }]);
-  assert.equal(guard().failures, ENTRY_FREE_FAILURES, 'a wrong guess while locked is not counted again');
+  assert.equal(guard().failures, ENTRY_FREE_FAILURES, 'a locked request is not checked or counted');
+
+  // Corrupt the salt so any password comparison would throw; the lock must still
+  // answer 429, proving the budget gate runs before scrypt.
+  const goodSalt = guard().salt;
+  fixture.sql.run('UPDATE family_entry SET salt = ?', 'zz'.repeat(16));
+  response = await enter({ code: SYNTHETIC_FAMILY_CODE });
+  assert.deepEqual([response.status, await response.json()], [429, { error: 'entry_locked', retry_after_s: 30 }]);
+  assert.deepEqual(fixture.errors, []);
+  fixture.sql.run('UPDATE family_entry SET salt = ?', goodSalt);
+
+  // Anonymous codes cannot clear the lock; the authenticated parent path can.
+  assert.equal((await enter({ code: SYNTHETIC_FAMILY_CODE })).status, 429);
+  assert.equal(guard().window_failures, ENTRY_FREE_FAILURES, 'lockout keeps the hourly budget until an authorized unlock');
+  const unlocked = await unlock();
+  assert.deepEqual([unlocked.status, await unlocked.json()], [200, { unlocked: true }]);
+  assert.equal(guard().failures, 0);
+  assert.equal(guard().window_failures, 0);
+  assert.equal(guard().locked_until, null);
 
   response = await enter({ code: SYNTHETIC_FAMILY_CODE });
-  assert.equal(response.status, 200, 'the correct code opens the family while wrong guesses are locked out');
+  assert.equal(response.status, 200);
   const grant = await response.json();
   assert.deepEqual(Object.keys(grant).sort(), ['account', 'collect', 'epoch', 'expires_at', 'profile', 'queue_scope', 'token']);
   assert.equal(grant.profile, fixture.profile.id);
   assert.equal(grant.account, true);
-  assert.equal(guard().failures, 0);
-  assert.equal(guard().locked_until, null);
-  assert.equal(guard().window_failures, ENTRY_FREE_FAILURES, 'success does not reset the hourly budget');
 
   const state = await (await game(grant.token, '/game/play-state')).json();
   assert.equal(state.revision, 1, 'entering does not write the family save');
@@ -109,6 +127,17 @@ test('the family code opens the original family profile; lockout still accepts t
   assert.deepEqual([response.status, await response.json()], [401, { error: 'entry_incorrect' }]);
   assert.equal(guard().failures, 1);
   assert.equal(guard().locked_until, null);
+
+  // Play JWT and bare unlock requests cannot clear the guard.
+  for (let index = 0; index < ENTRY_FREE_FAILURES - 1; index++) assert.equal((await enter({ code: '000000' })).status, 401);
+  assert.ok(guard().locked_until);
+  assert.equal((await fixture.handler(new Request(base + '/family/entry/unlock', {
+    method: 'POST', headers: { origin, Authorization: 'Bearer synthetic-play-jwt' },
+  }))).status, 403);
+  assert.equal((await fixture.handler(new Request(base + '/family/entry/unlock', {
+    method: 'POST', headers: json,
+  }))).status, 401);
+  assert.ok(guard().locked_until);
   assert.deepEqual(fixture.errors, []);
 });
 

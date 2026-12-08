@@ -19,11 +19,14 @@ import { roles, seedSynthetic } from '../private/seed.js';
 export const SYNTHETIC_ENTRY_KEY = 'a1'.repeat(32);
 export const SYNTHETIC_FAMILY_CODE = '274915';
 export const SYNTHETIC_EMAIL_USER = 'synthetic-game-user';
+export const SYNTHETIC_PARENT_USER = 'synthetic-parent-user';
+export const SYNTHETIC_PARENT_JWT = 'synthetic-parent-jwt';
 
 export const entrySchema = `
   CREATE TABLE public_game_accounts (user_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, family_id TEXT NOT NULL);
   CREATE TABLE public_game_sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL);
   CREATE TABLE active_parent_play_sessions (token_hash TEXT PRIMARY KEY);
+  CREATE TABLE parent_accounts (user_id TEXT PRIMARY KEY, family_id TEXT NOT NULL);
   CREATE TABLE family_entry (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), profile_id TEXT NOT NULL,
     salt TEXT NOT NULL, code_hash TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1,
     failures INTEGER NOT NULL DEFAULT 0, window_start TEXT, window_failures INTEGER NOT NULL DEFAULT 0, locked_until TEXT);
@@ -77,6 +80,7 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
   store.setLimit(parentAuth, profile.id, 'dino-ten', { daily_limit: 2, observation_limit: 1, paused: false });
   store.setLimit(parentAuth, profile.id, 'insect-light', { daily_limit: 3, observation_limit: 1, paused: true });
   sql.run('INSERT INTO public_game_accounts VALUES (?, ?, ?)', SYNTHETIC_EMAIL_USER, profile.id, parentAuth.family_id);
+  sql.run('INSERT INTO parent_accounts VALUES (?, ?)', SYNTHETIC_PARENT_USER, parentAuth.family_id);
   setFamilyCode(sql, profile.id, code, key);
 
   let lockChain = Promise.resolve();
@@ -89,8 +93,9 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
   const edge = origin => publicGame({
     allowedOrigin: origin, familyEntryKey: key, usingStore, clockFor: () => () => clock.now,
     identity: async token => {
-      if (token !== 'synthetic-play-jwt') throw Object.assign(new Error('unauthenticated'), { status: 401 });
-      return SYNTHETIC_EMAIL_USER;
+      if (token === SYNTHETIC_PARENT_JWT) return SYNTHETIC_PARENT_USER;
+      if (token === 'synthetic-play-jwt') return SYNTHETIC_EMAIL_USER;
+      throw Object.assign(new Error('unauthenticated'), { status: 401 });
     },
     logError: error => errors.push(error),
   });

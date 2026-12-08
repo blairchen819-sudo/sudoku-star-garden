@@ -63,6 +63,23 @@ const retryAfter = (until, now) => Math.max(1, Math.ceil((Date.parse(until) - no
 
 export const familyEntryActive = sql => sql.get('SELECT 1 FROM family_entry WHERE singleton = 1 AND enabled');
 
+const clearEntryGuard = sql => sql.run(
+  'UPDATE family_entry SET failures = 0, window_start = NULL, window_failures = 0, locked_until = NULL WHERE singleton = 1');
+
+// Parent-authenticated recovery: clears the shared guess budget without comparing
+// the anonymous code. Uses the existing parent_accounts membership the game Edge
+// can already SELECT; no new collection and no new role grants.
+export async function unlockFamilyEntry(sql, userId) {
+  requireThat(typeof userId === 'string' && userId, 'unauthenticated', 401);
+  const row = await sql.get(`SELECT e.failures, e.locked_until FROM family_entry e
+    JOIN profiles p ON p.id = e.profile_id
+    JOIN parent_accounts a ON a.family_id = p.family_id
+    WHERE e.singleton = 1 AND e.enabled AND a.user_id = ?`, userId);
+  requireThat(row, 'family_not_assigned', 403);
+  await clearEntryGuard(sql);
+  return { unlocked: true };
+}
+
 // Runs inside the Edge request transaction. Refusals are returned rather than
 // thrown so the guard update commits with them.
 export async function enterFamily(store, sql, body, now, key) {
@@ -79,25 +96,20 @@ export async function enterFamily(store, sql, body, now, key) {
     row.failures = 0;
     row.locked_until = null;
   }
-  const locked = row.locked_until && Date.parse(row.locked_until) > now;
+  // Budget check before any password work: locked requests never reach scrypt.
+  if (row.locked_until && Date.parse(row.locked_until) > now) {
+    return { status: 429, body: { error: 'entry_locked', retry_after_s: retryAfter(row.locked_until, now) } };
+  }
   const expected = Buffer.from(row.code_hash, 'hex');
   const actual = Buffer.from(familyCodeHash(body.code, row.salt, key), 'hex');
-  const correct = expected.length === actual.length && timingSafeEqual(actual, expected);
-  // Wrong guesses are rate-limited for every source together. The correct code still
-  // opens the family while locked, so a stranger's mistakes cannot keep the family out.
-  if (!correct) {
-    if (locked) {
-      return { status: 429, body: { error: 'entry_locked', retry_after_s: retryAfter(row.locked_until, now) } };
-    }
+  if (expected.length !== actual.length || !timingSafeEqual(actual, expected)) {
     const next = failedEntry(row, now);
     await sql.run(`UPDATE family_entry SET failures = ?, window_start = ?, window_failures = ?, locked_until = ?
       WHERE singleton = 1`, next.failures, next.window_start, next.window_failures, next.locked_until);
     return { status: 401, body: { error: 'entry_incorrect',
       ...(next.locked_until && { retry_after_s: retryAfter(next.locked_until, now) }) } };
   }
-  if (row.failures || row.locked_until) {
-    await sql.run('UPDATE family_entry SET failures = 0, locked_until = NULL WHERE singleton = 1');
-  }
+  if (row.failures) await sql.run('UPDATE family_entry SET failures = 0 WHERE singleton = 1');
   const profile = await sql.get('SELECT id, family_id FROM profiles WHERE id = ?', row.profile_id);
   requireThat(profile, 'family_entry_unavailable', 503);
   const grant = await store.accountSession({ family_id: profile.family_id }, profile.id);

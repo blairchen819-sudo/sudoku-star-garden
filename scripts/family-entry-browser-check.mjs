@@ -158,7 +158,7 @@ try {
     }
   });
 
-  await check('five wrong codes lock further wrong guesses; the right code still opens', async () => {
+  await check('five wrong codes lock before password work; parent unlock restores entry', async () => {
     resetGuard();
     const ctx = await context(390, 844);
     const page = await ctx.newPage();
@@ -177,14 +177,27 @@ try {
     }
     await submit(page, '000000');
     await waitForError(page, /试错次数太多，请 1 分钟后再试。/);
-    await submit(page, '111111');
+    await submit(page, code);
     await waitForError(page, /试错次数太多，请 1 分钟后再试。/);
     assert.equal(new URL(page.url()).pathname, '/');
     await shot(page, '手机-试错锁定');
     assert.equal(fixture.sql.get('SELECT failures FROM family_entry').failures, 5);
+
+    const goodSalt = fixture.sql.get('SELECT salt FROM family_entry').salt;
+    fixture.sql.run('UPDATE family_entry SET salt = ?', 'zz'.repeat(16));
+    await submit(page, code);
+    await waitForError(page, /试错次数太多，请 1 分钟后再试。/);
+    assert.equal(fixture.sql.get('SELECT failures FROM family_entry').failures, 5);
+    fixture.sql.run('UPDATE family_entry SET salt = ?', goodSalt);
+
+    const edge = fixture.edge(site);
+    const unlocked = await edge(new Request(servers.edgeOrigin + '/functions/v1/family/family/entry/unlock', {
+      method: 'POST', headers: { origin: site, Authorization: 'Bearer synthetic-parent-jwt' },
+    }));
+    assert.deepEqual([unlocked.status, await unlocked.json()], [200, { unlocked: true }]);
+    assert.equal(fixture.sql.get('SELECT failures FROM family_entry').failures, 0);
     await submit(page, code);
     await lobbyReady(page);
-    assert.equal(fixture.sql.get('SELECT failures FROM family_entry').failures, 0);
     await noCodeLeak(page, 'lock');
     await ctx.close();
   });
