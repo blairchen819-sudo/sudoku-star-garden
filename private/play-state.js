@@ -759,7 +759,23 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         }
       }
     }
+    const boardIdOn = (snapshot, id) => {
+      for (const level of new Set([
+        ...Object.keys(snapshot.rounds ?? {}),
+        ...Object.keys(snapshot.queuedRounds ?? {}),
+      ])) {
+        if (queueBoardIds(snapshot, level).has(id)) return true;
+      }
+      return false;
+    };
+    // A normal first tap may persist the open reservation before any digit is
+    // stored. Two devices that each open a different size from the same revision
+    // therefore send protection-only sudoku rows with unchanged board bytes.
+    const newSudokuOpens = incoming.protection.rounds.filter(row =>
+      row.game === 'sudoku' && !row.end_reason && !priorRounds.has(row.round_id) &&
+      (boardIdOn(incoming, row.round_id) || boardIdOn(prior, row.round_id)));
     if (!added.length && !newRedemptions.length && !Object.keys(boardChanges).length && !boardActivity &&
+        !newSudokuOpens.length &&
         clockFloor === (prior.clockFloor ?? 0) && wallFloor === (prior.wallFloor ?? 0)) {
       // No additive offline progress — refuse a stale full snapshot that omits server work.
       return null;
@@ -784,7 +800,8 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       const prev = priorRounds.get(row.round_id);
       if (!prev) {
         const settledNew = added.some(entry => entry.roundId === row.round_id);
-        const sudokuOpen = row.game === 'sudoku' && !row.end_reason && keptBoardIds.has(row.round_id);
+        const sudokuOpen = row.game === 'sudoku' && !row.end_reason &&
+          (keptBoardIds.has(row.round_id) || boardIdOn(incoming, row.round_id));
         // Settlements need a ledger row; open sudoku boards may arrive without one.
         if (!settledNew && !sudokuOpen) return null;
         merged.protection.rounds.push(structuredClone(row));

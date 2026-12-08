@@ -580,6 +580,123 @@ test('dual device: each opens a different sudoku board and fills one cell — bo
   assert.ok(merged.protection.rounds.some(row => row.round_id === boardB.id));
 });
 
+test('dual device: opening-only 9×9 and 6×6 from the same revision both land, then first cells', async t => {
+  const { editCell, newRound, puzzleForRound } = await import('../dist/progress.js');
+  const env = await setup(t);
+  const { store, dev1, dev2 } = env;
+  insectRound(env, dev1, 'sudoku-open-seed', 3).write('sudoku-open-seed');
+  const seeded = store.accountRead(dev1);
+  const boardA = newRound('easy', 0);
+  const boardB = newRound('easy6', 0);
+  const withBoards = structuredClone(seeded.snapshot);
+  withBoards.rounds = { ...withBoards.rounds, easy: boardA, easy6: boardB };
+  store.accountWrite(dev1, { operation_id: 'size-boards', revision: seeded.revision, snapshot: withBoards });
+  const base = store.accountRead(dev1);
+  assert.equal(base.snapshot.rounds.easy.id, boardA.id);
+  assert.equal(base.snapshot.rounds.easy6.id, boardB.id);
+
+  const openOnly = (snap, level, board) => {
+    snap.level = level;
+    snap.protection.rounds.push({
+      game: 'sudoku', mode: 'play', round_id: board.id, level,
+      started_at: env.clock(), started_shanghai_date: shanghaiDate(env.clock()), end_reason: null,
+    });
+  };
+  const aOpen = structuredClone(base.snapshot);
+  const bOpen = structuredClone(base.snapshot);
+  openOnly(aOpen, 'easy', boardA);
+  openOnly(bOpen, 'easy6', boardB);
+  // Normal first tap: reservation only; blank cells stay 0.
+  assert.ok(puzzleForRound('easy', boardA).clues.every((clue, i) => clue || aOpen.rounds.easy.values[i] === 0));
+  assert.ok(puzzleForRound('easy6', boardB).clues.every((clue, i) => clue || bOpen.rounds.easy6.values[i] === 0));
+  store.start(dev1, { round_id: 'ui-' + boardA.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play' });
+  store.start(dev2, { round_id: 'ui-' + boardB.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play' });
+  const first = store.accountWrite(dev1, { operation_id: 'open-a-only', revision: base.revision, snapshot: aOpen });
+  assert.equal(first.duplicate, false);
+  const second = store.accountWrite(dev2, { operation_id: 'open-b-only', revision: base.revision, snapshot: bOpen });
+  assert.equal(second.duplicate, false, 'B opening-only must merge after A, not 409');
+  let merged = store.accountRead(dev1).snapshot;
+  assert.ok(merged.protection.rounds.some(row => row.round_id === boardA.id && !row.end_reason));
+  assert.ok(merged.protection.rounds.some(row => row.round_id === boardB.id && !row.end_reason));
+
+  const fill = (snap, level, board) => {
+    const puzzle = puzzleForRound(level, board);
+    const blank = puzzle.clues.findIndex(clue => !clue);
+    const next = structuredClone(board);
+    editCell(next, blank, puzzle.solution[blank]);
+    snap.rounds = { ...snap.rounds, [level]: next };
+    snap.level = level;
+    return { blank, value: puzzle.solution[blank], board: next };
+  };
+  const afterOpen = store.accountRead(dev1);
+  const aFillSnap = structuredClone(afterOpen.snapshot);
+  const bFillSnap = structuredClone(afterOpen.snapshot);
+  const filledA = fill(aFillSnap, 'easy', boardA);
+  const filledB = fill(bFillSnap, 'easy6', boardB);
+  store.accountWrite(dev1, { operation_id: 'fill-a', revision: afterOpen.revision, snapshot: aFillSnap });
+  store.accountWrite(dev2, {
+    operation_id: 'fill-b', revision: afterOpen.revision, snapshot: bFillSnap,
+  });
+  merged = store.accountRead(dev1).snapshot;
+  const ids = new Set([
+    ...Object.values(merged.rounds ?? {}).map(board => board?.id),
+    ...Object.values(merged.queuedRounds ?? {}).flat().map(board => board?.id),
+  ].filter(Boolean));
+  assert.ok(ids.has(boardA.id) && ids.has(boardB.id));
+  const liveA = merged.rounds.easy?.id === boardA.id ? merged.rounds.easy
+    : (merged.queuedRounds?.easy ?? []).find(board => board.id === boardA.id);
+  const liveB = merged.rounds.easy6?.id === boardB.id ? merged.rounds.easy6
+    : (merged.queuedRounds?.easy6 ?? []).find(board => board.id === boardB.id);
+  assert.equal(liveA.values[filledA.blank], filledA.value);
+  assert.equal(liveB.values[filledB.blank], filledB.value);
+});
+
+test('dual device: same open sudoku round from one revision still conflicts', async t => {
+  const { newRound } = await import('../dist/progress.js');
+  const env = await setup(t);
+  const { store, dev1, dev2 } = env;
+  insectRound(env, dev1, 'sudoku-same-open-seed', 3).write('sudoku-same-open-seed');
+  const seeded = store.accountRead(dev1);
+  const board = newRound('easy', 0);
+  const withBoard = structuredClone(seeded.snapshot);
+  withBoard.rounds = { ...withBoard.rounds, easy: board };
+  store.accountWrite(dev1, { operation_id: 'one-board', revision: seeded.revision, snapshot: withBoard });
+  const base = store.accountRead(dev1);
+  const row = {
+    game: 'sudoku', mode: 'play', round_id: board.id, level: 'easy',
+    started_at: env.clock(), started_shanghai_date: shanghaiDate(env.clock()), end_reason: null,
+  };
+  const aSnap = structuredClone(base.snapshot);
+  const bSnap = structuredClone(base.snapshot);
+  aSnap.protection.rounds.push({ ...row });
+  bSnap.protection.rounds.push({ ...row, started_at: env.clock() + 1 });
+  store.start(dev1, { round_id: 'ui-' + board.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play' });
+  store.accountWrite(dev1, { operation_id: 'same-open-a', revision: base.revision, snapshot: aSnap });
+  assert.throws(
+    () => store.accountWrite(dev2, { operation_id: 'same-open-b', revision: base.revision, snapshot: bSnap }),
+    { status: 409, message: 'save_conflict' },
+  );
+});
+
+test('dual device: open sudoku reservation without a kept board is refused', async t => {
+  const env = await setup(t);
+  const { store, dev1, dev2 } = env;
+  insectRound(env, dev1, 'sudoku-orphan-seed', 3).write('sudoku-orphan-seed');
+  const base = store.accountRead(dev1);
+  const aSnap = structuredClone(base.snapshot);
+  aSnap.clockFloor = (aSnap.clockFloor ?? 0) + 1;
+  store.accountWrite(dev1, { operation_id: 'bump-a', revision: base.revision, snapshot: aSnap });
+  const bSnap = structuredClone(base.snapshot);
+  bSnap.protection.rounds.push({
+    game: 'sudoku', mode: 'play', round_id: 'lib-easy-missing-board', level: 'easy',
+    started_at: env.clock(), started_shanghai_date: shanghaiDate(env.clock()), end_reason: null,
+  });
+  assert.throws(
+    () => store.accountWrite(dev2, { operation_id: 'orphan-open', revision: base.revision, snapshot: bSnap }),
+    { status: 409, message: 'save_conflict' },
+  );
+});
+
 test('egg replay settle is readable by candidate and by exact v24 normalize rules', () => {
   const at = start;
   const family = readFamily(null, true);
