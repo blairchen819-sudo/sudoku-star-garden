@@ -680,6 +680,13 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     return true;
   }
 
+  // Trusted reservation clocks are rewritten on every account write; drafts may
+  // still carry the client's local started_at (often 1ms off the saved row).
+  function sudokuOpenWithoutTrustedClocks(row) {
+    const { started_at, started_shanghai_date, deadline, ...rest } = row;
+    return rest;
+  }
+
   // Merge additive offline progress onto the newer server save: egg, insect-style
   // completions already validated later, and sudoku boards from either device.
   function mergeOfflineOntoPrior(prior, incoming) {
@@ -809,11 +816,15 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         const idx = merged.protection.rounds.findIndex(item => item.round_id === row.round_id);
         merged.protection.rounds[idx] = structuredClone(row);
       } else if (!prev.end_reason && !equal(row, prev)) {
-        // First account write normalizes sudoku open-row clocks from the reserved
-        // play round. A follow-up digit draft still carries the local open row;
-        // keep the server copy and let board bytes merge separately. Other open
-        // games (trays) still conflict on divergent in-progress rows.
-        if (row.game === 'sudoku' && prev.game === 'sudoku') continue;
+        // Account writes correct sudoku open-row clocks from the claimed play
+        // round (started_at / day / deadline). A follow-up digit draft still
+        // carries the client's local open row; if that is the only mismatch,
+        // keep the server copy and merge board bytes separately. Other open
+        // games and divergent sudoku open fields still conflict.
+        if (row.game === 'sudoku' && prev.game === 'sudoku' &&
+            equal(sudokuOpenWithoutTrustedClocks(row), sudokuOpenWithoutTrustedClocks(prev))) {
+          continue;
+        }
         return null;
       }
     }
