@@ -67,14 +67,13 @@ const clearEntryGuard = sql => sql.run(
   'UPDATE family_entry SET failures = 0, window_start = NULL, window_failures = 0, locked_until = NULL WHERE singleton = 1');
 
 // Parent-authenticated recovery: clears the shared guess budget without comparing
-// the anonymous code. Uses the existing parent_accounts membership the game Edge
-// can already SELECT; no new collection and no new role grants.
-export async function unlockFamilyEntry(sql, userId) {
-  requireThat(typeof userId === 'string' && userId, 'unauthenticated', 401);
-  const row = await sql.get(`SELECT e.failures, e.locked_until FROM family_entry e
+// the anonymous code. Caller must already resolve the same public_parent_accounts
+// membership that parent settings use (excludes dual game+parent identities).
+export async function unlockFamilyEntry(sql, familyId) {
+  requireThat(typeof familyId === 'string' && familyId, 'family_not_assigned', 403);
+  const row = await sql.get(`SELECT 1 FROM family_entry e
     JOIN profiles p ON p.id = e.profile_id
-    JOIN parent_accounts a ON a.family_id = p.family_id
-    WHERE e.singleton = 1 AND e.enabled AND a.user_id = ?`, userId);
+    WHERE e.singleton = 1 AND e.enabled AND p.family_id = ?`, familyId);
   requireThat(row, 'family_not_assigned', 403);
   await clearEntryGuard(sql);
   return { unlocked: true };

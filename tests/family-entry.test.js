@@ -8,7 +8,8 @@ import {
 } from '../private/family-entry.js';
 import { publicGame } from '../private/public-game.js';
 import {
-  createEntryEdge, setFamilyCode, SYNTHETIC_ENTRY_KEY, SYNTHETIC_FAMILY_CODE, SYNTHETIC_PARENT_JWT,
+  createEntryEdge, setFamilyCode, SYNTHETIC_ENTRY_KEY, SYNTHETIC_FAMILY_CODE,
+  SYNTHETIC_DUAL_JWT, SYNTHETIC_PARENT_JWT,
 } from '../scripts/family-entry-fixture.mjs';
 
 const origin = 'https://family-site.test';
@@ -133,9 +134,14 @@ test('the family code opens the original family profile; lockout refuses before 
   assert.equal(guard().failures, 1);
   assert.equal(guard().locked_until, null);
 
-  // Play JWT and bare unlock requests cannot clear the guard.
+  // Play JWT, dual game+parent identity, and bare unlock requests cannot clear the guard.
   for (let index = 0; index < ENTRY_FREE_FAILURES - 1; index++) assert.equal((await enter({ code: '000000' })).status, 401);
   assert.ok(guard().locked_until);
+  assert.ok(fixture.sql.get('SELECT 1 FROM parent_accounts WHERE user_id = ?', 'synthetic-dual-user'));
+  assert.equal(fixture.sql.get('SELECT 1 FROM public_parent_accounts WHERE user_id = ?', 'synthetic-dual-user'), undefined);
+  assert.equal((await fixture.handler(new Request(base + '/family/entry/unlock', {
+    method: 'POST', headers: { origin, Authorization: `Bearer ${SYNTHETIC_DUAL_JWT}` },
+  }))).status, 403);
   assert.equal((await fixture.handler(new Request(base + '/family/entry/unlock', {
     method: 'POST', headers: { origin, Authorization: 'Bearer synthetic-play-jwt' },
   }))).status, 403);

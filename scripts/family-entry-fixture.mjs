@@ -23,6 +23,10 @@ export const SYNTHETIC_PARENT_USER = 'synthetic-parent-user';
 export const SYNTHETIC_PARENT_JWT = 'synthetic-parent-jwt';
 export const SYNTHETIC_PARENT_EMAIL = 'parent@example.test';
 export const SYNTHETIC_PARENT_PASSWORD = 'synthetic-parent-password';
+// Dual-assigned identity: raw parent_accounts row plus a game_accounts row, so it is
+// excluded from public_parent_accounts the same way formal parent settings exclude it.
+export const SYNTHETIC_DUAL_USER = 'synthetic-dual-user';
+export const SYNTHETIC_DUAL_JWT = 'synthetic-dual-jwt';
 
 export const entrySchema = `
   CREATE TABLE public_game_accounts (user_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, family_id TEXT NOT NULL);
@@ -83,13 +87,15 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
   store.setLimit(parentAuth, profile.id, 'insect-light', { daily_limit: 3, observation_limit: 1, paused: true });
   sql.run('INSERT INTO public_game_accounts VALUES (?, ?, ?)', SYNTHETIC_EMAIL_USER, profile.id, parentAuth.family_id);
   sql.run('INSERT INTO parent_accounts VALUES (?, ?)', SYNTHETIC_PARENT_USER, parentAuth.family_id);
-  // Hosted parent routes read public_parent_accounts; mirror the membership for the synthetic Edge.
+  sql.run('INSERT INTO parent_accounts VALUES (?, ?)', SYNTHETIC_DUAL_USER, parentAuth.family_id);
+  // Hosted parent routes and unlock both use public_parent_accounts (excludes dual identities).
   sql.exec('CREATE TABLE IF NOT EXISTS public_parent_accounts (user_id TEXT PRIMARY KEY, family_id TEXT NOT NULL)');
   sql.run('INSERT INTO public_parent_accounts VALUES (?, ?)', SYNTHETIC_PARENT_USER, parentAuth.family_id);
   // Parent settings UI reads these hosted columns/tables before rendering the unlock control.
   sql.exec('ALTER TABLE profiles ADD COLUMN parent_play_enabled INTEGER NOT NULL DEFAULT 0');
   sql.exec(`CREATE TABLE IF NOT EXISTS game_accounts (
-    profile_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0)`);
+    user_id TEXT PRIMARY KEY, profile_id TEXT, enabled INTEGER NOT NULL DEFAULT 0)`);
+  sql.run('INSERT INTO game_accounts VALUES (?, ?, 1)', SYNTHETIC_DUAL_USER, profile.id);
   setFamilyCode(sql, profile.id, code, key);
 
   let lockChain = Promise.resolve();
@@ -104,6 +110,7 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
     clockFor: () => () => clock.now,
     identity: async token => {
       if (token === SYNTHETIC_PARENT_JWT) return SYNTHETIC_PARENT_USER;
+      if (token === SYNTHETIC_DUAL_JWT) return SYNTHETIC_DUAL_USER;
       if (token === 'synthetic-play-jwt') return SYNTHETIC_EMAIL_USER;
       throw Object.assign(new Error('unauthenticated'), { status: 401 });
     },

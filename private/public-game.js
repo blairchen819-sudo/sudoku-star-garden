@@ -85,12 +85,17 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
         return reply(result.body, result.status);
       }
       if (unlock) {
+        // Same identity gate as parent settings: public_parent_accounts only.
         requireThat(!request.headers.has('x-sudoku-game-grant'), 'wrong_role', 403);
+        requireThat(usingParentStore, 'family_not_assigned', 403);
         const token = bearer(request.headers.get('authorization'));
         requireThat(token, 'unauthenticated', 401);
         const user = await identity(token);
         await readBody(request, 256, true);
-        return reply(await usingStore(clock, (_store, sql) => unlockFamilyEntry(sql, user)));
+        const membership = await usingParentStore(clock, (_store, sql) =>
+          sql.get('SELECT family_id FROM public_parent_accounts WHERE user_id = ?', user));
+        requireThat(membership, 'family_not_assigned', 403);
+        return reply(await usingStore(clock, (_store, sql) => unlockFamilyEntry(sql, membership.family_id)));
       }
       if (login) {
         const user = await identity(bearer(request.headers.get('authorization')));
