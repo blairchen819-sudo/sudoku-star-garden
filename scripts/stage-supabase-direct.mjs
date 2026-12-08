@@ -95,8 +95,9 @@ if (args[0] === '--site') {
     .replace('家长账号 <input', '家长邮箱 <input type="email"')
     .replace('<button>登录</button>', '<button disabled>登录</button>')
     .replace('src="/portal.js"', 'src="/parent-entry.js"');
-  const familyEntryPublicId = process.env.SUDOKU_FAMILY_ENTRY_PUBLIC_ID || undefined;
-  const familyConfig = { url, key, ...(familyEntryPublicId ? { familyEntryPublicId } : {}) };
+  // Public config carries only API origin/key. Family entry public_ids stay out of
+  // the static package; /join/?e=… and parent GET /family/entry supply them per household.
+  const familyConfig = { url, key };
   const joinHtml = (await readDist('join/index.html'))
     .replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy.replace(' worker-src \'self\';', ''));
   const files = new Map([
@@ -109,11 +110,9 @@ if (args[0] === '--site') {
     ['/play/account-evidence.js', await read('private/account-evidence.js')],
     ...accountAssets,
   ]);
-  const parentNav = '<h1>家长私库</h1>\n<p><a href="/play/">家庭玩法账号</a> · <a href="/join/">新家庭入口</a></p>';
-  const parentWithJoin = parentHtml.replace('<h1>家长私库</h1>\n<p><a href="/play/">家庭玩法账号</a></p>', parentNav);
   const parentFiles = new Map([
-    ['parent/index.html', parentWithJoin],
-    ['family/index.html', parentWithJoin],
+    ['parent/index.html', parentHtml],
+    ['family/index.html', parentHtml],
     ['family-parent.js', "import './parent-entry.js';\n"],
     ['parent-entry.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./portal.js');\n"],
     ['portal.js', await read('private/portal.js')],

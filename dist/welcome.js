@@ -12,11 +12,10 @@ const confirmKey = get('confirm');
 const firstKey = () => dialog.querySelector('.key.digit');
 // Old bookmarks such as /join/#sudoku continue to the same game after the code.
 const target = '/play/' + (/^#[a-z][a-z-]{0,31}$/.test(location.hash) ? location.hash : '');
-// Opaque entry id from config or ?e= — never the digit code.
+// Opaque entry id from the explicit /join/?e=… link only — never a site-wide config default.
 const publicId = (() => {
   const fromQuery = new URLSearchParams(location.search).get('e');
-  if (fromQuery && /^[a-f0-9]{32}$/.test(fromQuery)) return fromQuery;
-  return typeof config.familyEntryPublicId === 'string' ? config.familyEntryPublicId : '';
+  return fromQuery && /^[a-f0-9]{32}$/.test(fromQuery) ? fromQuery : '';
 })();
 
 let value = '';

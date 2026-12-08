@@ -1,13 +1,15 @@
 // Headless acceptance for independent /join/ entry (W2-261207-0EA41762).
 // Usage: node scripts/family-entry-browser-check.mjs [chromium|webkit]
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import playwright from 'playwright';
 import {
   createEntryEdge, serveEntry, SYNTHETIC_FAMILY_CODE, SYNTHETIC_NEW_PUBLIC_ID,
+  SYNTHETIC_OLD_PARENT_EMAIL, SYNTHETIC_OLD_PARENT_PASSWORD,
+  SYNTHETIC_PARENT_EMAIL, SYNTHETIC_PARENT_PASSWORD,
 } from './family-entry-fixture.mjs';
 
 const engine = process.argv[2] ?? 'chromium';
@@ -44,6 +46,14 @@ async function lobbyReady(page) {
   await page.waitForFunction(() => /家庭档案已同步|游戏会话|已同步/.test(document.getElementById('private-status')?.textContent ?? ''),
     null, { timeout: 20_000 });
 }
+async function parentLogin(page, email, password) {
+  await page.goto(`${site}/parent/`);
+  await page.locator('#login').waitFor({ timeout: 20_000 });
+  await page.fill('#login [name="username"]', email);
+  await page.fill('#login [name="password"]', password);
+  await page.locator('#login button').click();
+  await page.locator('#parent:not([hidden])').waitFor({ timeout: 20_000 });
+}
 async function check(name, work) {
   await work();
   passed.push(name);
@@ -52,23 +62,39 @@ async function check(name, work) {
 
 let browser;
 let servers;
+let site;
 try {
   await rm(evidence, { recursive: true, force: true });
   await mkdir(evidence, { recursive: true });
+  // Leave a leftover default-id env to prove formal stage ignores it.
   process.env.SUDOKU_FAMILY_ENTRY_PUBLIC_ID = publicId;
   servers = await serveEntry(fixture, work, { http: true });
   servers.stage('site', root);
   servers.use('site');
-  const site = servers.siteOrigin;
-  const join = `${site}/join/?e=${publicId}`;
+  site = servers.siteOrigin;
+  const staged = join(work, 'site');
+  const joinUrl = `${site}/join/?e=${publicId}`;
   browser = await playwright[engine].launch({ headless: true });
+
+  await check('formal stage omits family id from public config and shared parent chrome', async () => {
+    const config = await readFile(join(staged, 'family-config.js'), 'utf8');
+    assert.doesNotMatch(config, /familyEntryPublicId/);
+    assert.doesNotMatch(config, new RegExp(publicId));
+    for (const page of ['parent/index.html', 'family/index.html']) {
+      const html = await readFile(join(staged, page), 'utf8');
+      assert.doesNotMatch(html, /\/join\//);
+      assert.doesNotMatch(html, /新家庭入口|数字入口/);
+    }
+    const welcome = await readFile(join(staged, 'welcome.js'), 'utf8');
+    assert.doesNotMatch(welcome, /config\.familyEntryPublicId/);
+  });
 
   await check('join welcome and keypad at phone and iPad sizes', async () => {
     for (const [label, width, height] of viewports) {
       resetGuard();
       const ctx = await context(width, height);
       const page = await ctx.newPage();
-      await page.goto(join);
+      await page.goto(joinUrl);
       await welcomeReady(page);
       await openKeypad(page);
       await page.locator('#keys .digit', { hasText: '2' }).click();
@@ -79,11 +105,15 @@ try {
     }
   });
 
-  await check('NEW digit entry opens play; OLD email login still works on Edge', async () => {
+  await check('bare /join/ stays closed; NEW ?e= opens play; OLD email login still works', async () => {
     resetGuard();
     const ctx = await context(390, 844);
     const page = await ctx.newPage();
-    await page.goto(join);
+    await page.goto(`${site}/join/`);
+    await welcomeReady(page);
+    await page.locator('#start:enabled').click();
+    await waitForError(page, /家庭入口暂未开放/);
+    await page.goto(joinUrl);
     await welcomeReady(page);
     await openKeypad(page);
     await submit(page, '000000');
@@ -101,6 +131,26 @@ try {
     await ctx.close();
   });
 
+  await check('OLD parent UI has no join/unlock; NEW parent sees only own /join/?e=', async () => {
+    const oldCtx = await context(390, 844);
+    const oldPage = await oldCtx.newPage();
+    await parentLogin(oldPage, SYNTHETIC_OLD_PARENT_EMAIL, SYNTHETIC_OLD_PARENT_PASSWORD);
+    await shot(oldPage, '旧家长-无他户入口');
+    assert.equal(await oldPage.locator('text=清除家庭入口试错锁定').count(), 0);
+    assert.equal(await oldPage.locator('a[href*="/join/"]').count(), 0);
+    await oldCtx.close();
+
+    const newCtx = await context(390, 844);
+    const newPage = await newCtx.newPage();
+    await parentLogin(newPage, SYNTHETIC_PARENT_EMAIL, SYNTHETIC_PARENT_PASSWORD);
+    await newPage.locator('text=清除家庭入口试错锁定').waitFor({ timeout: 20_000 });
+    const href = await newPage.locator('a[href*="/join/"]').getAttribute('href');
+    assert.equal(href, `/join/?e=${publicId}`);
+    assert.equal(await newPage.locator('a[href="/join/"]').count(), 0);
+    await shot(newPage, '新家长-本户入口');
+    await newCtx.close();
+  });
+
   await check('wrong public_id cannot open NEW; lock before password work; parent unlock', async () => {
     resetGuard();
     const ctx = await context(390, 844);
@@ -110,7 +160,7 @@ try {
     await openKeypad(page);
     await submit(page, code);
     await waitForError(page, /家庭入口暂未开放|暂时无法确认|密码不正确/);
-    await page.goto(join);
+    await page.goto(joinUrl);
     await welcomeReady(page);
     await openKeypad(page);
     for (let i = 0; i < 5; i++) {
@@ -133,6 +183,42 @@ try {
     await submit(page, code);
     await lobbyReady(page);
     await ctx.close();
+  });
+
+  await check('same NEW profile reads back in a second independent browser context', async () => {
+    resetGuard();
+    const first = await context(390, 844);
+    const pageA = await first.newPage();
+    await pageA.goto(joinUrl);
+    await welcomeReady(pageA);
+    await openKeypad(pageA);
+    await submit(pageA, code);
+    await lobbyReady(pageA);
+    const grantA = await pageA.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant') ?? 'null'));
+    assert.equal(grantA?.profile, fixture.newProfile.id);
+
+    const second = await context(1024, 768);
+    const pageB = await second.newPage();
+    await pageB.goto(joinUrl);
+    await welcomeReady(pageB);
+    await openKeypad(pageB);
+    await submit(pageB, code);
+    await lobbyReady(pageB);
+    const grantB = await pageB.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant') ?? 'null'));
+    assert.equal(grantB?.profile, fixture.newProfile.id);
+    assert.equal(grantA.profile, grantB.profile);
+    assert.notEqual(grantA.token, grantB.token);
+    const edge = fixture.edge(site);
+    const stateA = await (await edge(new Request(servers.edgeOrigin + '/functions/v1/family/game/play-state', {
+      headers: { origin: site, 'X-Sudoku-Game-Grant': grantA.token },
+    }))).json();
+    const stateB = await (await edge(new Request(servers.edgeOrigin + '/functions/v1/family/game/play-state', {
+      headers: { origin: site, 'X-Sudoku-Game-Grant': grantB.token },
+    }))).json();
+    assert.equal(stateA.revision, stateB.revision);
+    await shot(pageB, '第二上下文-同档读回');
+    await first.close();
+    await second.close();
   });
 
   await check('public root and play email form still present (original entry regression)', async () => {

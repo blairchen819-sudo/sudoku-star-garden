@@ -4,24 +4,25 @@
 
 ## 规则
 
-- **独立入口**：仅配置了 `family_code_entries` 行的档案走 `/join/` 数字密码；未配置的家庭继续邮箱玩法登录（`POST /game/login`）。**没有全局邮箱门禁**——启用某条入口不会关掉其他家庭的邮箱玩法。
-- 欢迎页在 `/join/`（`dist/join/` + `dist/welcome.js`）。请求体为 `{ public_id, code }`；`public_id` 来自配置或 `?e=`，不是密码。
-- 密码为 **6 位数字**；服务器只存 `scrypt(HMAC-SHA-256(SUDOKU_FAMILY_ENTRY_KEY, 密码), 盐)`。锁定判定在哈希之前；家长用 `public_parent_accounts` 身份 `POST /family/entry/unlock` 清零试错（body 含 `public_id`）。
+- **独立入口**：仅配置了 `family_code_entries` 行的档案走 `/join/?e=<public_id>` 数字密码；未配置的家庭继续邮箱玩法登录（`POST /game/login`）。**没有全局邮箱门禁**——启用某条入口不会关掉其他家庭的邮箱玩法。
+- 欢迎页在 `dist/join/` + `dist/welcome.js`。请求体为 `{ public_id, code }`；`public_id` **只**来自明确的 `?e=`，不是密码，也**不**进公共 `family-config.js`。
+- 共享家长页不挂无条件 `/join/`；获准家长登录后由 `GET /family/entry` 只返回本户 `public_id`，再显示「本家庭数字入口」`/join/?e=…` 与试错解锁。运维仍可用 `--unlock/--disable --public-id`。
+- 密码为 **6 位数字**；服务器只存 `scrypt(HMAC-SHA-256(SUDOKU_FAMILY_ENTRY_KEY, 密码), 盐)`。锁定判定在哈希之前。
 - **v26 家长加分／重置路由保留**；本单不改 `private/routes.js` 里的 parent credit 路径，也不改 `private/play-state.js` / `private/store-core.js`。
 
 ## 运维配置
 
 1. 迁移 `supabase/migrations/20261208130000_family_code_entry.sql`（`family_code_entries` / `family_code_sessions`）。
 2. `node scripts/family-entry-code.mjs --new-key` → Edge 密钥 `SUDOKU_FAMILY_ENTRY_KEY`。
-3. `SUDOKU_FAMILY_ENTRY_KEY=<密钥> node scripts/family-entry-code.mjs --profile <档案 id>`：不回显输入两次密码，只打印写入哈希的 SQL；换码代次 +1，旧票失效。
+3. `SUDOKU_FAMILY_ENTRY_KEY=<密钥> node scripts/family-entry-code.mjs --profile <档案 id>`：不回显输入两次密码，只打印写入哈希的 SQL（含首次 `public_id`）；换码代次 +1，旧票失效，**保留**已有 `public_id`。
 4. 关闭某条入口：`node scripts/family-entry-code.mjs --disable --public-id <id>`；解锁：`--unlock --public-id <id>`。
-5. Sites 配置 `familyEntryPublicId`（或环境变量 `SUDOKU_FAMILY_ENTRY_PUBLIC_ID`）；Edge 部署带同一密钥。
+5. 正式 `stage-supabase-direct.mjs --site`：**不要**把家庭 `public_id` 写进静态配置；把独立链接 `/join/?e=<public_id>` 交给该新家庭。Edge 部署带同一密钥。
 
-密码不要写进工单、消息或日志。
+密码不要写进工单、消息、链接参数以外的配置或日志。
 
 ## 回退
 
-对目标行执行 `--disable` SQL：该 `public_id` 入口关闭、代次加一、已发密码票失效；其他家庭邮箱玩法不受影响。公开根与 v26 家长加分保持原样。
+对目标行执行 `--disable` SQL：该 `public_id` 入口关闭、代次加一、已发密码票失效；其他家庭邮箱玩法与家长页不受影响。公开根与 v26 家长加分保持原样。
 
 ## 精确版本与安全开通
 
@@ -33,7 +34,7 @@
 | Edge | 在服家庭 Edge **v14** 源上叠加本单 `family` 函数（`SUDOKU_FAMILY_ENTRY_KEY`） |
 | 迁移 | `supabase/migrations/20261208130000_family_code_entry.sql` |
 
-安全开通（生产由 Peter 写）：先跑迁移 → Edge 设密钥 → 对**新**档案执行 `--profile` SQL → Sites/stage 设 `familyEntryPublicId`（勿把口令写入配置）→ 抽检 `/join/?e=` 与旧 `/play/` 邮箱登录。回退：对该 `public_id` 跑 `--disable`；可不回滚 Sites，旧邮箱入口不受影响。
+安全开通（生产由 Peter 写）：先跑迁移 → Edge 设密钥 → 对**新**档案执行 `--profile` SQL 并记下 `public_id` → 正式 stage/Sites **不含**默认家庭 ID → 只把 `/join/?e=<public_id>` 交给该家庭 → 抽检新入口、旧家长页无他户链接、旧 `/play/` 邮箱登录。回退：对该 `public_id` 跑 `--disable`。
 
 ## 本机合成预览
 

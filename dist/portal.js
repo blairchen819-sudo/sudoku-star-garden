@@ -323,20 +323,23 @@ async function showGameAccess() {
     await showGameAccess();
   });
   accessControls.append(parentToggle);
-  let entryPublicId = null;
-  try {
-    entryPublicId = (await import('/family-config.js')).default?.familyEntryPublicId ?? null;
-  } catch { /* LAN portal has no hosted family-config. */ }
-  if (entryPublicId) {
+  // Only this parent's own enabled digit entry — never a shared site-wide id.
+  const ownEntry = await parent('/family/entry').catch(() => ({ public_id: null }));
+  if (ownEntry?.public_id) {
     const unlockEntry = document.createElement('button');
     unlockEntry.textContent = '清除家庭入口试错锁定';
     unlockEntry.onclick = run(async () => {
-      await parent('/family/entry/unlock', 'POST', { public_id: entryPublicId });
+      await parent('/family/entry/unlock', 'POST', { public_id: ownEntry.public_id });
       $('status').textContent = '家庭入口试错锁定已清除，可重新输入家庭密码。';
     });
     accessControls.append(unlockEntry);
     const joinLink = document.createElement('p');
-    joinLink.innerHTML = '<a href="/join/">打开新家庭入口</a>';
+    const href = '/join/?e=' + encodeURIComponent(ownEntry.public_id);
+    joinLink.innerHTML = '';
+    const anchor = document.createElement('a');
+    anchor.href = href;
+    anchor.textContent = '打开本家庭数字入口';
+    joinLink.append(anchor);
     accessControls.append(joinLink);
   }
   const state = await parent(path() + '/game-access');

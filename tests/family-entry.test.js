@@ -9,7 +9,7 @@ import {
 import { publicGame } from '../private/public-game.js';
 import {
   createEntryEdge, setFamilyCode, SYNTHETIC_ENTRY_KEY, SYNTHETIC_FAMILY_CODE, SYNTHETIC_NEW_PUBLIC_ID,
-  SYNTHETIC_DUAL_JWT, SYNTHETIC_PARENT_JWT,
+  SYNTHETIC_DUAL_JWT, SYNTHETIC_OLD_PARENT_JWT, SYNTHETIC_PARENT_JWT,
 } from '../scripts/family-entry-fixture.mjs';
 
 const origin = 'https://family-site.test';
@@ -31,10 +31,14 @@ function client(handler) {
       : { ...json },
     body: JSON.stringify({ public_id: publicId }),
   }));
+  const entryStatus = token => handler(new Request(base + '/family/entry', {
+    method: 'GET',
+    headers: token ? { origin, Authorization: `Bearer ${token}` } : { origin },
+  }));
   const login = () => handler(new Request(base + '/game/login', {
     method: 'POST', headers: { origin, Authorization: 'Bearer synthetic-play-jwt' },
   }));
-  return { enter, game, unlock, login };
+  return { enter, game, unlock, entryStatus, login };
 }
 
 test('family code length matches the join keypad and rejects guessable codes', () => {
@@ -45,7 +49,12 @@ test('family code length matches the join keypad and rejects guessable codes', (
   const portal = readFileSync(new URL('../dist/portal.js', import.meta.url), 'utf8');
   assert.match(portal, /清除家庭入口试错锁定/);
   assert.match(portal, /\/family\/entry\/unlock/);
+  assert.match(portal, /\/join\/\?e=/);
+  assert.doesNotMatch(portal, /familyEntryPublicId/);
   assert.equal(portal, readFileSync(new URL('../private/portal.js', import.meta.url), 'utf8'));
+  const welcomeSrc = readFileSync(new URL('../dist/welcome.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(welcomeSrc, /config\.familyEntryPublicId/);
+  assert.match(welcomeSrc, /URLSearchParams\(location\.search\)\.get\('e'\)/);
   for (const code of ['274915', '000123', '908172']) assert.ok(validFamilyCode(code) && !weakFamilyCode(code), code);
   for (const code of ['111111', '123456', '654321', '890123', '098765', '121212', '122121', '123123']) {
     assert.ok(weakFamilyCode(code), code);
@@ -110,12 +119,19 @@ test('correct code opens NEW profile only; lockout refuses before password work;
   assert.equal((await enter(body(SYNTHETIC_FAMILY_CODE))).status, 429);
   assert.equal(guard().window_failures, ENTRY_FREE_FAILURES);
 
-  // Dual / play JWTs cannot unlock; parent JWT can.
+  // Dual / play JWTs cannot unlock; only the NEW family's public parent can.
   assert.ok(fixture.sql.get('SELECT 1 FROM parent_accounts WHERE user_id = ?', 'synthetic-dual-user'));
   assert.equal(fixture.sql.get('SELECT 1 FROM public_parent_accounts WHERE user_id = ?', 'synthetic-dual-user'), undefined);
   assert.equal((await unlock(SYNTHETIC_DUAL_JWT)).status, 403);
   assert.equal((await unlock('synthetic-play-jwt')).status, 403);
   assert.equal((await unlock(null)).status, 401);
+  assert.equal((await unlock(SYNTHETIC_OLD_PARENT_JWT)).status, 403);
+  const { entryStatus } = client(fixture.handler);
+  const newStatus = await entryStatus(SYNTHETIC_PARENT_JWT);
+  assert.deepEqual([newStatus.status, await newStatus.json()], [200, { public_id: SYNTHETIC_NEW_PUBLIC_ID }]);
+  const oldStatus = await entryStatus(SYNTHETIC_OLD_PARENT_JWT);
+  assert.deepEqual([oldStatus.status, await oldStatus.json()], [200, { public_id: null }]);
+  assert.equal((await entryStatus(null)).status, 401);
   assert.ok(guard().locked_until);
   const unlocked = await unlock(SYNTHETIC_PARENT_JWT);
   assert.deepEqual([unlocked.status, await unlocked.json()], [200, { unlocked: true }]);

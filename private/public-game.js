@@ -1,6 +1,8 @@
 import { bearer } from './supabase-auth.js';
 import { RequestError, requireThat } from './events.js';
-import { enterFamily, familyCodeAuthorized, unlockFamilyEntry, validEntryKey, validEntryPublicId } from './family-entry.js';
+import {
+  enterFamily, familyCodeAuthorized, familyEntryForParent, unlockFamilyEntry, validEntryKey, validEntryPublicId,
+} from './family-entry.js';
 import { gameAccess, parentPlayAccess, parentPlaySession } from './parent-access.js';
 import { routes } from './routes.js';
 
@@ -65,10 +67,11 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       const path = url.pathname.replace(/^(?:\/functions\/v1)?\/family(?=\/)/, '');
       const login = path === '/game/login' && ['POST', 'OPTIONS'].includes(request.method);
       const entry = path === '/family/entry' && ['POST', 'OPTIONS'].includes(request.method);
+      const entryStatus = path === '/family/entry' && request.method === 'GET';
       const unlock = path === '/family/entry/unlock' && ['POST', 'OPTIONS'].includes(request.method);
       const route = allowedRoutes.find(([method, pattern]) =>
         (request.method === 'OPTIONS' || method === request.method) && pattern.test('/api' + path));
-      requireThat(login || entry || unlock || route, 'route_not_found', 404);
+      requireThat(login || entry || entryStatus || unlock || route, 'route_not_found', 404);
       const origin = request.headers.get('origin');
       requireThat(!origin || origin === allowedOrigin, 'origin_denied', 403);
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
@@ -84,6 +87,19 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
         const body = await readBody(request, 256);
         const result = await usingStore(clock, (store, sql) => enterFamily(store, sql, body, clock(), familyEntryKey));
         return reply(result.body, result.status);
+      }
+      if (entryStatus) {
+        // Only the logged-in parent's own family entry id — never a site-wide default.
+        requireThat(!request.headers.has('x-sudoku-game-grant'), 'wrong_role', 403);
+        requireThat(usingParentStore, 'family_not_assigned', 403);
+        const token = bearer(request.headers.get('authorization'));
+        requireThat(token, 'unauthenticated', 401);
+        const user = await identity(token);
+        return reply(await usingParentStore(clock, async (_store, sql) => {
+          const membership = await sql.get('SELECT family_id FROM public_parent_accounts WHERE user_id = ?', user);
+          requireThat(membership, 'family_not_assigned', 403);
+          return familyEntryForParent(sql, membership.family_id);
+        }));
       }
       if (unlock) {
         requireThat(!request.headers.has('x-sudoku-game-grant'), 'wrong_role', 403);

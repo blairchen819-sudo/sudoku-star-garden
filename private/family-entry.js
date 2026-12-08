@@ -64,7 +64,17 @@ const clearEntryGuard = (sql, publicId) => sql.run(
    WHERE public_id = ?`, publicId);
 
 // Parent-authenticated recovery for entries that belong to the parent's family.
-// Uses the same public_parent_accounts gate as parent settings.
+// Uses the same public_parent_accounts gate as parent settings. The public site
+// never ships a family public_id; parents discover only their own entry.
+export async function familyEntryForParent(sql, familyId) {
+  requireThat(typeof familyId === 'string' && familyId, 'family_not_assigned', 403);
+  const row = await sql.get(`SELECT e.public_id FROM family_code_entries e
+    JOIN profiles p ON p.id = e.profile_id
+    WHERE e.enabled AND p.family_id = ?
+    ORDER BY e.public_id LIMIT 1`, familyId);
+  return { public_id: row?.public_id ?? null };
+}
+
 export async function unlockFamilyEntry(sql, familyId, publicId) {
   requireThat(typeof familyId === 'string' && familyId, 'family_not_assigned', 403);
   requireThat(validEntryPublicId(publicId), 'invalid_input');

@@ -24,6 +24,10 @@ export const SYNTHETIC_PARENT_USER = 'synthetic-parent-user';
 export const SYNTHETIC_PARENT_JWT = 'synthetic-parent-jwt';
 export const SYNTHETIC_PARENT_EMAIL = 'parent@example.test';
 export const SYNTHETIC_PARENT_PASSWORD = 'synthetic-parent-password';
+export const SYNTHETIC_OLD_PARENT_USER = 'synthetic-old-parent-user';
+export const SYNTHETIC_OLD_PARENT_JWT = 'synthetic-old-parent-jwt';
+export const SYNTHETIC_OLD_PARENT_EMAIL = 'old-parent@example.test';
+export const SYNTHETIC_OLD_PARENT_PASSWORD = 'synthetic-old-parent-password';
 // Dual-assigned identity: raw parent_accounts + game_accounts, excluded from
 // public_parent_accounts the same way formal parent settings exclude it.
 export const SYNTHETIC_DUAL_USER = 'synthetic-dual-user';
@@ -101,10 +105,12 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
   // OLD family: email play only — no family_code_entries row.
   sql.run('INSERT INTO public_game_accounts VALUES (?, ?, ?)', SYNTHETIC_EMAIL_USER, oldProfile.id, oldParent.family_id);
 
-  // NEW family parent JWT (public_parent_accounts) and dual identity (excluded).
+  // NEW + OLD public parents; dual identity stays excluded from public_parent_accounts.
   sql.run('INSERT INTO parent_accounts VALUES (?, ?)', SYNTHETIC_PARENT_USER, newParent.family_id);
+  sql.run('INSERT INTO parent_accounts VALUES (?, ?)', SYNTHETIC_OLD_PARENT_USER, oldParent.family_id);
   sql.run('INSERT INTO parent_accounts VALUES (?, ?)', SYNTHETIC_DUAL_USER, newParent.family_id);
   sql.run('INSERT INTO public_parent_accounts VALUES (?, ?)', SYNTHETIC_PARENT_USER, newParent.family_id);
+  sql.run('INSERT INTO public_parent_accounts VALUES (?, ?)', SYNTHETIC_OLD_PARENT_USER, oldParent.family_id);
   sql.run('INSERT INTO game_accounts VALUES (?, ?, 1)', SYNTHETIC_DUAL_USER, newProfile.id);
   sql.exec('ALTER TABLE profiles ADD COLUMN parent_play_enabled INTEGER NOT NULL DEFAULT 0');
 
@@ -123,6 +129,7 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
     clockFor: () => () => clock.now,
     identity: async token => {
       if (token === SYNTHETIC_PARENT_JWT) return SYNTHETIC_PARENT_USER;
+      if (token === SYNTHETIC_OLD_PARENT_JWT) return SYNTHETIC_OLD_PARENT_USER;
       if (token === SYNTHETIC_DUAL_JWT) return SYNTHETIC_DUAL_USER;
       if (token === 'synthetic-play-jwt') return SYNTHETIC_EMAIL_USER;
       throw new RequestError(401, 'unauthenticated');
@@ -130,8 +137,9 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
     logError: error => errors.push(error),
   });
   return {
-    clock, sql, store, parentAuth: newParent, profile: newProfile, oldProfile, newProfile, household,
-    publicId: SYNTHETIC_NEW_PUBLIC_ID, edge, handler: edge(allowedOrigin), errors, usingStore, usingParentStore,
+    clock, sql, store, parentAuth: newParent, oldParentAuth: oldParent, profile: newProfile,
+    oldProfile, newProfile, household, publicId: SYNTHETIC_NEW_PUBLIC_ID, edge,
+    handler: edge(allowedOrigin), errors, usingStore, usingParentStore,
   };
 }
 
@@ -158,7 +166,9 @@ export async function serveEntry(fixture, work, { http = false } = {}) {
       if (req.method === 'OPTIONS') return res.writeHead(204, cors).end();
       let email = '';
       try { email = JSON.parse(raw.toString('utf8')).email ?? ''; } catch { /* ignore */ }
-      const access_token = email === SYNTHETIC_PARENT_EMAIL ? SYNTHETIC_PARENT_JWT : 'synthetic-play-jwt';
+      const access_token = email === SYNTHETIC_PARENT_EMAIL ? SYNTHETIC_PARENT_JWT
+        : email === SYNTHETIC_OLD_PARENT_EMAIL ? SYNTHETIC_OLD_PARENT_JWT
+        : 'synthetic-play-jwt';
       return res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }).end(JSON.stringify({ access_token }));
     }
     if (req.method === 'POST' && req.url?.endsWith('/family/entry') && control.entryDelayMs) {
@@ -190,7 +200,7 @@ export async function serveEntry(fixture, work, { http = false } = {}) {
   handler = fixture.edge(siteOrigin);
   const config = join(work, 'family-config.json');
   await writeFile(config, JSON.stringify({
-    url: edgeOrigin, key: 'sb_publishable_synthetic_entry', familyEntryPublicId: SYNTHETIC_NEW_PUBLIC_ID,
+    url: edgeOrigin, key: 'sb_publishable_synthetic_entry',
   }));
   return {
     siteOrigin, edgeOrigin, requests, control,
@@ -200,6 +210,7 @@ export async function serveEntry(fixture, work, { http = false } = {}) {
         env: {
           ...process.env,
           SUDOKU_STAGE_SITE_DIRECTORY: join(work, name),
+          // Formal packages must ignore any leftover default-id env; public_id stays out of static config.
           SUDOKU_FAMILY_ENTRY_PUBLIC_ID: SYNTHETIC_NEW_PUBLIC_ID,
         },
         stdio: 'ignore',
