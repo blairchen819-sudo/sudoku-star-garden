@@ -809,7 +809,11 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
         const idx = merged.protection.rounds.findIndex(item => item.round_id === row.round_id);
         merged.protection.rounds[idx] = structuredClone(row);
       } else if (!prev.end_reason && !equal(row, prev)) {
-        // Open-round progress stays on the normal +1 path so concurrent trays conflict.
+        // First account write normalizes sudoku open-row clocks from the reserved
+        // play round. A follow-up digit draft still carries the local open row;
+        // keep the server copy and let board bytes merge separately. Other open
+        // games (trays) still conflict on divergent in-progress rows.
+        if (row.game === 'sudoku' && prev.game === 'sudoku') continue;
         return null;
       }
     }

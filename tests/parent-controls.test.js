@@ -651,8 +651,8 @@ test('dual device: opening-only 9×9 and 6×6 from the same revision both land, 
   assert.equal(liveB.values[filledB.blank], filledB.value);
 });
 
-test('dual device: same open sudoku round from one revision still conflicts', async t => {
-  const { newRound } = await import('../dist/progress.js');
+test('dual device: concurrent fills on the same open sudoku board still conflict', async t => {
+  const { editCell, newRound, puzzleForRound } = await import('../dist/progress.js');
   const env = await setup(t);
   const { store, dev1, dev2 } = env;
   insectRound(env, dev1, 'sudoku-same-open-seed', 3).write('sudoku-same-open-seed');
@@ -662,20 +662,143 @@ test('dual device: same open sudoku round from one revision still conflicts', as
   withBoard.rounds = { ...withBoard.rounds, easy: board };
   store.accountWrite(dev1, { operation_id: 'one-board', revision: seeded.revision, snapshot: withBoard });
   const base = store.accountRead(dev1);
-  const row = {
-    game: 'sudoku', mode: 'play', round_id: board.id, level: 'easy',
+  const puzzle = puzzleForRound('easy', board);
+  const blanks = puzzle.clues.map((clue, index) => clue ? -1 : index).filter(index => index >= 0);
+  assert.ok(blanks.length >= 2);
+  const openRow = {
+    game: 'sudoku', mode: 'practice', round_id: board.id, level: 'easy',
     started_at: env.clock(), started_shanghai_date: shanghaiDate(env.clock()), end_reason: null,
   };
-  const aSnap = structuredClone(base.snapshot);
-  const bSnap = structuredClone(base.snapshot);
-  aSnap.protection.rounds.push({ ...row });
-  bSnap.protection.rounds.push({ ...row, started_at: env.clock() + 1 });
+  const fill = (index, value) => {
+    const snap = structuredClone(base.snapshot);
+    snap.protection.rounds.push({ ...openRow });
+    editCell(snap.rounds.easy, index, value);
+    return snap;
+  };
   store.start(dev1, { round_id: 'ui-' + board.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play' });
-  store.accountWrite(dev1, { operation_id: 'same-open-a', revision: base.revision, snapshot: aSnap });
+  const aSnap = fill(blanks[0], puzzle.solution[blanks[0]]);
+  const bSnap = fill(blanks[1], puzzle.solution[blanks[1]]);
+  store.accountWrite(dev1, { operation_id: 'same-board-a', revision: base.revision, snapshot: aSnap });
   assert.throws(
-    () => store.accountWrite(dev2, { operation_id: 'same-open-b', revision: base.revision, snapshot: bSnap }),
+    () => store.accountWrite(dev2, { operation_id: 'same-board-b', revision: base.revision, snapshot: bSnap }),
     { status: 409, message: 'save_conflict' },
   );
+});
+
+test('hosted atomicSudoku: concurrent open+digit on different boards both keep cells', async t => {
+  const { editCell, newRound, puzzleForRound } = await import('../dist/progress.js');
+  let now = start;
+  const store = openStore(':memory:', () => now, { accountSync: true, atomicSudoku: true });
+  t.after(() => store.close());
+  await seedSynthetic(store, now, { accountSync: true });
+  const parent = store.auth(store.login(roles[0]).token, 'parent');
+  const [profile] = store.profiles(parent);
+  store.consent(parent, profile.id, { enabled: true });
+  const device = () => store.auth(store.accountSession(parent, profile.id).token, 'game');
+  const dev1 = device(), dev2 = device();
+  const boardA = newRound('easy', 0);
+  const boardB = newRound('easy6', 0);
+  const seeded = store.accountRead(dev1);
+  const withBoards = structuredClone(seeded.snapshot);
+  withBoards.rounds = { ...withBoards.rounds, easy: boardA, easy6: boardB };
+  store.accountWrite(dev1, { operation_id: 'atomic-boards', revision: seeded.revision, snapshot: withBoards });
+  const base = store.accountRead(dev1);
+  assert.equal(store.start(dev1, {
+    round_id: 'ui-' + boardA.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play',
+  }).provisional, true);
+  assert.equal(store.start(dev2, {
+    round_id: 'ui-' + boardB.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play',
+  }).provisional, true);
+  const pack = (level, board, value) => {
+    const snap = structuredClone(base.snapshot);
+    snap.level = level;
+    const puzzle = puzzleForRound(level, board);
+    const blank = puzzle.clues.findIndex(clue => !clue);
+    editCell(snap.rounds[level], blank, value);
+    snap.protection.rounds.push({
+      game: 'sudoku', mode: 'practice', round_id: board.id, level,
+      started_at: now, started_shanghai_date: shanghaiDate(now), end_reason: null,
+    });
+    return { snap, blank, value };
+  };
+  const a = pack('easy', boardA, 7);
+  const b = pack('easy6', boardB, 3);
+  assert.equal(store.accountWrite(dev1, {
+    operation_id: 'atomic-a', revision: base.revision, snapshot: a.snap,
+  }).duplicate, false);
+  assert.equal(store.accountWrite(dev2, {
+    operation_id: 'atomic-b', revision: base.revision, snapshot: b.snap,
+  }).duplicate, false);
+  const merged = store.accountRead(dev1).snapshot;
+  const liveA = merged.rounds.easy?.id === boardA.id ? merged.rounds.easy
+    : (merged.queuedRounds?.easy ?? []).find(board => board.id === boardA.id);
+  const liveB = merged.rounds.easy6?.id === boardB.id ? merged.rounds.easy6
+    : (merged.queuedRounds?.easy6 ?? []).find(board => board.id === boardB.id);
+  assert.equal(liveA.values[a.blank], 7);
+  assert.equal(liveB.values[b.blank], 3);
+});
+
+test('dual device: opening then first-cell drafts keep digits after normalized open rows', async t => {
+  const { editCell, newRound, puzzleForRound } = await import('../dist/progress.js');
+  const env = await setup(t);
+  const { store, dev1, dev2 } = env;
+  insectRound(env, dev1, 'sudoku-digit-seed', 3).write('sudoku-digit-seed');
+  const seeded = store.accountRead(dev1);
+  const boardA = newRound('easy', 0);
+  const boardB = newRound('easy6', 0);
+  const withBoards = structuredClone(seeded.snapshot);
+  withBoards.rounds = { ...withBoards.rounds, easy: boardA, easy6: boardB };
+  store.accountWrite(dev1, { operation_id: 'digit-boards', revision: seeded.revision, snapshot: withBoards });
+  const base = store.accountRead(dev1);
+  const open = (snap, level, board, startedAt) => {
+    snap.level = level;
+    snap.protection.rounds.push({
+      game: 'sudoku', mode: 'practice', round_id: board.id, level,
+      started_at: startedAt, started_shanghai_date: shanghaiDate(env.clock()), end_reason: null,
+    });
+  };
+  store.start(dev1, { round_id: 'ui-' + boardA.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play' });
+  env.advance(1000);
+  store.start(dev2, { round_id: 'ui-' + boardB.id.replaceAll(':', '-'), game: 'sudoku', mode: 'play' });
+  const aOpen = structuredClone(base.snapshot);
+  const bOpen = structuredClone(base.snapshot);
+  // Local open clocks differ from the reserved play round; the first write normalizes them.
+  open(aOpen, 'easy', boardA, env.clock() + 5000);
+  open(bOpen, 'easy6', boardB, env.clock() + 9000);
+  store.accountWrite(dev1, { operation_id: 'digit-open-a', revision: base.revision, snapshot: aOpen });
+  store.accountWrite(dev2, { operation_id: 'digit-open-b', revision: base.revision, snapshot: bOpen });
+  const afterOpen = store.accountRead(dev1);
+  assert.notEqual(
+    afterOpen.snapshot.protection.rounds.find(row => row.round_id === boardA.id).started_at,
+    aOpen.protection.rounds.find(row => row.round_id === boardA.id).started_at,
+  );
+
+  const fill = (openSnap, level, board, value) => {
+    const snap = structuredClone(openSnap);
+    const puzzle = puzzleForRound(level, board);
+    const blank = puzzle.clues.findIndex(clue => !clue);
+    editCell(snap.rounds[level], blank, value);
+    snap.clockFloor = (snap.clockFloor ?? 0) + 1;
+    return { snap, blank, value };
+  };
+  const aFill = fill(aOpen, 'easy', boardA, 7);
+  const bFill = fill(bOpen, 'easy6', boardB, 3);
+  // Real continuous path: digit drafts leave from the opening base revision / +1.
+  assert.equal(store.accountWrite(dev1, {
+    operation_id: 'digit-fill-a', revision: base.revision + 1, snapshot: aFill.snap,
+  }).duplicate, false);
+  assert.equal(store.accountWrite(dev2, {
+    operation_id: 'digit-fill-b', revision: base.revision, snapshot: bFill.snap,
+  }).duplicate, false);
+  const merged = store.accountRead(dev1).snapshot;
+  const liveA = merged.rounds.easy?.id === boardA.id ? merged.rounds.easy
+    : (merged.queuedRounds?.easy ?? []).find(board => board.id === boardA.id);
+  const liveB = merged.rounds.easy6?.id === boardB.id ? merged.rounds.easy6
+    : (merged.queuedRounds?.easy6 ?? []).find(board => board.id === boardB.id);
+  assert.equal(liveA.values[aFill.blank], 7);
+  assert.equal(liveB.values[bFill.blank], 3);
+  assert.ok(merged.protection.rounds.some(row => row.round_id === boardA.id && !row.end_reason));
+  assert.ok(merged.protection.rounds.some(row => row.round_id === boardB.id && !row.end_reason));
 });
 
 test('dual device: open sudoku reservation without a kept board is refused', async t => {
