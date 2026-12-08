@@ -1,0 +1,166 @@
+import config from './family-config.js';
+import { clearProfileQueues, localGrantClosed } from './client.js';
+import { grantKey } from './game-link.js';
+
+const CODE_LENGTH = 6;
+const get = id => document.getElementById(id);
+const dialog = get('password');
+const dots = get('dots');
+const error = get('error');
+const start = get('start');
+const confirmKey = get('confirm');
+const firstKey = () => dialog.querySelector('.key.digit');
+// Old bookmarks such as /join/#sudoku continue to the same game after the code.
+const target = '/play/' + (/^#[a-z][a-z-]{0,31}$/.test(location.hash) ? location.hash : '');
+// Opaque entry id from config or ?e= — never the digit code.
+const publicId = (() => {
+  const fromQuery = new URLSearchParams(location.search).get('e');
+  if (fromQuery && /^[a-f0-9]{32}$/.test(fromQuery)) return fromQuery;
+  return typeof config.familyEntryPublicId === 'string' ? config.familyEntryPublicId : '';
+})();
+
+let value = '';
+let attempt = 0;
+
+function currentGrant() {
+  try {
+    const grant = JSON.parse(sessionStorage.getItem(grantKey) ?? 'null');
+    return grant?.account && grant.entry && grant.entry_public_id === publicId &&
+      !localGrantClosed(localStorage, grant) && Date.parse(grant.expires_at) > Date.now() + 60_000 ? grant : null;
+  } catch {
+    return null;
+  }
+}
+
+function draw() {
+  dots.replaceChildren(...Array.from({ length: CODE_LENGTH }, (_, index) => {
+    const dot = document.createElement('span');
+    dot.className = 'dot' + (index < value.length ? ' filled' : '');
+    dot.setAttribute('aria-hidden', 'true');
+    return dot;
+  }));
+  dots.setAttribute('aria-label', `已输入 ${value.length} 位`);
+}
+
+const waiting = () => dialog.classList.contains('waiting');
+
+function settle(message) {
+  dialog.classList.remove('waiting');
+  value = '';
+  draw();
+  error.textContent = message;
+  if (dialog.open) firstKey().focus();
+}
+
+function addDigit(digit) {
+  if (waiting() || value.length >= CODE_LENGTH) return;
+  value += digit;
+  error.textContent = '';
+  draw();
+}
+
+function erase(all) {
+  if (waiting()) return;
+  value = all ? '' : value.slice(0, -1);
+  error.textContent = '';
+  draw();
+}
+
+function open() {
+  if (!publicId) {
+    error.textContent = '家庭入口暂未开放，请联系家长。';
+    return;
+  }
+  if (currentGrant()) {
+    location.assign(target);
+    return;
+  }
+  attempt++;
+  value = '';
+  error.textContent = '';
+  dialog.classList.remove('waiting');
+  draw();
+  dialog.showModal();
+  firstKey().focus();
+}
+
+async function enter(code) {
+  const response = await fetch(config.url + '/functions/v1/family/family/entry', {
+    method: 'POST', headers: { apikey: config.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ public_id: publicId, code }), credentials: 'omit', cache: 'no-store', redirect: 'error',
+    signal: AbortSignal.timeout(12_000),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw Object.assign(new Error(payload.error ?? 'http_error'), { status: response.status, retryAfter: payload.retry_after_s });
+  }
+  return payload;
+}
+
+function refusal(failure) {
+  if (Number.isSafeInteger(failure.retryAfter)) return `试错次数太多，请 ${Math.ceil(failure.retryAfter / 60)} 分钟后再试。`;
+  if (failure.message === 'entry_incorrect') return '密码不正确，请再试一次。';
+  if (failure.message === 'family_entry_unavailable') return '家庭入口暂未开放，请联系家长。';
+  if (['TimeoutError', 'AbortError'].includes(failure.name)) return '确认超时，请重新输入。';
+  if (failure.status == null) return '网络连接不上，请联网后再试。';
+  return '暂时无法确认，请稍后再试。';
+}
+
+async function confirm() {
+  if (waiting()) return;
+  if (value.length !== CODE_LENGTH) {
+    error.textContent = `请先输入 ${CODE_LENGTH} 位数字。`;
+    return;
+  }
+  const mine = ++attempt;
+  dialog.classList.add('waiting');
+  error.textContent = '';
+  confirmKey.focus();
+  let grant;
+  try {
+    grant = await enter(value);
+  } catch (failure) {
+    if (mine === attempt) settle(refusal(failure));
+    return;
+  }
+  if (mine !== attempt) return;
+  try {
+    clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch });
+    sessionStorage.setItem(grantKey, JSON.stringify({ ...grant, entry: true, entry_public_id: publicId }));
+  } catch {
+    settle('这台设备无法保存登录，请关闭无痕浏览后再试。');
+    return;
+  }
+  value = '';
+  location.assign(target);
+}
+
+dialog.querySelectorAll('.key.digit').forEach(key => key.addEventListener('click', () => addDigit(key.textContent.trim())));
+get('clear').addEventListener('click', () => erase(true));
+get('backspace').addEventListener('click', () => erase(false));
+confirmKey.addEventListener('click', () => void confirm());
+get('close').addEventListener('click', () => dialog.close());
+dialog.addEventListener('close', () => {
+  attempt++;
+  value = '';
+  draw();
+  error.textContent = '';
+  dialog.classList.remove('waiting');
+  start.focus();
+});
+document.addEventListener('keydown', event => {
+  if (!dialog.open) return;
+  if (/^[0-9]$/.test(event.key)) {
+    event.preventDefault();
+    addDigit(event.key);
+  } else if (event.key === 'Backspace') {
+    event.preventDefault();
+    erase(false);
+  } else if (event.key === 'Enter' && !event.target.closest?.('#close, #clear, #backspace')) {
+    event.preventDefault();
+    void confirm();
+  }
+});
+start.addEventListener('click', open);
+start.disabled = false;
+draw();

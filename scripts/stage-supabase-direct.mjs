@@ -25,7 +25,7 @@ async function copy(origin, path) {
   await writeFile(dest, source);
 }
 
-for (const file of ['store-core.js', 'play-state.js', 'sql-flow.js', 'routes.js', 'events.js', 'hosted-store.js', 'edge-postgres.js', 'supabase-auth.js', 'public-game.js', 'parent-access.js']) {
+for (const file of ['store-core.js', 'play-state.js', 'sql-flow.js', 'routes.js', 'events.js', 'hosted-store.js', 'edge-postgres.js', 'supabase-auth.js', 'public-game.js', 'parent-access.js', 'family-entry.js']) {
   await copy(generated, 'private/' + file);
 }
 for (const file of playAssets.filter(file => file.endsWith('.js'))) await copy(generated, 'dist/' + file);
@@ -95,29 +95,39 @@ if (args[0] === '--site') {
     .replace('家长账号 <input', '家长邮箱 <input type="email"')
     .replace('<button>登录</button>', '<button disabled>登录</button>')
     .replace('src="/portal.js"', 'src="/parent-entry.js"');
+  const familyEntryPublicId = process.env.SUDOKU_FAMILY_ENTRY_PUBLIC_ID || undefined;
+  const familyConfig = { url, key, ...(familyEntryPublicId ? { familyEntryPublicId } : {}) };
+  const joinHtml = (await readDist('join/index.html'))
+    .replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy.replace(' worker-src \'self\';', ''));
   const files = new Map([
     ['/play/', playHtml],
-    ['/family-config.js', 'export default ' + JSON.stringify({ url, key }) + ';\n'],
+    ['/join/', joinHtml],
+    ['/family-config.js', 'export default ' + JSON.stringify(familyConfig) + ';\n'],
     ['/family-play.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./public-game-login.js');\n"],
     ...await Promise.all(['client', 'events', 'game-link', 'account-sync', 'sudoku-observation', 'public-game-login']
       .map(async name => ['/' + name + '.js', await read('private/' + name + '.js')])),
     ['/play/account-evidence.js', await read('private/account-evidence.js')],
     ...accountAssets,
   ]);
+  const parentNav = '<h1>家长私库</h1>\n<p><a href="/play/">家庭玩法账号</a> · <a href="/join/">新家庭入口</a></p>';
+  const parentWithJoin = parentHtml.replace('<h1>家长私库</h1>\n<p><a href="/play/">家庭玩法账号</a></p>', parentNav);
   const parentFiles = new Map([
-    ['parent/index.html', parentHtml],
-    ['family/index.html', parentHtml],
+    ['parent/index.html', parentWithJoin],
+    ['family/index.html', parentWithJoin],
     ['family-parent.js', "import './parent-entry.js';\n"],
     ['parent-entry.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./portal.js');\n"],
     ['portal.js', await read('private/portal.js')],
   ]);
-  await Promise.all(['parent/', 'family/'].map(path => mkdir(new URL(path, site), { recursive: true })));
+  await Promise.all(['parent/', 'family/', 'join/'].map(path => mkdir(new URL(path, site), { recursive: true })));
   for (const [path, raw] of parentFiles) await writeFile(new URL(path, site), raw);
+  await writeFile(new URL('welcome.js', site), await readDist('welcome.js'));
+  await writeFile(new URL('welcome.css', site), await readDist('welcome.css'));
+  await writeFile(new URL('guest-archive.js', site), await readDist('guest-archive.js'));
   await cp(new URL('media/', dist), new URL('media/', play), { recursive: true });
   const hash = createHash('sha256');
   for (const [path, raw] of files) {
     hash.update(path).update('\0').update(raw).update('\0');
-    const dest = new URL(path === '/play/' ? 'play/index.html' : path.slice(1), site);
+    const dest = new URL(path === '/play/' ? 'play/index.html' : path === '/join/' ? 'join/index.html' : path.slice(1), site);
     await mkdir(new URL('./', dest), { recursive: true });
     await writeFile(dest, raw);
   }

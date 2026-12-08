@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import {
+  ENTRY_FREE_FAILURES, ENTRY_MAX_LOCK_MS, ENTRY_WINDOW_FAILURES, ENTRY_WINDOW_MS, FAMILY_CODE_LENGTH,
+  entryLockMs, failedEntry, familyCodeHash, validFamilyCode, weakFamilyCode,
+} from '../private/family-entry.js';
+import { publicGame } from '../private/public-game.js';
+import {
+  createEntryEdge, setFamilyCode, SYNTHETIC_ENTRY_KEY, SYNTHETIC_FAMILY_CODE, SYNTHETIC_NEW_PUBLIC_ID,
+  SYNTHETIC_DUAL_JWT, SYNTHETIC_PARENT_JWT,
+} from '../scripts/family-entry-fixture.mjs';
+
+const origin = 'https://family-site.test';
+const base = 'https://api.test/functions/v1/family';
+const noon = Date.parse('2026-12-07T04:00:00.000Z');
+const json = { origin, 'Content-Type': 'application/json' };
+
+function client(handler) {
+  const enter = (body, headers = json) => handler(new Request(base + '/family/entry', {
+    method: 'POST', headers, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+  }));
+  const game = (token, path, method = 'GET') => handler(new Request(base + path, {
+    method, headers: { origin, 'X-Sudoku-Game-Grant': token },
+  }));
+  const unlock = (token, publicId = SYNTHETIC_NEW_PUBLIC_ID) => handler(new Request(base + '/family/entry/unlock', {
+    method: 'POST',
+    headers: token
+      ? { origin, 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+      : { ...json },
+    body: JSON.stringify({ public_id: publicId }),
+  }));
+  const login = () => handler(new Request(base + '/game/login', {
+    method: 'POST', headers: { origin, Authorization: 'Bearer synthetic-play-jwt' },
+  }));
+  return { enter, game, unlock, login };
+}
+
+test('family code length matches the join keypad and rejects guessable codes', () => {
+  const welcome = readFileSync(new URL('../dist/welcome.js', import.meta.url), 'utf8');
+  assert.equal(Number(/const CODE_LENGTH = (\d+);/.exec(welcome)[1]), FAMILY_CODE_LENGTH);
+  assert.match(readFileSync(new URL('../dist/join/index.html', import.meta.url), 'utf8'),
+    new RegExp(`输入 ${FAMILY_CODE_LENGTH} 位数字`));
+  const portal = readFileSync(new URL('../dist/portal.js', import.meta.url), 'utf8');
+  assert.match(portal, /清除家庭入口试错锁定/);
+  assert.match(portal, /\/family\/entry\/unlock/);
+  assert.equal(portal, readFileSync(new URL('../private/portal.js', import.meta.url), 'utf8'));
+  for (const code of ['274915', '000123', '908172']) assert.ok(validFamilyCode(code) && !weakFamilyCode(code), code);
+  for (const code of ['111111', '123456', '654321', '890123', '098765', '121212', '122121', '123123']) {
+    assert.ok(weakFamilyCode(code), code);
+  }
+  for (const code of ['12345', '1234567', '12345a', 123456, ' 274915']) assert.ok(!validFamilyCode(code), String(code));
+  const salt = 'ab'.repeat(16);
+  assert.equal(familyCodeHash('274915', salt, SYNTHETIC_ENTRY_KEY), familyCodeHash('274915', salt, SYNTHETIC_ENTRY_KEY));
+  assert.notEqual(familyCodeHash('274915', salt, SYNTHETIC_ENTRY_KEY), familyCodeHash('274915', salt, 'b2'.repeat(32)));
+});
+
+test('wrong codes back off and the rolling hour caps all guesses', () => {
+  assert.deepEqual([0, 1, 4].map(entryLockMs), [0, 0, 0]);
+  assert.deepEqual([5, 6, 7, 9, 10, 40].map(entryLockMs),
+    [30_000, 60_000, 120_000, 480_000, ENTRY_MAX_LOCK_MS, ENTRY_MAX_LOCK_MS]);
+  let row = { failures: 0, window_start: null, window_failures: 0 };
+  for (let index = 1; index < ENTRY_FREE_FAILURES; index++) {
+    row = failedEntry(row, noon + index);
+    assert.equal(row.locked_until, null);
+  }
+  row = failedEntry(row, noon + 10);
+  assert.equal(row.locked_until, new Date(noon + 10 + 30_000).toISOString());
+  assert.equal(row.window_start, new Date(noon + 1).toISOString());
+
+  const capped = failedEntry({
+    failures: 0, window_start: new Date(noon).toISOString(), window_failures: ENTRY_WINDOW_FAILURES - 1,
+  }, noon + 600_000);
+  assert.equal(capped.locked_until, new Date(noon + ENTRY_WINDOW_MS).toISOString());
+  const fresh = failedEntry({
+    failures: 0, window_start: new Date(noon).toISOString(), window_failures: ENTRY_WINDOW_FAILURES - 1,
+  }, noon + ENTRY_WINDOW_MS);
+  assert.deepEqual([fresh.window_failures, fresh.locked_until], [1, null]);
+});
+
+test('correct code opens NEW profile only; lockout refuses before password work; email OLD stays open', async () => {
+  const fixture = await createEntryEdge({ now: noon, allowedOrigin: origin });
+  const { enter, game, unlock, login } = client(fixture.handler);
+  const body = code => ({ public_id: SYNTHETIC_NEW_PUBLIC_ID, code });
+  const guard = () => fixture.sql.get(
+    'SELECT failures, window_failures, locked_until, salt FROM family_code_entries WHERE public_id = ?',
+    SYNTHETIC_NEW_PUBLIC_ID);
+
+  for (let index = 1; index < ENTRY_FREE_FAILURES; index++) {
+    const response = await enter(body('000000'));
+    assert.equal(response.status, 401);
+    assert.deepEqual(await response.json(), { error: 'entry_incorrect' });
+  }
+  let response = await enter(body('000000'));
+  assert.deepEqual([response.status, await response.json()], [401, { error: 'entry_incorrect', retry_after_s: 30 }]);
+  response = await enter(body(SYNTHETIC_FAMILY_CODE));
+  assert.deepEqual([response.status, await response.json()], [429, { error: 'entry_locked', retry_after_s: 30 }]);
+  assert.equal(guard().failures, ENTRY_FREE_FAILURES, 'a locked request is not checked or counted');
+
+  // Corrupt the salt so any password comparison would throw; the lock must still
+  // answer 429, proving the budget gate runs before scrypt.
+  const goodSalt = guard().salt;
+  fixture.sql.run('UPDATE family_code_entries SET salt = ? WHERE public_id = ?', 'zz'.repeat(16), SYNTHETIC_NEW_PUBLIC_ID);
+  response = await enter(body(SYNTHETIC_FAMILY_CODE));
+  assert.deepEqual([response.status, await response.json()], [429, { error: 'entry_locked', retry_after_s: 30 }]);
+  assert.deepEqual(fixture.errors, []);
+  fixture.sql.run('UPDATE family_code_entries SET salt = ? WHERE public_id = ?', goodSalt, SYNTHETIC_NEW_PUBLIC_ID);
+
+  assert.equal((await enter(body(SYNTHETIC_FAMILY_CODE))).status, 429);
+  assert.equal(guard().window_failures, ENTRY_FREE_FAILURES);
+
+  // Dual / play JWTs cannot unlock; parent JWT can.
+  assert.ok(fixture.sql.get('SELECT 1 FROM parent_accounts WHERE user_id = ?', 'synthetic-dual-user'));
+  assert.equal(fixture.sql.get('SELECT 1 FROM public_parent_accounts WHERE user_id = ?', 'synthetic-dual-user'), undefined);
+  assert.equal((await unlock(SYNTHETIC_DUAL_JWT)).status, 403);
+  assert.equal((await unlock('synthetic-play-jwt')).status, 403);
+  assert.equal((await unlock(null)).status, 401);
+  assert.ok(guard().locked_until);
+  const unlocked = await unlock(SYNTHETIC_PARENT_JWT);
+  assert.deepEqual([unlocked.status, await unlocked.json()], [200, { unlocked: true }]);
+  assert.equal(guard().failures, 0);
+  assert.equal(guard().window_failures, 0);
+  assert.equal(guard().locked_until, null);
+
+  response = await enter(body(SYNTHETIC_FAMILY_CODE));
+  assert.equal(response.status, 200);
+  const grant = await response.json();
+  assert.deepEqual(Object.keys(grant).sort(), ['account', 'collect', 'epoch', 'expires_at', 'profile', 'queue_scope', 'token']);
+  assert.equal(grant.profile, fixture.newProfile.id);
+  assert.notEqual(grant.profile, fixture.oldProfile.id);
+  assert.equal(grant.account, true);
+
+  const state = await (await game(grant.token, '/game/play-state')).json();
+  assert.equal(state.revision, 1, 'entering does not write the family save');
+  assert.equal(state.snapshot.score, 0);
+
+  // OLD email login stays available while the NEW entry is enabled.
+  const email = await login();
+  assert.equal(email.status, 200);
+  const emailGrant = await email.json();
+  assert.equal(emailGrant.profile, fixture.oldProfile.id);
+  assert.notEqual(emailGrant.profile, fixture.newProfile.id);
+  assert.equal((await game(emailGrant.token, '/game/check', 'POST')).status, 200);
+  // OLD email grant is bound to OLD profile — it cannot read the NEW blank save.
+  const oldState = await (await game(emailGrant.token, '/game/play-state')).json();
+  assert.equal(oldState.revision, 0);
+  assert.notEqual(oldState.revision, state.revision);
+  assert.equal(fixture.sql.get('SELECT profile_id FROM play_state').profile_id, fixture.newProfile.id);
+
+  // Wrong public_id does not open any profile.
+  response = await enter({ public_id: 'ab'.repeat(16), code: SYNTHETIC_FAMILY_CODE });
+  assert.deepEqual([response.status, await response.json()], [503, { error: 'family_entry_unavailable' }]);
+
+  assert.equal((await game(grant.token, '/game/check', 'POST')).status, 200);
+  assert.deepEqual(fixture.errors, []);
+});
+
+test('malformed or credentialed entry requests are refused without counting a guess', async () => {
+  const fixture = await createEntryEdge({ now: noon, allowedOrigin: origin });
+  const { enter } = client(fixture.handler);
+  const ok = { public_id: SYNTHETIC_NEW_PUBLIC_ID, code: SYNTHETIC_FAMILY_CODE };
+  for (const [body, headers, status] of [
+    [{ public_id: SYNTHETIC_NEW_PUBLIC_ID, code: '27491' }, json, 400],
+    [{ public_id: SYNTHETIC_NEW_PUBLIC_ID, code: '2749150' }, json, 400],
+    [{ public_id: SYNTHETIC_NEW_PUBLIC_ID, code: 274915 }, json, 400],
+    [{ code: SYNTHETIC_FAMILY_CODE }, json, 400],
+    [{ ...ok, profile: fixture.profile.id }, json, 400],
+    [undefined, json, 400], ['[]', json, 400],
+    [JSON.stringify(ok), { origin, 'Content-Type': 'text/plain' }, 415],
+    ['x'.repeat(300), json, 413],
+    [ok, { ...json, Authorization: 'Bearer synthetic-play-jwt' }, 403],
+    [ok, { ...json, 'X-Sudoku-Game-Grant': 'a'.repeat(64) }, 403],
+    [ok, { ...json, origin: 'https://elsewhere.test' }, 403],
+  ]) {
+    const response = await enter(body, headers);
+    assert.equal(response.status, status, JSON.stringify([body, headers]));
+    assert.doesNotMatch(await response.text(), new RegExp(SYNTHETIC_FAMILY_CODE));
+  }
+  assert.equal(fixture.sql.get('SELECT failures FROM family_code_entries').failures, 0);
+  const unconfigured = publicGame({ allowedOrigin: origin, identity: () => assert.fail(), usingStore: () => assert.fail() });
+  const response = await client(unconfigured).enter(ok);
+  assert.deepEqual([response.status, await response.json()], [503, { error: 'family_entry_unavailable' }]);
+  assert.deepEqual(fixture.errors, []);
+});
+
+test('changing the family code bumps generation and closes old grants; email OLD stays open', async () => {
+  const fixture = await createEntryEdge({ now: noon, allowedOrigin: origin });
+  const { enter, game, login } = client(fixture.handler);
+  const body = code => ({ public_id: SYNTHETIC_NEW_PUBLIC_ID, code });
+
+  const old = await (await enter(body(SYNTHETIC_FAMILY_CODE))).json();
+  assert.equal((await game(old.token, '/game/check', 'POST')).status, 200);
+  setFamilyCode(fixture.sql, fixture.newProfile.id, '908172');
+  assert.equal(fixture.sql.get('SELECT generation FROM family_code_entries').generation, 2);
+  assert.equal((await game(old.token, '/game/check', 'POST')).status, 403);
+  assert.equal((await enter(body(SYNTHETIC_FAMILY_CODE))).status, 401);
+  const renewed = await (await enter(body('908172'))).json();
+  assert.equal((await game(renewed.token, '/game/check', 'POST')).status, 200);
+
+  // Email play for the OLD family is independent of the NEW entry generation.
+  const email = await login();
+  assert.equal(email.status, 200);
+  assert.equal((await game((await email.json()).token, '/game/check', 'POST')).status, 200);
+
+  // Disabling the NEW entry closes password grants; email OLD still works.
+  fixture.sql.run(
+    'UPDATE family_code_entries SET enabled = 0, generation = generation + 1 WHERE public_id = ?',
+    SYNTHETIC_NEW_PUBLIC_ID);
+  assert.equal((await game(renewed.token, '/game/check', 'POST')).status, 403);
+  const closed = await enter(body('908172'));
+  assert.deepEqual([closed.status, await closed.json()], [503, { error: 'family_entry_unavailable' }]);
+  const restored = await (await login()).json();
+  assert.equal((await game(restored.token, '/game/check', 'POST')).status, 200);
+});
+
+test('the configuration script prints only a salted keyed hash of the code', () => {
+  const script = new URL('../scripts/family-entry-code.mjs', import.meta.url).pathname;
+  const run = (input, ...args) => spawnSync(process.execPath, [script, ...args], {
+    input, encoding: 'utf8', env: { ...process.env, SUDOKU_FAMILY_ENTRY_KEY: SYNTHETIC_ENTRY_KEY },
+  });
+  const ok = run('908172\n908172\n', '--profile', 'synthetic-profile', '--stdin');
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.doesNotMatch(ok.stdout + ok.stderr, /908172/);
+  const [, publicId, salt, hash] = /'([a-f0-9]{32})', 'synthetic-profile', '([a-f0-9]{32})', '([a-f0-9]{128})'/.exec(ok.stdout);
+  assert.equal(hash, familyCodeHash('908172', salt, SYNTHETIC_ENTRY_KEY));
+  assert.match(publicId, /^[a-f0-9]{32}$/);
+  assert.match(ok.stdout, /generation = family_direct\.family_code_entries\.generation \+ 1/);
+  assert.equal(run('123456\n123456\n', '--profile', 'synthetic-profile', '--stdin').status, 1);
+  assert.equal(run('908172\n908173\n', '--profile', 'synthetic-profile', '--stdin').status, 1);
+  assert.equal(run('', '--profile', "x'; DROP TABLE x; --", '--stdin').status, 1);
+  assert.match(run('', '--new-key').stdout, /^[a-f0-9]{64}\n$/);
+  assert.match(run('', '--unlock', '--public-id', SYNTHETIC_NEW_PUBLIC_ID).stdout,
+    new RegExp(`WHERE public_id = '${SYNTHETIC_NEW_PUBLIC_ID}';`));
+  assert.match(run('', '--disable', '--public-id', SYNTHETIC_NEW_PUBLIC_ID).stdout,
+    /SET enabled = false, generation = generation \+ 1/);
+  assert.equal(run('', '--disable').status, 1);
+  assert.equal(run('', '--unlock', '--public-id', 'not-hex').status, 1);
+});

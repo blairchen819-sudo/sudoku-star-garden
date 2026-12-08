@@ -323,6 +323,22 @@ async function showGameAccess() {
     await showGameAccess();
   });
   accessControls.append(parentToggle);
+  let entryPublicId = null;
+  try {
+    entryPublicId = (await import('/family-config.js')).default?.familyEntryPublicId ?? null;
+  } catch { /* LAN portal has no hosted family-config. */ }
+  if (entryPublicId) {
+    const unlockEntry = document.createElement('button');
+    unlockEntry.textContent = '清除家庭入口试错锁定';
+    unlockEntry.onclick = run(async () => {
+      await parent('/family/entry/unlock', 'POST', { public_id: entryPublicId });
+      $('status').textContent = '家庭入口试错锁定已清除，可重新输入家庭密码。';
+    });
+    accessControls.append(unlockEntry);
+    const joinLink = document.createElement('p');
+    joinLink.innerHTML = '<a href="/join/">打开新家庭入口</a>';
+    accessControls.append(joinLink);
+  }
   const state = await parent(path() + '/game-access');
   const label = document.createElement('p');
   label.textContent = state.assigned ? (state.enabled ? '家庭玩法账号同步已开启' : '家庭玩法账号同步已关闭') : '此档案尚未绑定玩法账号';
