@@ -30,6 +30,11 @@ test('family code length matches the welcome keypad and rejects guessable codes'
   const welcome = readFileSync(new URL('../dist/welcome.js', import.meta.url), 'utf8');
   assert.equal(Number(/const CODE_LENGTH = (\d+);/.exec(welcome)[1]), FAMILY_CODE_LENGTH);
   assert.match(readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8'), new RegExp(`输入 ${FAMILY_CODE_LENGTH} 位数字`));
+  // Sites publishes dist/; the parent unlock control must ship in that package.
+  const portal = readFileSync(new URL('../dist/portal.js', import.meta.url), 'utf8');
+  assert.match(portal, /清除家庭入口试错锁定/);
+  assert.match(portal, /\/family\/entry\/unlock/);
+  assert.equal(portal, readFileSync(new URL('../private/portal.js', import.meta.url), 'utf8'));
   for (const code of ['274915', '000123', '908172']) assert.ok(validFamilyCode(code) && !weakFamilyCode(code), code);
   for (const code of ['111111', '123456', '654321', '890123', '098765', '121212', '122121', '123123']) assert.ok(weakFamilyCode(code), code);
   for (const code of ['12345', '1234567', '12345a', 123456, ' 274915']) assert.ok(!validFamilyCode(code), String(code));

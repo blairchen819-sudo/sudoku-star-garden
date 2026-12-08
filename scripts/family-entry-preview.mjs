@@ -7,7 +7,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FAMILY_SAVE_KEY, serializeFamily } from '../dist/family.js';
 import { roles } from '../private/seed.js';
-import { createEntryEdge, guestSave, serveEntry, SYNTHETIC_FAMILY_CODE } from './family-entry-fixture.mjs';
+import {
+  createEntryEdge, guestSave, serveEntry, SYNTHETIC_FAMILY_CODE,
+  SYNTHETIC_PARENT_EMAIL, SYNTHETIC_PARENT_PASSWORD,
+} from './family-entry-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const work = await mkdtemp(join(tmpdir(), 'family-entry-preview-'));
@@ -32,7 +35,7 @@ console.log(`星星数独 · 统一家庭入口 合成开发预览（W2-261207-0
   1. 打开欢迎页点「开始玩」，弹出数字键盘；输入 6 位密码后点「确认」，直达家庭大厅。
   2. 输错显示「密码不正确，请再试一次。」；连续输错 5 次后需等待，提示剩余分钟；锁定期间服务端在哈希前拒绝，正确密码也不受理。恢复：等待锁定结束，或家长设置「清除家庭入口试错锁定」。
   3. 旧入口：${site}/#sudoku、${site}/play/、${site}/play/#dino 未输入密码都只停在欢迎页；输入后 #sudoku 直接进数独。
-  4. 大厅顶部「退出家庭」回到欢迎页并需要重新输入；「家长设置」仍走原家长登录（本预览不提供家长邮箱登录）。
+  4. 大厅顶部「退出家庭」回到欢迎页并需要重新输入。「家长设置」${site}/parent/ 可用合成家长 ${SYNTHETIC_PARENT_EMAIL} / ${SYNTHETIC_PARENT_PASSWORD} 登录，点「清除家庭入口试错锁定」。
   5. 本机游客存档：先打开 ${site}/synthetic-guest.html 写入合成游客存档，再登录，大厅出现「本机旧存档」与下载按钮。
 Ctrl-C 停止；数据都在内存中，不会落盘。`);
 

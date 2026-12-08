@@ -21,6 +21,8 @@ export const SYNTHETIC_FAMILY_CODE = '274915';
 export const SYNTHETIC_EMAIL_USER = 'synthetic-game-user';
 export const SYNTHETIC_PARENT_USER = 'synthetic-parent-user';
 export const SYNTHETIC_PARENT_JWT = 'synthetic-parent-jwt';
+export const SYNTHETIC_PARENT_EMAIL = 'parent@example.test';
+export const SYNTHETIC_PARENT_PASSWORD = 'synthetic-parent-password';
 
 export const entrySchema = `
   CREATE TABLE public_game_accounts (user_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, family_id TEXT NOT NULL);
@@ -69,7 +71,7 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
   const sql = sqliteSession(':memory:');
   sql.exec(entrySchema);
   const store = createStore(sql, () => clock.now, {
-    production: true, accountSync: true, allowCollection: false,
+    production: true, accountSync: true, allowCollection: false, publicParent: true,
     retentionDays: null, manageRetentionPolicy: false, atomicSudoku: true,
   });
   await seedSynthetic(store, clock.now, { accountSync: true });
@@ -81,6 +83,13 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
   store.setLimit(parentAuth, profile.id, 'insect-light', { daily_limit: 3, observation_limit: 1, paused: true });
   sql.run('INSERT INTO public_game_accounts VALUES (?, ?, ?)', SYNTHETIC_EMAIL_USER, profile.id, parentAuth.family_id);
   sql.run('INSERT INTO parent_accounts VALUES (?, ?)', SYNTHETIC_PARENT_USER, parentAuth.family_id);
+  // Hosted parent routes read public_parent_accounts; mirror the membership for the synthetic Edge.
+  sql.exec('CREATE TABLE IF NOT EXISTS public_parent_accounts (user_id TEXT PRIMARY KEY, family_id TEXT NOT NULL)');
+  sql.run('INSERT INTO public_parent_accounts VALUES (?, ?)', SYNTHETIC_PARENT_USER, parentAuth.family_id);
+  // Parent settings UI reads these hosted columns/tables before rendering the unlock control.
+  sql.exec('ALTER TABLE profiles ADD COLUMN parent_play_enabled INTEGER NOT NULL DEFAULT 0');
+  sql.exec(`CREATE TABLE IF NOT EXISTS game_accounts (
+    profile_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0)`);
   setFamilyCode(sql, profile.id, code, key);
 
   let lockChain = Promise.resolve();
@@ -91,7 +100,8 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
   };
   const errors = [];
   const edge = origin => publicGame({
-    allowedOrigin: origin, familyEntryKey: key, usingStore, clockFor: () => () => clock.now,
+    allowedOrigin: origin, familyEntryKey: key, usingStore, usingParentStore: usingStore,
+    clockFor: () => () => clock.now,
     identity: async token => {
       if (token === SYNTHETIC_PARENT_JWT) return SYNTHETIC_PARENT_USER;
       if (token === 'synthetic-play-jwt') return SYNTHETIC_EMAIL_USER;
@@ -124,7 +134,10 @@ export async function serveEntry(fixture, work, { http = false } = {}) {
       const cors = { 'Access-Control-Allow-Origin': siteOrigin, 'Access-Control-Allow-Headers': 'authorization, apikey, content-type',
         'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Cache-Control': 'no-store' };
       if (req.method === 'OPTIONS') return res.writeHead(204, cors).end();
-      return res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }).end(JSON.stringify({ access_token: 'synthetic-play-jwt' }));
+      let email = '';
+      try { email = JSON.parse(raw.toString('utf8')).email ?? ''; } catch { /* ignore */ }
+      const access_token = email === SYNTHETIC_PARENT_EMAIL ? SYNTHETIC_PARENT_JWT : 'synthetic-play-jwt';
+      return res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }).end(JSON.stringify({ access_token }));
     }
     if (req.method === 'POST' && req.url?.endsWith('/family/entry') && control.entryDelayMs) {
       await new Promise(resolve => setTimeout(resolve, control.entryDelayMs));

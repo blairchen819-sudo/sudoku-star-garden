@@ -51,13 +51,13 @@ node scripts/family-entry-preview.mjs
 
 | 项目 | 命令 | 结果 |
 | --- | --- | --- |
-| 入口单测 | `node --test tests/family-entry.test.js` | 6/6：位数与键盘一致、弱码、退避与小时上限、锁定期在哈希前拦截（盐损坏仍 429）、家长 JWT 解锁后可进、玩法 JWT/匿名不能解锁、锁过期连续错误衰减、入口启用时拒邮箱登录与旧邮箱票据、关闭入口后邮箱玩法恢复 |
+| 入口单测 | `node --test tests/family-entry.test.js` | 6/6：含 dist/portal.js 与 private 同步且含解锁按钮、哈希前拦截、家长 JWT 解锁、邮箱门禁 |
 | 受影响单测 | `node --test tests/egg-memory-account.test.js tests/family-entry.test.js tests/number-detective-store.test.js tests/private-closeout.test.js tests/star-cards-v11.test.js` | 37/37（公开离线缓存两条断言改为退役断言） |
 | 浏览器验收 | `node scripts/family-entry-browser-check.mjs chromium\|webkit <已批设计目录>` | 两引擎各 4/4，截图与对照图在 `output/family-entry/<引擎>/` |
 | Edge | `node scripts/stage-supabase-direct.mjs && deno check --node-modules-dir=none --no-lock supabase/functions/family/index.ts` | 通过；模块 39 → 40，仅新增 `family-entry.js` |
 | 迁移 | 临时 PostgreSQL 16 依次执行全部迁移、配置脚本输出的 SQL 与 `--disable` | 通过；Edge 角色不能改哈希或代次、不能删票据，匿名与家长 Edge 无权读取 |
 
-浏览器验收覆盖：三种尺寸的欢迎页与键盘；连续输错 5 次后正确码也被拒；锁定期内损坏盐仍返回锁定（证明未跑密码比较）；家长 JWT 解锁后正确码进大厅；五个旧入口停在欢迎页；入口启用时邮箱登录与旧票 403；深链、刷新、v24 升级与旧档路径仍过；页面、存储与控制台均不含密码。
+浏览器验收覆盖：三种尺寸的欢迎页与键盘；连续输错 5 次后正确码也被拒；锁定期内损坏盐仍返回锁定；**合成家长设置实际点击「清除家庭入口试错锁定」见成功反馈后，家庭密码重新进游戏**（验收输入为提交内 dist/portal.js）；五个旧入口停在欢迎页；入口启用时邮箱登录与旧票 403；深链、刷新、v24 升级与旧档路径仍过。
 
 ## 已知项
 

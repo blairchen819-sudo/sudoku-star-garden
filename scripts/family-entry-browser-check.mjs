@@ -11,7 +11,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import playwright from 'playwright';
 import { FAMILY_SAVE_KEY, serializeFamily } from '../dist/family.js';
-import { createEntryEdge, guestSave, serveEntry, setFamilyCode, SYNTHETIC_FAMILY_CODE } from './family-entry-fixture.mjs';
+import {
+  createEntryEdge, guestSave, serveEntry, setFamilyCode, SYNTHETIC_FAMILY_CODE,
+  SYNTHETIC_PARENT_EMAIL, SYNTHETIC_PARENT_PASSWORD,
+} from './family-entry-fixture.mjs';
 
 const engine = process.argv[2] ?? 'chromium';
 const approved = process.argv[3] ?? process.env.FAMILY_ENTRY_APPROVED ?? '';
@@ -158,13 +161,18 @@ try {
     }
   });
 
-  await check('five wrong codes lock before password work; parent unlock restores entry', async () => {
+  await check('five wrong codes lock before password work; parent settings unlock restores entry', async () => {
     resetGuard();
     const ctx = await context(390, 844);
     const page = await ctx.newPage();
     watch(page, 'lock');
     await page.goto(site + '/');
     await welcomeReady(page);
+    // Staged parent UI must be the committed dist package, not a regenerated private copy.
+    const portalJs = await readFile(join(work, 'new', 'portal.js'), 'utf8');
+    assert.match(portalJs, /清除家庭入口试错锁定/);
+    assert.match(portalJs, /\/family\/entry\/unlock/);
+    assert.equal(portalJs, await readFile(join(root, 'dist/portal.js'), 'utf8'));
     await openKeypad(page);
     await page.keyboard.type('000000');
     await page.keyboard.press('Enter');
@@ -190,12 +198,25 @@ try {
     assert.equal(fixture.sql.get('SELECT failures FROM family_entry').failures, 5);
     fixture.sql.run('UPDATE family_entry SET salt = ?', goodSalt);
 
-    const edge = fixture.edge(site);
-    const unlocked = await edge(new Request(servers.edgeOrigin + '/functions/v1/family/family/entry/unlock', {
-      method: 'POST', headers: { origin: site, Authorization: 'Bearer synthetic-parent-jwt' },
-    }));
-    assert.deepEqual([unlocked.status, await unlocked.json()], [200, { unlocked: true }]);
+    await page.goto(site + '/parent/');
+    await page.locator('#login button:enabled').waitFor({ timeout: 20_000 });
+    await page.locator('#login input[name=username]').fill(SYNTHETIC_PARENT_EMAIL);
+    await page.locator('#login input[name=password]').fill(SYNTHETIC_PARENT_PASSWORD);
+    await page.locator('#login button').click();
+    await page.locator('#parent:not([hidden])').waitFor({ timeout: 20_000 });
+    const unlock = page.getByRole('button', { name: '清除家庭入口试错锁定' });
+    await unlock.waitFor({ timeout: 20_000 });
+    await shot(page, '家长设置-解锁按钮');
+    await unlock.click();
+    await page.waitForFunction(() => /家庭入口试错锁定已清除/.test(document.getElementById('status')?.textContent ?? ''),
+      null, { timeout: 20_000 });
+    await shot(page, '家长设置-解锁成功');
     assert.equal(fixture.sql.get('SELECT failures FROM family_entry').failures, 0);
+    assert.equal(fixture.sql.get('SELECT locked_until FROM family_entry').locked_until, null);
+
+    await page.goto(site + '/');
+    await welcomeReady(page);
+    await openKeypad(page);
     await submit(page, code);
     await lobbyReady(page);
     await noCodeLeak(page, 'lock');

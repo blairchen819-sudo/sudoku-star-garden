@@ -209,6 +209,13 @@ async function showGameAccess() {
     await showGameAccess();
   });
   accessControls.append(parentToggle);
+  const unlockEntry = document.createElement('button');
+  unlockEntry.textContent = '清除家庭入口试错锁定';
+  unlockEntry.onclick = run(async () => {
+    await parent('/family/entry/unlock', 'POST', {});
+    $('status').textContent = '家庭入口试错锁定已清除，可重新输入家庭密码。';
+  });
+  accessControls.append(unlockEntry);
   const state = await parent(path() + '/game-access');
   const label = document.createElement('p');
   label.textContent = state.assigned ? (state.enabled ? '家庭玩法账号同步已开启' : '家庭玩法账号同步已关闭') : '此档案尚未绑定玩法账号';

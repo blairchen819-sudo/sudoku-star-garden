@@ -94,7 +94,8 @@ if (args[0] === '--site') {
     ['family/index.html', parentHtml],
     ['family-parent.js', "import './parent-entry.js';\n"],
     ['parent-entry.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./portal.js');\n"],
-    ['portal.js', await read('private/portal.js')],
+    // Sites publishes committed dist/; keep staged parent UI identical to that package.
+    ['portal.js', await readDist('portal.js')],
   ]);
   await Promise.all(['parent/', 'family/'].map(path => mkdir(new URL(path, site), { recursive: true })));
   for (const [path, raw] of parentFiles) await writeFile(new URL(path, site), raw);
