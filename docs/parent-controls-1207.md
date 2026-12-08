@@ -98,3 +98,9 @@
 - 纯家长加分间隙才整档替换；设备变基后走 `mergeOfflineOntoPrior`，保住双方积分/开局/结算。
 - 送蛋重置后 `currentDailyView` 在仍有次数时不再锁死；重玩结算清空 `daily`，v24 可回读。
 - 已合流保存版家庭入口 e4adaf6（公开离线退役 + guest archive）；迁移 `20261207120000_family_entry` 与 `20261208120000_parent_controls` 共存。
+
+
+## 独立发布边界（相对 c282d25）
+
+本候选在服基线仍为 v24 原入口：保留公开试玩与 `v20-parent-controls` 离线壳，不含家庭密码入口迁移/欢迎页。
+`c282d25029e8d50470856cf0cf34c62de002eed7` 留作后续与 e4adaf6 合流参照。双端离线：A 送蛋+3 与 B 红绿灯+3 在家长+5 后均可入账至 11。

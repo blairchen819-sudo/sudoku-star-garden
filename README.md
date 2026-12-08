@@ -4,9 +4,7 @@
 
 ## 开始试玩
 
-打开[星星数独](https://sudoku-star-garden.mirroredpumpkin8.chatgpt.site)，点「开始玩」，在数字键盘输入 6 位家庭密码后进入家庭大厅。积分、兑换、续局和家长限额都在家庭档案里，换设备输入同一密码即可接着玩。旧书签和游戏深链未输入密码时只停在欢迎页。公开免登录玩法已下线，这台设备上的旧游客存档原样保留，登录后可在大厅下载。规则、配置和升级说明见[统一家庭入口](docs/family-entry-1207.md)，本机合成预览用 `node scripts/family-entry-preview.mjs`。
-
-下文玩法规则沿用；关于本机 PIN 与公开静态站点的段落描述的是已下线的公开玩法。
+[打开星星数独](https://sudoku-star-garden.mirroredpumpkin8.chatgpt.site)即可试玩。进度、积分和贴纸保存在当前浏览器和网址，旧局域网网址里的记录会留在那里。
 
 ## 本机开发
 

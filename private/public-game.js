@@ -1,6 +1,5 @@
 import { bearer } from './supabase-auth.js';
 import { RequestError, requireThat } from './events.js';
-import { enterFamily, familyEntryActive, familyEntryAuthorized, unlockFamilyEntry, validEntryKey } from './family-entry.js';
 import { gameAccess, parentPlayAccess, parentPlaySession } from './parent-access.js';
 import { routes } from './routes.js';
 
@@ -47,10 +46,9 @@ async function readBody(request, max, emptyAllowed = false) {
 /** @param {{allowedOrigin: string, identity: (token: string) => Promise<string>,
  * usingStore: ReturnType<import('./edge-postgres.js').edgePostgres>,
  * usingParentStore?: ReturnType<import('./edge-postgres.js').edgePostgres> | null,
- * clockFor?: (request: Request) => () => number, testClock?: boolean, logError?: (error: unknown) => void,
- * familyEntryKey?: string}} options */
+ * clockFor?: (request: Request) => () => number, testClock?: boolean, logError?: (error: unknown) => void}} options */
 export function publicGame({ allowedOrigin, identity, usingStore, usingParentStore = null, clockFor = _request => Date.now, testClock = false,
-  logError = _error => {}, familyEntryKey }) {
+  logError = _error => {} }) {
   const allowedRoutes = usingParentStore ? [...gameRoutes, ...parentRoutes] : gameRoutes;
   return async request => {
     const headers = {
@@ -64,11 +62,9 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       const url = new URL(request.url);
       const path = url.pathname.replace(/^(?:\/functions\/v1)?\/family(?=\/)/, '');
       const login = path === '/game/login' && ['POST', 'OPTIONS'].includes(request.method);
-      const entry = path === '/family/entry' && ['POST', 'OPTIONS'].includes(request.method);
-      const unlock = path === '/family/entry/unlock' && ['POST', 'OPTIONS'].includes(request.method);
       const route = allowedRoutes.find(([method, pattern]) =>
         (request.method === 'OPTIONS' || method === request.method) && pattern.test('/api' + path));
-      requireThat(login || entry || unlock || route, 'route_not_found', 404);
+      requireThat(login || route, 'route_not_found', 404);
       const origin = request.headers.get('origin');
       requireThat(!origin || origin === allowedOrigin, 'origin_denied', 403);
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
@@ -77,31 +73,9 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
         return reply({ accountSync: true, production: true, collectionEnabled: false, retentionDays: null });
       }
       const clock = clockFor(request);
-      if (entry) {
-        requireThat(!request.headers.has('authorization') && !request.headers.has('x-sudoku-game-grant'), 'wrong_role', 403);
-        requireThat(validEntryKey(familyEntryKey), 'family_entry_unavailable', 503);
-        const body = await readBody(request, 256);
-        const result = await usingStore(clock, (store, sql) => enterFamily(store, sql, body, clock(), familyEntryKey));
-        return reply(result.body, result.status);
-      }
-      if (unlock) {
-        // Same identity gate as parent settings: public_parent_accounts only.
-        requireThat(!request.headers.has('x-sudoku-game-grant'), 'wrong_role', 403);
-        requireThat(usingParentStore, 'family_not_assigned', 403);
-        const token = bearer(request.headers.get('authorization'));
-        requireThat(token, 'unauthenticated', 401);
-        const user = await identity(token);
-        await readBody(request, 256, true);
-        const membership = await usingParentStore(clock, (_store, sql) =>
-          sql.get('SELECT family_id FROM public_parent_accounts WHERE user_id = ?', user));
-        requireThat(membership, 'family_not_assigned', 403);
-        return reply(await usingStore(clock, (_store, sql) => unlockFamilyEntry(sql, membership.family_id)));
-      }
       if (login) {
         const user = await identity(bearer(request.headers.get('authorization')));
         return reply(await usingStore(clock, async (store, sql) => {
-          // While the family code entry is on, only that path issues game grants.
-          requireThat(!await familyEntryActive(sql), 'family_entry_required', 403);
           const membership = await sql.get('SELECT profile_id, family_id FROM public_game_accounts WHERE user_id = ?', user);
           requireThat(membership, 'game_account_not_authorized', 403);
           const grant = await store.accountSession(membership, membership.profile_id);
@@ -129,16 +103,12 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       let body = await readBody(request, path === '/game/play-state' ? 5_000_000 : 65536, bodyless.test(path));
       return reply(await usingStore(clock, async (store, sql) => {
         const session = await store.auth(grant, 'game');
-        const entryOn = await familyEntryActive(sql);
-        const parentPlay = !entryOn && session.account && await sql.get(
-          'SELECT 1 FROM active_parent_play_sessions WHERE token_hash = ?', session.token_hash);
-        // Family code entry is the only hosted game authorization while enabled.
-        // Email play tickets and parent-play game grants stay for rollback when entry is off.
-        const authorized = entryOn ? await familyEntryAuthorized(sql, session)
-          : parentPlay || await sql.get(`SELECT 1 FROM public_game_sessions s
+        const parentPlay = session.account && await sql.get('SELECT 1 FROM active_parent_play_sessions WHERE token_hash = ?',
+          session.token_hash);
+        const authorized = parentPlay || await sql.get(`SELECT 1 FROM public_game_sessions s
           JOIN public_game_accounts a USING (user_id)
           WHERE s.token_hash = ? AND a.profile_id = ? AND a.family_id = ?`,
-          session.token_hash, session.profile_id, session.family_id) || await familyEntryAuthorized(sql, session);
+        session.token_hash, session.profile_id, session.family_id);
         requireThat(session.account && authorized, 'account_session_required', 403);
         if (path === '/game/play-state' && request.method === 'PUT') {
           // v4 clients omit epoch. The parent-issued grant has already passed

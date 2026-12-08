@@ -1,3 +1,5 @@
+import { DINO_CARD_POOL } from './dino-album.js';
+
 // Public-only constellation album files. Listed here rather than imported from
 // star-album.js because the private shell and Edge bundle ship games-common.js without it.
 export const PUBLIC_STAR_ASSETS = Object.freeze([
@@ -351,18 +353,147 @@ export function prepareOfflineGames() {
     .catch(() => { /* The initial message explains the online requirement. */ });
 }
 
-// The welcome page needs the family code online, so the public offline game is retired.
-// Installed public workers update to this script, drop their caches, unregister and
-// reload the pages they served, which then load the welcome page from the network.
-export const RETIRED_PUBLIC_CACHE_PREFIX = 'star-garden-offline-';
 if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
-  self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
-  self.addEventListener('activate', event => event.waitUntil((async () => {
-    for (const name of await caches.keys()) {
-      if (name.startsWith(RETIRED_PUBLIC_CACHE_PREFIX)) await caches.delete(name);
+  const scope = self.registration.scope;
+  const cachePrefix = 'star-garden-offline-';
+  const cacheGeneration = 20;
+  const cacheName = `${cachePrefix}v${cacheGeneration}-parent-controls:${scope}`;
+  const paths = [
+    '', 'style.css', 'game.js', 'lobby-host.js', 'games-common.js',
+    'family.js', 'progress.js', 'puzzles.js', 'library.js', 'rewards.js', 'reward-view.js',
+    'dino.js', 'dino-view.js', 'dino-album.js',
+    'egg-delivery.js', 'egg-delivery-view.js', 'insect-light.js', 'insect-light-view.js',
+    'number-detective.js', 'number-detective-view.js',
+    ...[
+      'manifest', 'membership', 'membership6-new', 'warmup', 'easy', 'medium', 'hard',
+      'easy6', 'medium6', 'hard6', 'easy6-new', 'medium6-new', 'hard6-new',
+      'dino-two', 'dino-three', 'dino-wide', 'dino-two-ext', 'dino-three-ext',
+      'dino-two-observe', 'dino-three-observe', 'egg-routes', 'insect-sequences', 'detective-questions',
+    ].map(name => `library/${name}.js`),
+    ...['dino', 'fern', 'nest', 'pond', 'rocks'].map(name => `media/egg/${name}.svg`),
+    ...[...DINO_CARD_POOL.shared, ...DINO_CARD_POOL.exclusive].flatMap(id => [
+      `media/dino/${id}.webp`, `media/dino/voice/${id}.mp3`,
+    ]),
+    'media/insect/ladybug.svg', 'media/insect/dragonfly.svg', 'media/insect/bee.svg',
+    ...PUBLIC_STAR_ASSETS,
+  ];
+  const assets = new Set(paths.map(path => new URL(path, scope).href));
+  const index = new URL('index.html', scope).href;
+  const credits = new URL('media/constellations/credits.html', scope).href;
+  const canonicalCredits = new URL('media/constellations/credits', scope).href;
+  const mime = {
+    html: /^text\/html$/, css: /^text\/css$/, js: /^(text|application)\/javascript$/,
+    txt: /^text\/plain$/, webp: /^image\/webp$/, mp3: /^audio\/mpeg$/, svg: /^image\/svg\+xml$/,
+  };
+
+  async function fetchAsset(url) {
+    const isCredits = url === credits;
+    const response = await fetch(url, { credentials: 'omit', redirect: isCredits ? 'follow' : 'error', cache: 'reload' });
+    const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+    const extension = url === scope ? 'html' : url.split('.').at(-1);
+    if (response.status !== 200 || !mime[extension].test(type) ||
+        (isCredits && response.url !== credits && response.url !== canonicalCredits) ||
+        (url === scope && !(await response.clone().text()).includes('id="public-offline-status"'))) {
+      throw new Error('Invalid public game asset: ' + url);
     }
-    const pages = await self.clients.matchAll({ type: 'window' });
-    await self.registration.unregister();
-    await Promise.allSettled(pages.map(page => page.navigate(page.url)));
+    // The credits navigation can use the original cache key after Sites canonicalizes its URL.
+    if (isCredits) return new Response(response.body, {
+      status: 200, headers: { 'Content-Type': response.headers.get('Content-Type') },
+    });
+    return response;
+  }
+
+  self.addEventListener('install', event => event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    try {
+      const writes = await Promise.allSettled([...assets].map(async url => cache.put(url, await fetchAsset(url))));
+      for (const result of writes) if (result.status === 'rejected') throw result.reason;
+    } catch (error) {
+      await caches.delete(cacheName);
+      throw error;
+    }
+    await self.skipWaiting();
   })()));
+
+  async function clearPreviousCaches() {
+    for (const name of await caches.keys()) {
+      if (!name.startsWith(cachePrefix) || name.slice(name.indexOf(':') + 1) !== scope) continue;
+      const generation = /^v([0-9]+)(?:-|:)/.exec(name.slice(cachePrefix.length));
+      if (generation && Number(generation[1]) < cacheGeneration) await caches.delete(name);
+    }
+  }
+
+  self.addEventListener('activate', event => event.waitUntil((async () => {
+    await self.clients.claim();
+    await clearPreviousCaches();
+  })()));
+
+  async function publicWindows() {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    return windows.filter(client => {
+      const url = new URL(client.url);
+      url.hash = '';
+      url.search = '';
+      return url.href === scope || url.href === index;
+    });
+  }
+
+  async function verifyPublicWindows(sender) {
+    const windows = await publicWindows();
+    if (!windows.some(client => client.id === sender)) return false;
+    const responses = await Promise.all(windows.map(client => requestReply(client, PUBLIC_CLIENT_PROBE, 650)));
+    if (!responses.every(Boolean)) return false;
+    const rechecked = await publicWindows();
+    return rechecked.length === windows.length && rechecked.every(client => windows.some(before => before.id === client.id));
+  }
+
+  self.addEventListener('message', event => {
+    if (event.data === PUBLIC_CLIENT_CHECK && event.ports[0]) {
+      event.waitUntil(verifyPublicWindows(event.source?.id)
+        .catch(() => false).then(accepted => event.ports[0].postMessage(accepted)));
+      return;
+    }
+    if (event.data !== 'public-offline-status') return;
+    event.waitUntil((async () => {
+      // A request handled by the outgoing worker can reopen its cache while
+      // control changes. Sweep the same scope again on the ready handshake.
+      await clearPreviousCaches();
+      const cache = await caches.open(cacheName);
+      if ((await cache.keys()).length === assets.size) event.source?.postMessage('public-offline-ready');
+    })());
+  });
+
+  self.addEventListener('fetch', event => {
+    const { request } = event;
+    if (request.method !== 'GET' || request.headers.has('Authorization')) return;
+    const url = new URL(request.url);
+    url.hash = '';
+    const shell = request.mode === 'navigate' && (url.href === scope || url.href === index);
+    if (!shell && !assets.has(url.href)) return;
+    event.respondWith((async () => {
+      const asset = shell ? scope : url.href;
+      const response = await (await caches.open(cacheName)).match(asset) ?? await fetchAsset(asset);
+      const range = request.headers.get('Range');
+      return range && asset.endsWith('.mp3') ? audioRange(response, range) : response;
+    })());
+  });
+}
+
+async function audioRange(response, range) {
+  const body = await response.arrayBuffer();
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  const start = match?.[1] ? Number(match[1]) : Math.max(0, body.byteLength - Number(match?.[2]));
+  const end = match?.[1] && match[2] ? Math.min(Number(match[2]), body.byteLength - 1) : body.byteLength - 1;
+  if (!match || !(start <= end && end < body.byteLength)) {
+    return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${body.byteLength}` } });
+  }
+  return new Response(body.slice(start, end + 1), {
+    status: 206,
+    headers: {
+      'Content-Type': 'audio/mpeg',
+      'Content-Length': String(end - start + 1),
+      'Content-Range': `bytes ${start}-${end}/${body.byteLength}`,
+      'Accept-Ranges': 'bytes',
+    },
+  });
 }

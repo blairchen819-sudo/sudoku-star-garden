@@ -320,7 +320,7 @@ test('the family staging transform applies to the current bundle and times egg o
   const lobby = stageAccountPlay('lobby-host.js', await readFile(new URL('../dist/lobby-host.js', import.meta.url), 'utf8'));
   assert.match(lobby, /onObservationEvent: event => \(eggClock \? timeRendererEvent\(eggClock, event\) : event\)/);
   const worker = await readFile(new URL('../dist/games-common.js', import.meta.url), 'utf8');
-  assert.match(worker, /RETIRED_PUBLIC_CACHE_PREFIX = 'star-garden-offline-'/);
+  assert.match(worker, /`\$\{cachePrefix\}v\$\{cacheGeneration\}(-[a-z0-9-]+)?:\$\{scope\}`/);
 });
 
 async function loadAccountSync() {

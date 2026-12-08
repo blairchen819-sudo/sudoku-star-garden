@@ -11,9 +11,13 @@
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="/family-play.js"></script>
 </head>
-<body><p class="family-bar"><a href="/parent/">家长设置</a> · <button id="change-game-account" type="button" hidden>退出家庭</button>
-    <a id="paired-entry" href="/play/" hidden></a> · <span id="private-status" role="status">正在检查家庭档案。</span></p>
-    <div id="private-shell" hidden inert>
+<body><p><a href="/">公开游戏</a> · <a href="/parent/">家长私库</a> · <button id="change-game-account" hidden>切换玩法账号</button>
+    <a id="paired-entry" href="/play/" hidden></a> · <span id="private-status" role="status">正在检查游戏会话。</span></p>
+    <form id="game-login" method="post" hidden>
+      <label>玩法邮箱 <input type="email" name="username" autocomplete="username" required></label>
+      <label>密码 <input type="password" name="password" autocomplete="current-password" required></label>
+      <button disabled>登录玩法账号</button>
+    </form><div id="private-shell" hidden inert>
   <header class="masthead">
     <nav class="game-choice" aria-label="选择游戏">
       <button id="choose-lobby" type="button">游戏大厅</button>
@@ -40,13 +44,6 @@
       <a href="#number-detective"><strong>数字小侦探</strong><small data-quota="number-detective"></small></a>
     </nav>
     <p class="lobby-note">每日次数按开局时的北京时间计算。</p>
-    <p class="lobby-note"><a href="/parent/">家长设置</a></p>
-    <section id="guest-archive" class="lobby-note guest-archive" aria-labelledby="guest-archive-title" hidden>
-      <h2 id="guest-archive-title">这台设备上的旧游客存档</h2>
-      <p id="guest-archive-summary"></p>
-      <p>它原样留在这台设备里，不会并入家庭档案。下载的文件可由家长在家长设置导入空白档案。</p>
-      <button id="guest-archive-download" type="button">下载本机旧存档</button>
-    </section>
     <p id="public-offline-status" class="lobby-note" role="status" hidden>首次打开需要联网。请等到离线游戏文件就绪，再断网继续。</p>
   </main>
   <main id="new-game" hidden>

@@ -14,10 +14,8 @@ export async function stageLocalSite(target, { url, key, source = join(root, 'di
   if (api.origin !== url || api.hostname !== '127.0.0.1') throw new Error('Use a loopback synthetic API origin');
   await cp(source, target, { recursive: true });
   await writeFile(join(target, 'family-config.js'), 'export default ' + JSON.stringify({ url, key }) + ';\n');
-  for (const page of ['index.html', 'play/index.html', 'parent/index.html', 'family/index.html']) {
+  for (const page of ['play/index.html', 'parent/index.html', 'family/index.html']) {
     const html = await readFile(join(target, page), 'utf8');
-    // Sites before the family welcome page served the public game at / without an API origin.
-    if (page === 'index.html' && !html.includes(published.url)) continue;
     if (html.split(published.url).length !== 2) throw new Error('Expected one published API origin in ' + page);
     await writeFile(join(target, page), html.replace(published.url, url));
   }

@@ -688,12 +688,12 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     }
     for (const [id, entry] of priorCompletions) {
       const match = ledger(incoming.rewards, 'completions').find(item => item.roundId === id);
-      // Stale devices must already carry prior earnings (parent credits were restored above).
-      if (!equal(match, entry)) return null;
+      // Missing prior earnings stay on the server snapshot; only conflicting copies fail.
+      if (match && !equal(match, entry)) return null;
     }
     for (const entry of ledger(prior.rewards, 'redemptions')) {
       const match = ledger(incoming.rewards, 'redemptions').find(item => redemptionKey(item) === redemptionKey(entry));
-      if (!equal(match, entry)) return null;
+      if (match && !equal(match, entry)) return null;
     }
     const newRedemptions = ledger(incoming.rewards, 'redemptions').filter(entry =>
       !ledger(prior.rewards, 'redemptions').some(item => redemptionKey(item) === redemptionKey(entry)));
@@ -705,15 +705,23 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
       if (prev.end_reason && row.end_reason && prev.end_reason !== row.end_reason) return null;
       if (prev.end_reason && !row.end_reason) return null;
     }
-    const merged = structuredClone(prior);
-    merged.clockFloor = Math.max(prior.clockFloor ?? 0, incoming.clockFloor ?? 0);
-    merged.wallFloor = Math.max(prior.wallFloor ?? 0, incoming.wallFloor ?? 0);
-    merged.rounds = { ...structuredClone(prior.rounds ?? {}) };
+    const clockFloor = Math.max(prior.clockFloor ?? 0, incoming.clockFloor ?? 0);
+    const wallFloor = Math.max(prior.wallFloor ?? 0, incoming.wallFloor ?? 0);
+    const boardChanges = {};
     for (const [level, board] of Object.entries(incoming.rounds ?? {})) {
-      const nextBoard = mergeSudokuBoards(merged.rounds[level], board);
-      if (board && merged.rounds[level] && nextBoard === null) return null;
-      if (nextBoard) merged.rounds[level] = nextBoard;
+      const nextBoard = mergeSudokuBoards(prior.rounds?.[level], board);
+      if (board && prior.rounds?.[level] && nextBoard === null) return null;
+      if (nextBoard && !equal(nextBoard, prior.rounds?.[level] ?? null)) boardChanges[level] = nextBoard;
     }
+    if (!added.length && !newRedemptions.length && !Object.keys(boardChanges).length &&
+        clockFloor === (prior.clockFloor ?? 0) && wallFloor === (prior.wallFloor ?? 0)) {
+      // No additive offline progress — refuse a stale full snapshot that omits server work.
+      return null;
+    }
+    const merged = structuredClone(prior);
+    merged.clockFloor = clockFloor;
+    merged.wallFloor = wallFloor;
+    merged.rounds = { ...structuredClone(prior.rounds ?? {}), ...boardChanges };
     merged.score = Math.max(prior.score ?? 0, incoming.score ?? 0);
     for (const row of incoming.protection.rounds) {
       const prev = priorRounds.get(row.round_id);

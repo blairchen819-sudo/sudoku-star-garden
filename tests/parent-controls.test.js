@@ -565,3 +565,47 @@ test('egg replay settle is readable by candidate and by exact v24 normalize rule
   assert.equal(raw.egg.daily, null);
   assert.equal(raw.egg.last.points, raw.egg.last.bestPassed);
 });
+
+
+test('dual device: egg +3 and insect +3 with parent +5 both land (11, not 8)', async t => {
+  const env = await setup(t);
+  const { store, parent, profile, dev1, dev2 } = env;
+  const { startEggLevel, settleEggDaily, syncEggPreview, walkEggStep } = await import('../dist/egg-delivery.js');
+  const { previewDurationMs } = await import('../dist/library/egg-routes.js');
+  const { exportPlaySave, localId } = await import('../dist/family.js');
+  store.accountWrite(dev1, { operation_id: 'seed-both', revision: 0,
+    snapshot: structuredClone(store.accountRead(dev1).snapshot) });
+  const base = store.accountRead(dev1);
+  const roundId = localId();
+  store.start(dev1, { round_id: 'ui-' + roundId.replaceAll(':', '-'), game: 'egg-delivery', mode: 'play' });
+  let famA = readFamily(JSON.stringify(base.snapshot), false);
+  famA.protection.rounds.push({ game: 'egg-delivery', mode: 'play', round_id: roundId,
+    started_shanghai_date: shanghaiDate(env.clock()), started_at: env.clock(), end_reason: null,
+    plan: { mode: 'play', bank_version: 'egg-memory-1' } });
+  for (let len = 3; len <= 3; len++) {
+    const started = startEggLevel(famA, env.clock(), { roundId, length: len });
+    env.advance(previewDurationMs(len));
+    syncEggPreview(famA, env.clock());
+    for (let i = 1; i < started.route.cells.length; i++) {
+      walkEggStep(famA, started.route.cells[i], env.clock() + i * 200);
+    }
+    env.advance(1000);
+  }
+  settleEggDaily(famA, env.clock(), 'manual_end');
+  const snapA = JSON.parse(exportPlaySave(famA, { includeOnline: true })).save;
+  const offline = insectRound(env, dev2, 'cross-insect', 3);
+  store.playCredit(parent, profile.id, { credit_id: 'cross-five', points: 5 });
+  const aWrite = store.accountWrite(dev1, { operation_id: 'cross-egg', revision: base.revision, snapshot: snapA });
+  assert.equal(aWrite.duplicate, false);
+  const bWrite = store.accountWrite(dev2, {
+    operation_id: 'cross-insect', revision: base.revision, snapshot: offline.snapshot,
+  });
+  assert.equal(bWrite.duplicate, false);
+  const merged = store.accountRead(dev1);
+  assert.equal(monthlyProgress(merged.snapshot.rewards, env.clock()).earned, 5 + 3 + 3);
+  assert.equal(entries(merged.snapshot.rewards).filter(e => e.source === 'egg-delivery').length, 1);
+  assert.equal(entries(merged.snapshot.rewards).filter(e => e.source === 'insect-light').length, 1);
+  assert.equal(store.accountWrite(dev2, {
+    operation_id: 'cross-insect', revision: base.revision, snapshot: offline.snapshot,
+  }).duplicate, true);
+});

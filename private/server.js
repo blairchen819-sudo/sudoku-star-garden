@@ -22,12 +22,11 @@ const eventContract = readFileSync(new URL('./events.js', import.meta.url));
 
 function offlineShell() {
   const dist = new URL('../dist/', import.meta.url);
-  // Family-entry moved the public welcome to index.html; the play shell lives under play/.
-  const html = readFileSync(new URL('play/index.html', dist), 'utf8')
+  const html = readFileSync(new URL('index.html', dist), 'utf8')
     .replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, '')
-    .replace('/family-play.js', '/game-link.js')
-    .replace('href="/parent/"', 'href="/"')
-    .replace('正在检查家庭档案。', '正在检查游戏会话。若无法载入，请联网后刷新。');
+    .replace('./game.js', '/game-link.js')
+    .replace('<body>', '<body><p><a href="/">家长私库</a> · <a id="paired-entry" href="/play/" hidden>已配对设备入口（可收藏）</a> · <span id="private-status" role="status">正在检查游戏会话。若无法载入，请联网后刷新。</span></p><div id="private-shell" hidden inert>')
+    .replace('</body>', '</div></body>');
   const assets = new Map([
     ['/play/', { type: 'text/html', data: html }],
     ['/client.js', { type: contentTypes.js, data: client }],
