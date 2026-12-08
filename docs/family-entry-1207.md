@@ -7,7 +7,7 @@
 - **独立入口**：仅配置了 `family_code_entries` 行的档案走 `/join/?e=<public_id>` 数字密码；未配置的家庭继续邮箱玩法登录（`POST /game/login`）。**没有全局邮箱门禁**——启用某条入口不会关掉其他家庭的邮箱玩法。
 - 欢迎页在 `dist/join/` + `dist/welcome.js`。请求体为 `{ public_id, code }`；`public_id` **只**来自明确的 `?e=`，不是密码，也**不**进公共 `family-config.js`。
 - 共享家长页不挂无条件 `/join/`；获准家长登录后由 `GET /family/entry` 只返回本户 `public_id`，再显示「本家庭数字入口」`/join/?e=…` 与试错解锁。运维仍可用 `--unlock/--disable --public-id`。
-- 密码为 **6 位数字**；服务器只存 `scrypt(HMAC-SHA-256(SUDOKU_FAMILY_ENTRY_KEY, 密码), 盐)`。锁定判定在哈希之前。
+- 密码为 **6 位数字**；服务器只存 `scrypt(HMAC-SHA-256(SUDOKU_FAMILY_ENTRY_KEY, 密码), 盐)`。锁定判定在哈希之前。哈希实现显式 `import { Buffer } from 'node:buffer'`（Supabase Edge / Deno 无 Node 全局 `Buffer`）。
 - **v26 家长加分／重置路由保留**；本单不改 `private/routes.js` 里的 parent credit 路径，也不改 `private/play-state.js` / `private/store-core.js`。
 
 ## 运维配置

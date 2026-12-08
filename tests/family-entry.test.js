@@ -41,6 +41,21 @@ function client(handler) {
   return { enter, game, unlock, entryStatus, login };
 }
 
+test('family code hashing does not rely on a global Buffer (Deno Edge)', () => {
+  const previous = globalThis.Buffer;
+  // Deno Deploy / Supabase Edge do not provide Node's Buffer global.
+  delete globalThis.Buffer;
+  try {
+    assert.equal(globalThis.Buffer, undefined);
+    const salt = 'ab'.repeat(16);
+    const hash = familyCodeHash('274915', salt, SYNTHETIC_ENTRY_KEY);
+    assert.match(hash, /^[a-f0-9]{128}$/);
+    assert.equal(hash, familyCodeHash('274915', salt, SYNTHETIC_ENTRY_KEY));
+  } finally {
+    globalThis.Buffer = previous;
+  }
+});
+
 test('family code length matches the join keypad and rejects guessable codes', () => {
   const welcome = readFileSync(new URL('../dist/welcome.js', import.meta.url), 'utf8');
   assert.equal(Number(/const CODE_LENGTH = (\d+);/.exec(welcome)[1]), FAMILY_CODE_LENGTH);
