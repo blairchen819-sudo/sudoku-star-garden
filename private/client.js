@@ -11,9 +11,9 @@ let directConfig;
 export function configurePrivateApi(config) { directConfig = config; }
 export const directFamily = () => Boolean(directConfig);
 
-export function privateApi({ base = '', token, fetcher = globalThis.fetch, timeout } = {}) {
+export function privateApi({ base = '', token, fetcher = globalThis.fetch, timeout, headers: extraHeaders } = {}) {
   return async function request(path, method = 'GET', body) {
-    const headers = {};
+    const headers = { ...(extraHeaders ?? {}) };
     const directLogin = directConfig && path === '/login';
     let url = base + '/api' + path;
     if (directConfig) {

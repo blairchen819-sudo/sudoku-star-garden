@@ -25,7 +25,7 @@ async function copy(origin, path) {
   await writeFile(dest, source);
 }
 
-for (const file of ['store-core.js', 'play-state.js', 'sql-flow.js', 'routes.js', 'events.js', 'hosted-store.js', 'edge-postgres.js', 'supabase-auth.js', 'public-game.js', 'parent-access.js', 'family-entry.js']) {
+for (const file of ['store-core.js', 'play-state.js', 'sql-flow.js', 'routes.js', 'events.js', 'hosted-store.js', 'edge-postgres.js', 'supabase-auth.js', 'public-game.js', 'parent-access.js', 'family-entry.js', 'family-parent-code.js']) {
   await copy(generated, 'private/' + file);
 }
 for (const file of playAssets.filter(file => file.endsWith('.js'))) await copy(generated, 'dist/' + file);
@@ -61,26 +61,16 @@ if (args[0] === '--site') {
   const play = new URL('play/', site);
   await mkdir(play, { recursive: true });
 
-  const index = await readDist('index.html');
-  const siteIndex = index.replace('<p id="public-offline-status"',
-    '<p class="lobby-note"><a href="/play/">使用家庭玩法账号</a> · <a href="/parent/">家长私库</a></p>\n    <p id="public-offline-status"');
-  await writeFile(new URL('index.html', site), siteIndex);
-  const rootWorker = await readDist('games-common.js');
-  // Only the staged overlay changes this cache key. Keep the root URL fix and
-  // load the new root HTML when upgrading an already cached v12 installation.
-  const legacyKey = /cachePrefix \+ 'v([0-9]+):' \+ scope/;
-  const generationKey = /`\$\{cachePrefix\}v\$\{cacheGeneration\}(-[a-z0-9-]+)?:\$\{scope\}`/;
-  if (!legacyKey.test(rootWorker) && !(generationKey.test(rootWorker) && /const cacheGeneration = [0-9]+;/.test(rootWorker))) {
-    throw new Error('Verify the public root cache version before staging');
-  }
-  await writeFile(new URL('games-common.js', site), legacyKey.test(rootWorker)
-    ? rootWorker.replace(legacyKey, (_, version) => "cachePrefix + 'v" + version + "-family-parent:' + scope")
-    : rootWorker.replace(generationKey, (_, label = '') => '`${cachePrefix}v${cacheGeneration}' + label + '-family-parent:${scope}`'));
   const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; style-src \'self\'; img-src \'self\' data:; media-src \'self\'; worker-src \'self\'; connect-src ' +
     api.origin + '; base-uri \'none\'; form-action \'none\'; object-src \'none\'">';
-  const playHtml = index.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy)
-    .replace('./game.js', '/family-play.js')
-    .replace('<body>', `<body><p><a href="/">公开游戏</a> · <a href="/parent/">家长私库</a> · <button id="change-game-account" hidden>切换玩法账号</button>
+  const welcomePolicy = policy.replace(' worker-src \'self\';', '');
+  // Formal root is the family digit welcome. Legacy offline garden stays under /garden/.
+  const welcomeHtml = (await readDist('index.html')).replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, welcomePolicy);
+  await writeFile(new URL('index.html', site), welcomeHtml);
+  const gardenShell = await readDist('garden/index.html');
+  const playHtml = gardenShell.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy)
+    .replace('src="/game.js"', 'src="/family-play.js"')
+    .replace('<body>', `<body><p><a href="/">家庭登录</a> · <a href="/parent/">家长私库</a> · <button id="change-game-account" hidden>切换玩法账号</button>
     <a id="paired-entry" href="/play/" hidden></a> · <span id="private-status" role="status">正在检查游戏会话。</span></p>
     <form id="game-login" method="post" hidden>
       <label>玩法邮箱 <input type="email" name="username" autocomplete="username" required></label>
@@ -91,15 +81,14 @@ if (args[0] === '--site') {
   const parentHtml = (await read('private/portal.html'))
     .replace('<title>', policy + '\n<meta name="referrer" content="no-referrer">\n<title>')
     .replace(/  <p>家长同意后可配对[^\n]+\n  <a href="\/play\/">[^\n]+\n/, '')
-    .replace('<h1>家长私库</h1>', '<h1>家长私库</h1>\n<p><a href="/play/">家庭玩法账号</a></p>')
+    .replace('<h1>家长私库</h1>', '<h1>家长私库</h1>\n<p><a href="/">家庭登录</a> · <a href="/play/">家庭玩法账号</a></p>')
     .replace('家长账号 <input', '家长邮箱 <input type="email"')
     .replace('<button>登录</button>', '<button disabled>登录</button>')
     .replace('src="/portal.js"', 'src="/parent-entry.js"');
-  // Public config carries only API origin/key. Family entry public_ids stay out of
-  // the static package; /join/?e=… and parent GET /family/entry supply them per household.
+  // Public config carries only API origin/key. Root public_id and codes stay in Edge secrets.
   const familyConfig = { url, key };
   const joinHtml = (await readDist('join/index.html'))
-    .replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy.replace(' worker-src \'self\';', ''));
+    .replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, welcomePolicy);
   const files = new Map([
     ['/play/', playHtml],
     ['/join/', joinHtml],
@@ -117,11 +106,12 @@ if (args[0] === '--site') {
     ['parent-entry.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./portal.js');\n"],
     ['portal.js', await read('private/portal.js')],
   ]);
-  await Promise.all(['parent/', 'family/', 'join/'].map(path => mkdir(new URL(path, site), { recursive: true })));
+  await Promise.all(['parent/', 'family/', 'join/', 'garden/'].map(path => mkdir(new URL(path, site), { recursive: true })));
   for (const [path, raw] of parentFiles) await writeFile(new URL(path, site), raw);
   await writeFile(new URL('welcome.js', site), await readDist('welcome.js'));
   await writeFile(new URL('welcome.css', site), await readDist('welcome.css'));
   await writeFile(new URL('guest-archive.js', site), await readDist('guest-archive.js'));
+  await writeFile(new URL('garden/index.html', site), gardenShell.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy));
   await cp(new URL('media/', dist), new URL('media/', play), { recursive: true });
   const hash = createHash('sha256');
   for (const [path, raw] of files) {

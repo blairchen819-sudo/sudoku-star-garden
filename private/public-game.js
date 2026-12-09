@@ -3,6 +3,9 @@ import { RequestError, requireThat } from './events.js';
 import {
   enterFamily, familyCodeAuthorized, familyEntryForParent, unlockFamilyEntry, validEntryKey, validEntryPublicId,
 } from './family-entry.js';
+import {
+  openParentGate, PARENT_GRANT_HEADER, parentDigitSession, unlockParentCode, validParentGrant,
+} from './family-parent-code.js';
 import { gameAccess, parentPlayAccess, parentPlaySession } from './parent-access.js';
 import { routes } from './routes.js';
 
@@ -50,15 +53,15 @@ async function readBody(request, max, emptyAllowed = false) {
  * usingStore: ReturnType<import('./edge-postgres.js').edgePostgres>,
  * usingParentStore?: ReturnType<import('./edge-postgres.js').edgePostgres> | null,
  * clockFor?: (request: Request) => () => number, testClock?: boolean, logError?: (error: unknown) => void,
- * familyEntryKey?: string}} options */
+ * familyEntryKey?: string, familyEntryRootPublicId?: string}} options */
 export function publicGame({ allowedOrigin, identity, usingStore, usingParentStore = null, clockFor = _request => Date.now, testClock = false,
-  logError = _error => {}, familyEntryKey }) {
+  logError = _error => {}, familyEntryKey, familyEntryRootPublicId = '' }) {
   const allowedRoutes = usingParentStore ? [...gameRoutes, ...parentRoutes] : gameRoutes;
   return async request => {
     const headers = {
       'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
       'Access-Control-Allow-Origin': allowedOrigin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-sudoku-game-grant' +
+      'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-sudoku-game-grant, ' + PARENT_GRANT_HEADER +
         (testClock ? ', x-sudoku-test-clock' : ''), Vary: 'Origin',
     };
     const reply = (value, status = 200) => Response.json(value, { status, headers });
@@ -69,9 +72,11 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       const entry = path === '/family/entry' && ['POST', 'OPTIONS'].includes(request.method);
       const entryStatus = path === '/family/entry' && request.method === 'GET';
       const unlock = path === '/family/entry/unlock' && ['POST', 'OPTIONS'].includes(request.method);
+      const parentGate = path === '/family/parent-gate' && ['POST', 'OPTIONS'].includes(request.method);
+      const parentUnlock = path === '/family/parent-gate/unlock' && ['POST', 'OPTIONS'].includes(request.method);
       const route = allowedRoutes.find(([method, pattern]) =>
         (request.method === 'OPTIONS' || method === request.method) && pattern.test('/api' + path));
-      requireThat(login || entry || entryStatus || unlock || route, 'route_not_found', 404);
+      requireThat(login || entry || entryStatus || unlock || parentGate || parentUnlock || route, 'route_not_found', 404);
       const origin = request.headers.get('origin');
       requireThat(!origin || origin === allowedOrigin, 'origin_denied', 403);
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
@@ -81,12 +86,44 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       }
       const clock = clockFor(request);
       if (entry) {
-        // Independent join path: opens only the profile bound to public_id. Email login stays open.
-        requireThat(!request.headers.has('authorization') && !request.headers.has('x-sudoku-game-grant'), 'wrong_role', 403);
+        // Root posts {code}; /join/?e= posts {public_id, code}. Email play login stays open.
+        requireThat(!request.headers.has('authorization') && !request.headers.has('x-sudoku-game-grant') &&
+          !request.headers.has(PARENT_GRANT_HEADER), 'wrong_role', 403);
         requireThat(validEntryKey(familyEntryKey), 'family_entry_unavailable', 503);
         const body = await readBody(request, 256);
-        const result = await usingStore(clock, (store, sql) => enterFamily(store, sql, body, clock(), familyEntryKey));
+        const result = await usingStore(clock, (store, sql) =>
+          enterFamily(store, sql, body, clock(), familyEntryKey, familyEntryRootPublicId));
         return reply(result.body, result.status);
+      }
+      if (parentGate) {
+        // Lobby parent settings: play grant + independent digit code → short parent ticket.
+        requireThat(!request.headers.has('authorization') && !request.headers.has(PARENT_GRANT_HEADER), 'wrong_role', 403);
+        requireThat(validEntryKey(familyEntryKey), 'parent_code_unavailable', 503);
+        const grant = request.headers.get('x-sudoku-game-grant') ?? '';
+        requireThat(grantPattern.test(grant), 'unauthenticated', 401);
+        const body = await readBody(request, 256);
+        const result = await usingStore(clock, async (store, sql) => {
+          const session = await store.auth(grant, 'game');
+          const authorized = await familyCodeAuthorized(sql, session) || await sql.get(`SELECT 1 FROM public_game_sessions s
+            JOIN public_game_accounts a USING (user_id)
+            WHERE s.token_hash = ? AND a.profile_id = ? AND a.family_id = ?`,
+          session.token_hash, session.profile_id, session.family_id);
+          requireThat(session.account && authorized, 'account_session_required', 403);
+          return openParentGate(sql, session, body, clock(), familyEntryKey);
+        });
+        return reply(result.body, result.status);
+      }
+      if (parentUnlock) {
+        requireThat(!request.headers.has('x-sudoku-game-grant'), 'wrong_role', 403);
+        requireThat(usingParentStore, 'family_not_assigned', 403);
+        const token = bearer(request.headers.get('authorization'));
+        requireThat(token, 'unauthenticated', 401);
+        const user = await identity(token);
+        return reply(await usingParentStore(clock, async (_store, sql) => {
+          const membership = await sql.get('SELECT family_id FROM public_parent_accounts WHERE user_id = ?', user);
+          requireThat(membership, 'family_not_assigned', 403);
+          return unlockParentCode(sql, membership.family_id);
+        }));
       }
       if (entryStatus) {
         // Only the logged-in parent's own family entry id — never a site-wide default.
@@ -130,9 +167,25 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       const [, pattern, role, handler] = route;
       const match = pattern.exec('/api' + path);
       if (role === 'parent') {
-        const user = await identity(bearer(request.headers.get('authorization')));
         requireThat(!request.headers.has('x-sudoku-game-grant'), 'wrong_role', 403);
+        const parentGrant = request.headers.get(PARENT_GRANT_HEADER) ?? '';
         const body = await readBody(request, path.endsWith('/play-import') ? 5_000_000 : 65536, bodyless.test(path));
+        if (validParentGrant(parentGrant)) {
+          // Digit parent ticket from lobby gate — only settings writes for this family.
+          requireThat(!request.headers.has('authorization'), 'wrong_role', 403);
+          requireThat(usingParentStore || usingStore, 'family_not_assigned', 403);
+          const parentStore = usingParentStore ?? usingStore;
+          return reply(await parentStore(clock, async (store, sql) => {
+            const session = await parentDigitSession(sql, parentGrant, clock());
+            requireThat(handler, 'route_not_found', 404);
+            requireThat(!path.endsWith('/account-session') && !path.endsWith('/parent-play') &&
+              !path.endsWith('/game-access') && !path.endsWith('/paired-device') &&
+              !/\/(events|export)$/.test(path) && request.method !== 'DELETE', 'wrong_role', 403);
+            return handler(store, session, match[1], body, url.searchParams, match[2]);
+          }));
+        }
+        const user = await identity(bearer(request.headers.get('authorization')));
+        requireThat(!request.headers.has(PARENT_GRANT_HEADER), 'wrong_role', 403);
         return reply(await usingParentStore(clock, async (store, sql) => {
           const session = await sql.get('SELECT family_id FROM public_parent_accounts WHERE user_id = ?', user);
           requireThat(session, 'family_not_assigned', 403);

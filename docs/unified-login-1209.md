@@ -1,0 +1,35 @@
+# 统一公开家庭登录｜W2-261209-0CDF99D8
+
+基线：Sites v27 / Edge v18 · `5593396b3fa0b6bd441ab4501bcddd7ec196c6a2`。关联已关闭 W2-261207-0EA41762。
+
+## 规则
+
+- **ENTRY**：正式站根路径 `/` 即家庭欢迎页与 6 位数字键盘。正确口令进入 `/play/` 大厅；错码限次。`/join/?e=<public_id>` 仍可用。根路径请求体为 `{ code }`，由 Edge 密钥 `SUDOKU_FAMILY_ENTRY_ROOT_PUBLIC_ID` 绑定档案；**静态包不含**家庭 public_id 或口令。无会话访问 `/play/` 回根登录（`?next=`）。
+- **PARENT**：大厅「每日限额／家长设置」复用原界面。家庭账号用**独立家长数字口令**（与家庭入口口令不同）换短期家长票据；玩法票据不能写家长操作。邮箱家长页保留给历史管理。
+- **CARDS**：家庭登录后的 `/play/` 壳加载星座图鉴（并入 `playAssets`）与恐龙图鉴；通关抽卡、刷新与新会话保留。不把游客本机旧档自动归属到家庭。
+- **保全**：旧档、积分、卡片、兑换、续局不丢不重复。
+
+## 运维（Peter）
+
+1. 迁移 `supabase/migrations/20261209090000_family_parent_code.sql`。
+2. Edge 密钥：既有 `SUDOKU_FAMILY_ENTRY_KEY`；新增 `SUDOKU_FAMILY_ENTRY_ROOT_PUBLIC_ID=<该户 public_id>`（与 `/join/?e=` 相同值）。
+3. 家庭入口口令：`SUDOKU_FAMILY_ENTRY_KEY=… node scripts/family-entry-code.mjs --profile <档案 id>`（合成测试勿用正式口令）。
+4. 家长口令：`SUDOKU_FAMILY_ENTRY_KEY=… node scripts/family-parent-code.mjs --family <家庭 id>`。
+5. 部署顺序：库 → Edge（含本单源）→ Sites（`dist/`，根为欢迎页）。正式双口令仅 Peter 注入。
+
+## 回退
+
+- Sites 回到 v27 静态源 `8d3795b`（或本单前根离线大厅）；Edge 回到 `5593396`；新表可保留。
+- 关闭根入口：清空 `SUDOKU_FAMILY_ENTRY_ROOT_PUBLIC_ID`；`/join/?e=` 仍可按户使用。
+- 关闭家长数字口令：`node scripts/family-parent-code.mjs --disable --family <id>`。
+
+## 本机合成
+
+```sh
+node --test tests/family-entry.test.js
+node scripts/family-entry-preview.mjs
+node scripts/family-entry-browser-check.mjs chromium
+# 根路径验收覆盖在同一浏览器脚本的 unified root 用例中
+```
+
+合成口令见 `scripts/family-entry-fixture.mjs`（`SYNTHETIC_FAMILY_CODE` / `SYNTHETIC_PARENT_CODE`）；勿写入台账。

@@ -87,13 +87,25 @@ export async function unlockFamilyEntry(sql, familyId, publicId) {
   return { unlocked: true };
 }
 
-export async function enterFamily(store, sql, body, now, key) {
+export async function enterFamily(store, sql, body, now, key, rootPublicId = '') {
   requireThat(validEntryKey(key), 'family_entry_unavailable', 503);
-  requireThat(body && typeof body === 'object' && !Array.isArray(body) &&
-    Object.keys(body).length === 2 && validEntryPublicId(body.public_id) && validFamilyCode(body.code),
-  'invalid_input');
+  requireThat(body && typeof body === 'object' && !Array.isArray(body) && validFamilyCode(body.code), 'invalid_input');
+  const keys = Object.keys(body);
+  let publicId = '';
+  if (keys.length === 2 && Object.hasOwn(body, 'public_id') && Object.hasOwn(body, 'code') &&
+      validEntryPublicId(body.public_id)) {
+    // Explicit /join/?e=… keeps targeting one configured profile.
+    publicId = body.public_id;
+  } else if (keys.length === 1 && keys[0] === 'code') {
+    // Formal site root posts only the digit code. The bound public_id stays in
+    // Edge secrets (SUDOKU_FAMILY_ENTRY_ROOT_PUBLIC_ID) and never ships in static files.
+    requireThat(validEntryPublicId(rootPublicId), 'family_entry_unavailable', 503);
+    publicId = rootPublicId;
+  } else {
+    requireThat(false, 'invalid_input');
+  }
   const row = await sql.get(`SELECT public_id, profile_id, salt, code_hash, generation, failures, window_start,
-    window_failures, locked_until FROM family_code_entries WHERE public_id = ? AND enabled`, body.public_id);
+    window_failures, locked_until FROM family_code_entries WHERE public_id = ? AND enabled`, publicId);
   requireThat(row, 'family_entry_unavailable', 503);
   if (row.locked_until && Date.parse(row.locked_until) <= now && row.failures) {
     await sql.run('UPDATE family_code_entries SET failures = 0, locked_until = NULL WHERE public_id = ?', row.public_id);

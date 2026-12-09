@@ -133,13 +133,18 @@ async function launch(status) {
   }
   const grant = JSON.parse(sessionStorage.getItem(grantKey) ?? localStorage.getItem(pairedGrantKey) ?? 'null');
   if (!grant) {
-    status.textContent = directFamily() ? '请登录已获授权的家庭玩法账号。' : '请从家长私库发游戏会话。';
+    // Unified formal entry is the site root. Keep /parent email play as a secondary path only.
+    const next = '/play/' + (/^#[a-z][a-z-]{0,31}$/.test(location.hash) ? location.hash : '');
+    status.textContent = '请先在家庭登录页输入家庭密码。';
+    location.replace('/?next=' + encodeURIComponent(next));
     return;
   }
-  const joinPath = grant.entry_public_id ? '/join/?e=' + grant.entry_public_id : '/join/';
+  const joinPath = grant.entry_public_id ? '/join/?e=' + encodeURIComponent(grant.entry_public_id)
+    : grant.entry_root ? '/' : '/';
   const returnToJoin = () => {
-    status.textContent = '请先在新家庭入口输入家庭密码。';
-    location.replace(joinPath + location.hash);
+    status.textContent = '请先在家庭登录页输入家庭密码。';
+    const next = '/play/' + (/^#[a-z][a-z-]{0,31}$/.test(location.hash) ? location.hash : '');
+    location.replace(joinPath === '/' ? '/?next=' + encodeURIComponent(next) : joinPath + location.hash);
   };
   const shell = document.getElementById('private-shell');
   const savePrefix = grant.profile
@@ -572,13 +577,39 @@ async function launch(status) {
       row.started_shanghai_date === day && chargesStart(row)).length;
   }
 
+  const parentGrantKey = savePrefix + 'parent-grant';
+  function parentGrant() {
+    try {
+      const ticket = JSON.parse(sessionStorage.getItem(parentGrantKey) ?? 'null');
+      return ticket?.token && ticket.family_id && Date.parse(ticket.expires_at) > Date.now() + 30_000 ? ticket : null;
+    } catch {
+      return null;
+    }
+  }
+  async function parentRequest(path, method, body) {
+    const ticket = parentGrant();
+    if (!ticket) throw Object.assign(new Error('parent_session_required'), { status: 401 });
+    return privateApi({ timeout: 8000, headers: { 'x-sudoku-parent-grant': ticket.token } })(
+      '/profiles/' + encodeURIComponent(grant.profile) + path, method, body);
+  }
+
   globalThis.syntheticGame = {
     savePrefix,
     epoch: grant.epoch,
     storage: accountSync?.storage,
     account: grant.account,
+    profile: grant.profile,
     collecting: grant.collect,
     sync: accountSync?.sync,
+    parentGrant,
+    clearParentGrant() { sessionStorage.removeItem(parentGrantKey); },
+    async openParentGate(code) {
+      if (closed()) throw Object.assign(new Error('session_revoked'), { status: 403 });
+      const result = await privateApi({ token: grant.token, timeout: 12_000 })('/family/parent-gate', 'POST', { code });
+      sessionStorage.setItem(parentGrantKey, JSON.stringify(result));
+      return result;
+    },
+    parentRequest,
     async redeem(update, change) {
       try {
         if (!await accountSync.sync()) return accountSync.notice();
@@ -788,7 +819,9 @@ async function launch(status) {
       revoke();
     }
   });
-  document.getElementById('limits-open').hidden = true;
+  // Lobby parent settings reuse the old dialog; family accounts unlock with the
+  // independent parent digit gate instead of email. Hide only when no account shell.
+  if (!grant.account) document.getElementById('limits-open').hidden = true;
   if (grant.account && !grant.collect) {
     document.querySelector('#new-game-mode option[value="observation"]')?.remove();
     document.querySelector('#dino-variant option[value="observation"]')?.remove();

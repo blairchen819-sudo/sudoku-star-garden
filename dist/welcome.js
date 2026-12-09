@@ -10,13 +10,17 @@ const error = get('error');
 const start = get('start');
 const confirmKey = get('confirm');
 const firstKey = () => dialog.querySelector('.key.digit');
-// Old bookmarks such as /join/#sudoku continue to the same game after the code.
-const target = '/play/' + (/^#[a-z][a-z-]{0,31}$/.test(location.hash) ? location.hash : '');
-// Opaque entry id from the explicit /join/?e=… link only — never a site-wide config default.
+// Root and /join/#sudoku (or ?next=) continue to the same lobby after the code.
+const nextParam = new URLSearchParams(location.search).get('next');
+const safeNext = nextParam && /^\/play\/(?:#[a-z][a-z-]{0,31})?$/.test(nextParam) ? nextParam : null;
+const target = safeNext || ('/play/' + (/^#[a-z][a-z-]{0,31}$/.test(location.hash) ? location.hash : ''));
+// Opaque entry id from explicit /join/?e=… only. Formal root posts {code} alone;
+// Edge binds SUDOKU_FAMILY_ENTRY_ROOT_PUBLIC_ID — never a site-wide static default.
 const publicId = (() => {
   const fromQuery = new URLSearchParams(location.search).get('e');
   return fromQuery && /^[a-f0-9]{32}$/.test(fromQuery) ? fromQuery : '';
 })();
+const rootEntry = location.pathname === '/' || location.pathname === '/index.html';
 
 let value = '';
 let attempt = 0;
@@ -24,7 +28,10 @@ let attempt = 0;
 function currentGrant() {
   try {
     const grant = JSON.parse(sessionStorage.getItem(grantKey) ?? 'null');
-    return grant?.account && grant.entry && grant.entry_public_id === publicId &&
+    const sameEntry = publicId
+      ? grant?.entry && grant.entry_public_id === publicId
+      : grant?.entry && grant.entry_root === true;
+    return grant?.account && sameEntry &&
       !localGrantClosed(localStorage, grant) && Date.parse(grant.expires_at) > Date.now() + 60_000 ? grant : null;
   } catch {
     return null;
@@ -66,7 +73,7 @@ function erase(all) {
 }
 
 function open() {
-  if (!publicId) {
+  if (!publicId && !rootEntry) {
     error.textContent = '家庭入口暂未开放，请联系家长。';
     return;
   }
@@ -84,9 +91,10 @@ function open() {
 }
 
 async function enter(code) {
+  const body = publicId ? { public_id: publicId, code } : { code };
   const response = await fetch(config.url + '/functions/v1/family/family/entry', {
     method: 'POST', headers: { apikey: config.key, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ public_id: publicId, code }), credentials: 'omit', cache: 'no-store', redirect: 'error',
+    body: JSON.stringify(body), credentials: 'omit', cache: 'no-store', redirect: 'error',
     signal: AbortSignal.timeout(12_000),
   });
   const payload = await response.json().catch(() => ({}));
@@ -125,7 +133,9 @@ async function confirm() {
   if (mine !== attempt) return;
   try {
     clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch });
-    sessionStorage.setItem(grantKey, JSON.stringify({ ...grant, entry: true, entry_public_id: publicId }));
+    sessionStorage.setItem(grantKey, JSON.stringify({
+      ...grant, entry: true, ...(publicId ? { entry_public_id: publicId } : { entry_root: true }),
+    }));
   } catch {
     settle('这台设备无法保存登录，请关闭无痕浏览后再试。');
     return;

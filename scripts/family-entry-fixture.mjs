@@ -11,6 +11,7 @@ import { editCell, ensureRound, puzzleForRound } from '../dist/progress.js';
 import { monthlyProgress, recordCompletion, redeemGift, redemptionOffer, setGift, setGiftActive } from '../dist/rewards.js';
 import { RequestError } from '../private/events.js';
 import { newFamilyCode } from '../private/family-entry.js';
+import { newParentCode } from '../private/family-parent-code.js';
 import { publicGame } from '../private/public-game.js';
 import { roles, seedSynthetic } from '../private/seed.js';
 import { sqliteSession } from '../private/sql-session.js';
@@ -45,8 +46,15 @@ export const entrySchema = `
     enabled INTEGER NOT NULL DEFAULT 1, failures INTEGER NOT NULL DEFAULT 0,
     window_start TEXT, window_failures INTEGER NOT NULL DEFAULT 0, locked_until TEXT);
   CREATE TABLE family_code_sessions (token_hash TEXT PRIMARY KEY, profile_id TEXT NOT NULL, generation INTEGER NOT NULL);
+  CREATE TABLE family_parent_codes (
+    family_id TEXT PRIMARY KEY, salt TEXT NOT NULL, code_hash TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 1,
+    enabled INTEGER NOT NULL DEFAULT 1, failures INTEGER NOT NULL DEFAULT 0,
+    window_start TEXT, window_failures INTEGER NOT NULL DEFAULT 0, locked_until TEXT);
+  CREATE TABLE family_parent_sessions (
+    token_hash TEXT PRIMARY KEY, family_id TEXT NOT NULL, profile_id TEXT NOT NULL, generation INTEGER NOT NULL, expires_at TEXT NOT NULL);
   CREATE TABLE game_accounts (user_id TEXT PRIMARY KEY, profile_id TEXT, enabled INTEGER NOT NULL DEFAULT 0);
 `;
+export const SYNTHETIC_PARENT_CODE = '519274';
 
 // Optional richer NEW-family save for live preview (not used by unit tests).
 export function householdSave(at) {
@@ -115,6 +123,7 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
   sql.exec('ALTER TABLE profiles ADD COLUMN parent_play_enabled INTEGER NOT NULL DEFAULT 0');
 
   setFamilyCode(sql, newProfile.id, code, key);
+  setParentCode(sql, newParent.family_id, SYNTHETIC_PARENT_CODE, key);
 
   let lockChain = Promise.resolve();
   const usingStore = (_clock, work) => {
@@ -125,7 +134,8 @@ export async function createEntryEdge({ now, live = false, allowedOrigin = '', c
   const usingParentStore = usingStore;
   const errors = [];
   const edge = origin => publicGame({
-    allowedOrigin: origin, familyEntryKey: key, usingStore, usingParentStore,
+    allowedOrigin: origin, familyEntryKey: key, familyEntryRootPublicId: SYNTHETIC_NEW_PUBLIC_ID,
+    usingStore, usingParentStore,
     clockFor: () => () => clock.now,
     identity: async token => {
       if (token === SYNTHETIC_PARENT_JWT) return SYNTHETIC_PARENT_USER;
@@ -237,4 +247,12 @@ export function setFamilyCode(sql, profileId, code, key = SYNTHETIC_ENTRY_KEY) {
       enabled = 1, generation = family_code_entries.generation + 1, failures = 0, window_start = NULL,
       window_failures = 0, locked_until = NULL`, publicId, profileId, salt, hash);
   return publicId;
+}
+
+export function setParentCode(sql, familyId, code, key = SYNTHETIC_ENTRY_KEY) {
+  const { salt, code_hash: hash } = newParentCode(code, key);
+  sql.run(`INSERT INTO family_parent_codes (family_id, salt, code_hash) VALUES (?, ?, ?)
+    ON CONFLICT (family_id) DO UPDATE SET salt = excluded.salt, code_hash = excluded.code_hash,
+      enabled = 1, generation = family_parent_codes.generation + 1, failures = 0, window_start = NULL,
+      window_failures = 0, locked_until = NULL`, familyId, salt, hash);
 }

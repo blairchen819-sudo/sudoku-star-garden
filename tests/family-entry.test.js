@@ -9,8 +9,9 @@ import {
 import { publicGame } from '../private/public-game.js';
 import {
   createEntryEdge, setFamilyCode, SYNTHETIC_ENTRY_KEY, SYNTHETIC_FAMILY_CODE, SYNTHETIC_NEW_PUBLIC_ID,
-  SYNTHETIC_DUAL_JWT, SYNTHETIC_OLD_PARENT_JWT, SYNTHETIC_PARENT_JWT,
+  SYNTHETIC_DUAL_JWT, SYNTHETIC_OLD_PARENT_JWT, SYNTHETIC_PARENT_CODE, SYNTHETIC_PARENT_JWT,
 } from '../scripts/family-entry-fixture.mjs';
+import { PARENT_GRANT_HEADER } from '../private/family-parent-code.js';
 
 const origin = 'https://family-site.test';
 const base = 'https://api.test/functions/v1/family';
@@ -195,7 +196,7 @@ test('malformed or credentialed entry requests are refused without counting a gu
     [{ public_id: SYNTHETIC_NEW_PUBLIC_ID, code: '27491' }, json, 400],
     [{ public_id: SYNTHETIC_NEW_PUBLIC_ID, code: '2749150' }, json, 400],
     [{ public_id: SYNTHETIC_NEW_PUBLIC_ID, code: 274915 }, json, 400],
-    [{ code: SYNTHETIC_FAMILY_CODE }, json, 400],
+    [{ code: SYNTHETIC_FAMILY_CODE, extra: true }, json, 400],
     [{ ...ok, profile: fixture.profile.id }, json, 400],
     [undefined, json, 400], ['[]', json, 400],
     [JSON.stringify(ok), { origin, 'Content-Type': 'text/plain' }, 415],
@@ -209,6 +210,16 @@ test('malformed or credentialed entry requests are refused without counting a gu
     assert.doesNotMatch(await response.text(), new RegExp(SYNTHETIC_FAMILY_CODE));
   }
   assert.equal(fixture.sql.get('SELECT failures FROM family_code_entries').failures, 0);
+  // Formal root posts {code} only — Edge binds the root public_id from secrets.
+  const root = await enter({ code: SYNTHETIC_FAMILY_CODE });
+  assert.equal(root.status, 200);
+  assert.equal((await root.json()).profile, fixture.newProfile.id);
+  const noRoot = publicGame({
+    allowedOrigin: origin, familyEntryKey: SYNTHETIC_ENTRY_KEY, familyEntryRootPublicId: '',
+    identity: () => assert.fail(), usingStore: fixture.usingStore, usingParentStore: fixture.usingParentStore,
+  });
+  const bareRoot = await client(noRoot).enter({ code: SYNTHETIC_FAMILY_CODE });
+  assert.deepEqual([bareRoot.status, await bareRoot.json()], [503, { error: 'family_entry_unavailable' }]);
   const unconfigured = publicGame({ allowedOrigin: origin, identity: () => assert.fail(), usingStore: () => assert.fail() });
   const response = await client(unconfigured).enter(ok);
   assert.deepEqual([response.status, await response.json()], [503, { error: 'family_entry_unavailable' }]);
@@ -267,4 +278,38 @@ test('the configuration script prints only a salted keyed hash of the code', () 
     /SET enabled = false, generation = generation \+ 1/);
   assert.equal(run('', '--disable').status, 1);
   assert.equal(run('', '--unlock', '--public-id', 'not-hex').status, 1);
+});
+
+test('lobby parent digit gate issues a ticket; play grants cannot write parent ops', async () => {
+  const fixture = await createEntryEdge({ now: noon, allowedOrigin: origin });
+  const handler = fixture.handler;
+  const enter = await handler(new Request(base + '/family/entry', {
+    method: 'POST', headers: json, body: JSON.stringify({ public_id: SYNTHETIC_NEW_PUBLIC_ID, code: SYNTHETIC_FAMILY_CODE }),
+  }));
+  assert.equal(enter.status, 200);
+  const grant = await enter.json();
+  const gate = (code, headers = {}) => handler(new Request(base + '/family/parent-gate', {
+    method: 'POST',
+    headers: { origin, 'Content-Type': 'application/json', 'X-Sudoku-Game-Grant': grant.token, ...headers },
+    body: JSON.stringify({ code }),
+  }));
+  assert.equal((await gate('000000')).status, 401);
+  const opened = await gate(SYNTHETIC_PARENT_CODE);
+  assert.equal(opened.status, 200);
+  const ticket = await opened.json();
+  assert.match(ticket.token, /^[a-f0-9]{64}$/);
+  assert.equal(ticket.profile, fixture.newProfile.id);
+  const credit = await handler(new Request(base + `/profiles/${fixture.newProfile.id}/play-credit`, {
+    method: 'POST',
+    headers: { origin, 'Content-Type': 'application/json', [PARENT_GRANT_HEADER]: ticket.token },
+    body: JSON.stringify({ credit_id: 'credit-parent-digit-1', points: 5 }),
+  }));
+  assert.equal(credit.status, 200);
+  const playWrite = await handler(new Request(base + `/profiles/${fixture.newProfile.id}/play-credit`, {
+    method: 'POST',
+    headers: { origin, 'Content-Type': 'application/json', 'X-Sudoku-Game-Grant': grant.token },
+    body: JSON.stringify({ credit_id: 'credit-play-denied', points: 5 }),
+  }));
+  assert.equal(playWrite.status, 403);
+  assert.doesNotMatch(JSON.stringify(ticket), new RegExp(SYNTHETIC_PARENT_CODE));
 });

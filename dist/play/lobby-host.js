@@ -11,8 +11,6 @@ import { mountInsectLight } from './insect-light-view.js';
 import { mountNumberDetective, mountTrayDetective } from './number-detective-view.js';
 import { monthlyProgress, PARENT_CREDIT_MAX, recordCompletion, recordParentCredit, validCreditPoints } from './rewards.js';
 
-import { activeClock, timeRendererEvent } from './account-evidence.js';
-
 const get = id => document.getElementById(id);
 const newGames = {
   'egg-delivery': { plan: planEgg, mount: mountEggDelivery, items: plan => [plan.route.id] },
@@ -139,9 +137,6 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     eggActive = true;
     eggMemory?.activate();
   };
-  const eggClock = privateGame && (!privateGame.account || privateGame.collecting) ? activeClock(() =>
-    location.hash === '#egg-delivery' && !privateGame.offline() && !privateGame.quota('egg-delivery').paused &&
-    !gameSetting(getFamily(), 'egg-delivery').paused && !eggMemory?.isObservationPaused?.()) : null;
   const eggMemory = setupEggMemory({
     getFamily,
     update,
@@ -149,7 +144,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     privateGame,
     startMessage,
     onQuotaChange: () => refresh(),
-    onObservationEvent: event => (eggClock ? timeRendererEvent(eggClock, event) : event),
+    onObservationEvent: event => event,
   });
 
   function settleExpiredIfNeeded() {
@@ -248,7 +243,6 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
 
   function detach() {
     current?.controller?.dispose();
-    current?.clock?.dispose();
     current = undefined;
     revision++;
     play.replaceChildren();
@@ -327,7 +321,6 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
 
   function closeController(active) {
     if (current !== active) return;
-    active.clock?.dispose();
     current = undefined;
     refresh();
     if (active.game === 'number-detective') {
@@ -337,9 +330,7 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
   }
 
   function emitActiveEvent(active, roundId, event) {
-    if (!active.writing.imported_play && privateGame?.canResume(roundId)) {
-          active.pending.push(active.clock ? timeRendererEvent(active.clock, event) : event);
-        }
+    if (!active.writing.imported_play && privateGame?.canResume(roundId)) active.pending.push(event);
     if (event.event_type === 'round_end') active.writing.end_reason = event.end_reason;
   }
 
@@ -464,9 +455,6 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
 
   function setupActive(game) {
     const active = current = { game };
-    if (privateGame?.account && privateGame.collecting) active.clock = activeClock(() =>
-      location.hash === '#' + game && !privateGame.offline() && !privateGame.quota(game).paused &&
-      !gameSetting(getFamily(), game).paused);
     active.run = (action, { hidden = false } = {}) => transact(active, (family, at, rollback) => {
       const round = family.protection.rounds.find(row => row.round_id === active.id);
       if (!round || round.resume_owner !== owner || round.end_reason) return null;
@@ -960,6 +948,49 @@ function setupLimitSettings({ getFamily, update, refresh }) {
     return node;
   }
   function gate() {
+    const account = Boolean(globalThis.syntheticGame?.account);
+    if (account) {
+      const existing = globalThis.syntheticGame.parentGrant?.();
+      if (existing) {
+        void settings('parent-digit');
+        return;
+      }
+      const form = document.createElement('form');
+      form.className = 'reward-form';
+      const input = document.createElement('input');
+      Object.assign(input, { type: 'password', inputMode: 'numeric', maxLength: 6, minLength: 6, required: true, autocomplete: 'one-time-code' });
+      const submit = submitButton('解锁家长设置');
+      form.append(field('家长数字口令 ', input), submit);
+      content.replaceChildren(form);
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        const value = input.value;
+        input.value = '';
+        if (!/^[0-9]{6}$/.test(value)) {
+          message.textContent = '请输入 6 位数字家长口令。';
+          return;
+        }
+        const current = () => dialog.open && form.isConnected;
+        submit.disabled = true;
+        try {
+          await globalThis.syntheticGame.openParentGate(value);
+          if (!current()) return;
+          message.textContent = '';
+          await settings('parent-digit');
+        } catch (error) {
+          if (!current()) return;
+          message.textContent = error.message === 'parent_incorrect' ? '家长口令不正确，请再试一次。'
+            : error.message === 'parent_locked' || Number.isSafeInteger(error.retryAfter)
+              ? '试错次数太多，请稍后再试。'
+              : error.message === 'parent_code_unavailable' ? '家长口令尚未设置，请联系运维。'
+                : '暂时无法确认家长口令，请稍后再试。';
+        } finally {
+          submit.disabled = false;
+        }
+      });
+      return;
+    }
     const pin = getFamily().parent.pin;
     const form = document.createElement('form');
     const password = () => {
@@ -1030,37 +1061,68 @@ function setupLimitSettings({ getFamily, update, refresh }) {
     });
   }
 
-  function settings(salt) {
-    // Family accounts: the server keeps quotas and the ledger, so these controls live on the parent page.
-    const account = Boolean(globalThis.syntheticGame);
+  async function settings(salt) {
+    const digitParent = salt === 'parent-digit';
+    const account = Boolean(globalThis.syntheticGame?.account);
     const form = document.createElement('form');
     form.className = 'reward-form';
+    let serverLimits = null;
+    if (digitParent) {
+      try {
+        serverLimits = await globalThis.syntheticGame.parentRequest('/limits');
+      } catch {
+        globalThis.syntheticGame.clearParentGrant?.();
+        message.textContent = '家长会话已失效，请重新输入口令。';
+        gate();
+        return;
+      }
+    }
     const controls = Object.entries(GAME_NAMES).map(([game, name]) => {
-      const value = gameSetting(getFamily(), game);
+      const local = gameSetting(getFamily(), game);
+      const remote = serverLimits?.games?.[game];
       const row = document.createElement('div');
       row.className = 'limits-row';
       const number = document.createElement('input');
-      Object.assign(number, { type: 'number', min: 1, max: DAILY_LIMIT, step: 1, required: true, value: value.dailyLimit });
+      Object.assign(number, {
+        type: 'number', min: digitParent ? 0 : 1, max: digitParent ? 100 : DAILY_LIMIT, step: 1, required: true,
+        value: remote ? remote.daily_limit : local.dailyLimit,
+      });
       number.setAttribute('aria-label', `${name}每日次数`);
       const pause = document.createElement('input');
-      Object.assign(pause, { type: 'checkbox', checked: value.paused });
+      Object.assign(pause, { type: 'checkbox', checked: remote ? remote.paused : local.paused });
       pause.setAttribute('aria-label', `暂停${name}`);
+      const observe = digitParent ? document.createElement('input') : null;
+      if (observe) {
+        Object.assign(observe, {
+          type: 'number', min: 0, max: 100, step: 1, required: true, value: remote?.observation_limit ?? 0,
+        });
+        observe.setAttribute('aria-label', `${name}观察次数`);
+      }
       const title = document.createElement('strong');
       title.textContent = name;
       const left = document.createElement('output');
-      row.append(title, field('每日次数 ', number), field('暂停 ', pause), left);
-      if (!account) {
-        const reset = document.createElement('button');
-        reset.type = 'button';
-        reset.textContent = '重置今日次数';
-        reset.setAttribute('aria-label', `重置${name}今日次数`);
-        reset.onclick = () => confirmReset(game, name);
-        row.append(reset);
-      }
+      row.append(title, field('每日次数 ', number));
+      if (observe) row.append(field('观察 ', observe));
+      row.append(field('暂停 ', pause), left);
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.textContent = '重置今日次数';
+      reset.setAttribute('aria-label', `重置${name}今日次数`);
+      reset.onclick = () => confirmReset(game, name, number.valueAsNumber);
+      row.append(reset);
       form.append(row);
-      return { game, number, pause, left };
+      return { game, number, pause, observe, left };
     });
     const showLeft = () => {
+      if (serverLimits) {
+        for (const { game, left } of controls) {
+          const value = serverLimits.games[game];
+          left.textContent = value
+            ? ` ${serverLimits.shanghai_date} · 剩余 ${value.remaining.total} 次`
+            : '';
+        }
+        return;
+      }
       const family = getFamily();
       const at = Date.now();
       for (const { game, left } of controls) {
@@ -1075,8 +1137,8 @@ function setupLimitSettings({ getFamily, update, refresh }) {
     confirmBox.className = 'limits-confirm';
     confirmBox.setAttribute('role', 'group');
     confirmBox.hidden = true;
-    const locked = family => !dialog.open || !form.isConnected || family.parent.pin?.salt !== salt;
-    // One request ID per confirmation, so a second tap or replay applies nothing new.
+    const locked = family => !dialog.open || !form.isConnected ||
+      (digitParent ? !globalThis.syntheticGame.parentGrant?.() : family.parent.pin?.salt !== salt);
     function ask(text, label, work) {
       const prompt = document.createElement('p');
       prompt.textContent = text;
@@ -1096,8 +1158,14 @@ function setupLimitSettings({ getFamily, update, refresh }) {
         yes.disabled = no.disabled = true;
         try {
           message.textContent = await work();
-        } catch {
-          message.textContent = saveError;
+        } catch (error) {
+          message.textContent = error.message === 'parent_session_required' || error.status === 401 || error.status === 403
+            ? '家长会话已失效，请重新输入口令。' : saveError;
+          if (error.message === 'parent_session_required' || error.status === 401 || error.status === 403) {
+            globalThis.syntheticGame.clearParentGrant?.();
+            gate();
+            return;
+          }
         }
         confirmBox.hidden = true;
         confirmBox.replaceChildren();
@@ -1109,11 +1177,20 @@ function setupLimitSettings({ getFamily, update, refresh }) {
       confirmBox.scrollIntoView({ block: 'nearest' });
       yes.focus();
     }
-    function confirmReset(game, name) {
-      const limit = gameSetting(getFamily(), game).dailyLimit;
+    function confirmReset(game, name, limit) {
       const id = localId();
       const egg = game === 'egg-delivery' ? '可再开一局，今天已发过的奖不会再发；' : '';
       ask(`把「${name}」今天的次数恢复到 ${limit} 次？${egg}积分、成绩和暂停设置不变。`, '确认重置', async () => {
+        if (digitParent) {
+          const day = serverLimits.shanghai_date;
+          const updated = await globalThis.syntheticGame.parentRequest('/limits/' + game + '/reset', 'POST', {
+            reset_id: id, day,
+          });
+          serverLimits = updated;
+          showLeft();
+          await globalThis.syntheticGame.refreshQuota?.();
+          return updated.reset.duplicate ? '这次重置已生效，未重复执行。' : `已重置「${name}」今天的次数。`;
+        }
         const error = await update((family, at) => locked(family) ? '家长设置已锁定。' : resetLocalStarts(family, game, at, id));
         return error || `已重置「${name}」今天的次数。`;
       });
@@ -1132,7 +1209,13 @@ function setupLimitSettings({ getFamily, update, refresh }) {
       }
       const before = monthlyProgress(getFamily().rewards, Date.now()).available;
       const id = localId();
-      ask(`这台设备的孩子：可兑换 ${before} + ${points} = ${before + points} 分。确认加分？`, '确认加分', async () => {
+      ask(`孩子：可兑换 ${before} + ${points} = ${before + points} 分。确认加分？`, '确认加分', async () => {
+        if (digitParent) {
+          await globalThis.syntheticGame.parentRequest('/play-credit', 'POST', { credit_id: id, points });
+          await globalThis.syntheticGame.sync?.();
+          credit.value = '';
+          return `已加 ${points} 分。`;
+        }
         const error = await update((family, at) => {
           if (locked(family)) return '家长设置已锁定。';
           return recordParentCredit(family.rewards, id, points, at) ? null : '这笔加分已经记录。';
@@ -1146,13 +1229,7 @@ function setupLimitSettings({ getFamily, update, refresh }) {
     creditRow.className = 'limits-row';
     const creditTitle = document.createElement('strong');
     creditTitle.textContent = '家长加分';
-    if (account) {
-      const note = document.createElement('span');
-      note.textContent = '家庭账号请在家长页给孩子加积分、重置今日次数。';
-      creditRow.append(creditTitle, note);
-    } else {
-      creditRow.append(creditTitle, field('积分 ', credit), creditButton);
-    }
+    creditRow.append(creditTitle, field('积分 ', credit), creditButton);
     form.append(creditRow, confirmBox);
     const submit = submitButton('保存每日限额');
     form.append(submit);
@@ -1173,21 +1250,46 @@ function setupLimitSettings({ getFamily, update, refresh }) {
       event.preventDefault();
       if (submit.disabled) return;
       submit.disabled = true;
-      const values = controls.map(({ game, number, pause }) => [game, {
-        dailyLimit: number.valueAsNumber, paused: pause.checked,
-      }]);
-      const error = await update(family => {
-        if (!dialog.open || !form.isConnected || family.parent.pin?.salt !== salt) return '家长设置已锁定。';
-        if (values.some(([, value]) => !Number.isInteger(value.dailyLimit) ||
-          value.dailyLimit < 1 || value.dailyLimit > DAILY_LIMIT)) return '每日次数请输入 1–3。';
-        family.protection.settings = Object.fromEntries(values);
-        return null;
-      });
-      if (form.isConnected) message.textContent = error || '每日限额已保存。';
+      try {
+        if (digitParent) {
+          for (const { game, number, pause, observe } of controls) {
+            serverLimits = await globalThis.syntheticGame.parentRequest('/limits/' + game, 'PUT', {
+              daily_limit: number.valueAsNumber,
+              observation_limit: observe.valueAsNumber,
+              paused: pause.checked,
+            });
+          }
+          await globalThis.syntheticGame.refreshQuota?.();
+          if (form.isConnected) message.textContent = '每日限额已保存。';
+        } else {
+          const values = controls.map(({ game, number, pause }) => [game, {
+            dailyLimit: number.valueAsNumber, paused: pause.checked,
+          }]);
+          const error = await update(family => {
+            if (!dialog.open || !form.isConnected || family.parent.pin?.salt !== salt) return '家长设置已锁定。';
+            if (values.some(([, value]) => !Number.isInteger(value.dailyLimit) ||
+              value.dailyLimit < 1 || value.dailyLimit > DAILY_LIMIT)) return '每日次数请输入 1–3。';
+            family.protection.settings = Object.fromEntries(values);
+            return null;
+          });
+          if (form.isConnected) message.textContent = error || '每日限额已保存。';
+        }
+      } catch (error) {
+        if (form.isConnected) {
+          message.textContent = error.message === 'parent_session_required' || error.status === 401 || error.status === 403
+            ? '家长会话已失效，请重新输入口令。' : saveError;
+        }
+        if (error.message === 'parent_session_required' || error.status === 401 || error.status === 403) {
+          globalThis.syntheticGame.clearParentGrant?.();
+          gate();
+          return;
+        }
+      }
       submit.disabled = false;
       showLeft();
       refresh();
     });
+    void account;
   }
 
   get('limits-open').addEventListener('click', () => {

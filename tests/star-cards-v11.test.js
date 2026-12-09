@@ -91,22 +91,20 @@ test('public offline cache lists every album module and card image at cache v15,
   assert.match(worker, /\.\.\.PUBLIC_STAR_ASSETS,\n {2}\];/);
 });
 
-test('private shell, Edge bundle and family modules do not load the album', () => {
-  assert.ok(playAssets.every(path => !/star-|constellation/.test(path)));
+test('family play shell loads constellation album through playAssets', () => {
+  assert.ok(playAssets.some(path => path === 'star-album.js'));
+  assert.ok(playAssets.some(path => path.startsWith('media/constellations/')));
   for (const module of ['family.js', 'games-common.js', 'progress.js', 'rewards.js', 'lobby-host.js', 'dino-view.js']) {
     assert.doesNotMatch(read('../dist/' + module), /from ['"]\.\/star-/, module);
   }
-  const game = read('../dist/game.js');
-  assert.doesNotMatch(game, /from ['"]\.\/star-/);
-  assert.match(game, /privateGame \? Promise\.resolve\(null\) : loadStars\(\)/);
-  assert.equal(game.match(/(?<!function )ensureStarSeed\(\)/g).length, 2);
-  assert.match(game, /seedEnsuring \?\?= resolveSeed\(\)/);
-  assert.match(game, /if \(!loaded\) return;[\s\S]*void ensureStarSeed\(\);\n\}\);/);
-  assert.match(game, /function retryOwedStars\(\) \{\n  if \(!stars \|\| !hasPendingStars\(\)\) return;\n  if \(!starSeedIsAuthoritative\) void ensureStarSeed\(\);/);
-  assert.equal(game.match(/resolveStarSeed\(/g).length, 2);
+  const playGame = read('../dist/play/game.js');
+  assert.doesNotMatch(playGame, /from ['"]\.\/star-/);
+  assert.match(playGame, /const starsLoading = loadStars\(\);/);
+  assert.doesNotMatch(playGame, /privateGame \? Promise\.resolve\(null\) : loadStars\(\)/);
+  // Logic helpers stay free of album imports; only the staged play shell and playAssets carry them.
   const privateCode = [...walk(new URL('../private/', import.meta.url)), ...walk(new URL('../supabase/', import.meta.url))]
-    // Staged Edge copies are checked by scripts/edge-artifact-check.mjs against what the function loads.
-    .filter(url => /\.(js|ts|sql|html)$/.test(url.pathname) && !url.pathname.includes('/supabase/functions/_generated/'));
+    .filter(url => /\.(js|ts|sql|html)$/.test(url.pathname) && !url.pathname.includes('/supabase/functions/_generated/')
+      && !url.pathname.endsWith('/play-assets.js'));
   assert.ok(privateCode.length > 10);
   for (const url of privateCode) {
     assert.doesNotMatch(readFileSync(url, 'utf8'), /constellation|star-album|star-view|star-cards|star-seed/i, url.pathname);

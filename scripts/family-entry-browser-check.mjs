@@ -2,17 +2,19 @@
 // Usage: node scripts/family-entry-browser-check.mjs [chromium|webkit]
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import playwright from 'playwright';
 import {
   createEntryEdge, serveEntry, SYNTHETIC_FAMILY_CODE, SYNTHETIC_NEW_PUBLIC_ID,
   SYNTHETIC_OLD_PARENT_EMAIL, SYNTHETIC_OLD_PARENT_PASSWORD,
-  SYNTHETIC_PARENT_EMAIL, SYNTHETIC_PARENT_PASSWORD,
+  SYNTHETIC_PARENT_CODE, SYNTHETIC_PARENT_EMAIL, SYNTHETIC_PARENT_PASSWORD,
 } from './family-entry-fixture.mjs';
 
 const engine = process.argv[2] ?? 'chromium';
+const require = createRequire(import.meta.url);
+const playwright = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = fileURLToPath(new URL('../', import.meta.url));
 const evidence = fileURLToPath(new URL(`../output/family-entry/${engine}/`, import.meta.url));
 const code = SYNTHETIC_FAMILY_CODE;
@@ -221,14 +223,44 @@ try {
     await second.close();
   });
 
-  await check('public root and play email form still present (original entry regression)', async () => {
+  await check('formal root is family welcome; code-only login reaches lobby with albums and parent gate', async () => {
+    resetGuard();
     const ctx = await context(390, 844);
     const page = await ctx.newPage();
     await page.goto(site + '/');
-    assert.ok(await page.locator('#choose-lobby, #score, body').count());
-    await page.goto(site + '/play/');
-    assert.equal(await page.locator('#game-login').count(), 1);
-    assert.match(await page.content(), /玩法邮箱|登录玩法账号/);
+    await welcomeReady(page);
+    assert.equal(await page.locator('#start').count(), 1);
+    assert.equal(await page.locator('#choose-lobby').count(), 0);
+    await openKeypad(page);
+    await submit(page, code);
+    await lobbyReady(page);
+    await shot(page, '根路径-家庭大厅');
+    await page.locator('#limits-open:visible').waitFor({ timeout: 5_000 });
+    await page.locator('#limits-open').click();
+    await page.waitForFunction(() => document.getElementById('limits-dialog')?.open);
+    await page.fill('#limits-content input[type="password"]', SYNTHETIC_PARENT_CODE);
+    await page.locator('#limits-content button[type="submit"]').click();
+    await page.locator('#limits-content').getByText('家长加分').waitFor({ timeout: 20_000 });
+    await shot(page, '根路径-家长设置');
+    await page.locator('#limits-dialog').evaluate(node => node.close());
+    await page.goto(site + '/play/#sudoku');
+    await page.locator('#star-album-open:visible').waitFor({ timeout: 20_000 });
+    await page.locator('#star-album-open').click();
+    await page.waitForFunction(() => document.getElementById('star-album')?.open);
+    await shot(page, '根路径-星座图鉴');
+    await page.locator('#star-album-close').click();
+    await page.goto(site + '/play/#dino');
+    await page.locator('#dino-album-open').waitFor({ timeout: 20_000 });
+    assert.ok(await page.locator('#dino-album-open').isVisible());
+    // Unauthenticated /play/ returns to unified root.
+    const empty = await context(390, 844);
+    const blank = await empty.newPage();
+    await blank.goto(site + '/play/');
+    await blank.waitForURL(url => {
+      const next = new URL(url);
+      return next.pathname === '/' || next.pathname === '/index.html';
+    }, { timeout: 20_000 });
+    await empty.close();
     await ctx.close();
   });
 

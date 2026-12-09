@@ -21,9 +21,9 @@ const saveKey = (privateGame?.savePrefix ?? '') + FAMILY_SAVE_KEY;
 const starScoreIdentityKey = `${FAMILY_SAVE_KEY}:star-score-identity`;
 const familyClock = createFamilyClock();
 void preloadLibraries();
-// The private shell, its offline manifest and the staged Edge bundle carry only playAssets.
-const starsLoading = privateGame ? Promise.resolve(null) : loadStars();
-const ledgerLoading = privateGame ? Promise.resolve(null) : import('./star-ledger.js').catch(() => null);
+// Constellation album ships with playAssets so family login recovers the same entry/draw/save path.
+const starsLoading = loadStars();
+const ledgerLoading = import('./star-ledger.js').catch(() => null);
 let stars = null;
 let starView = null;
 

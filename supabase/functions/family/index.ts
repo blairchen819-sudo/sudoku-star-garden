@@ -58,7 +58,10 @@ const clockFor = (request: Request) => {
 
 const storeOptions = { production: !local, collectionActivation: () => Deno.env.get(collectionActivationEnv) };
 Deno.serve(publicGame({
-  allowedOrigin, identity, clockFor, testClock, familyEntryKey: Deno.env.get("SUDOKU_FAMILY_ENTRY_KEY"),
+  allowedOrigin, identity, clockFor, testClock,
+  familyEntryKey: Deno.env.get("SUDOKU_FAMILY_ENTRY_KEY"),
+  // Bound only in Edge secrets for the formal root keypad — never stage into static files.
+  familyEntryRootPublicId: Deno.env.get("SUDOKU_FAMILY_ENTRY_ROOT_PUBLIC_ID") ?? "",
   logError(error: unknown) {
     const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
     console.error("Family game request failed", error instanceof Error ? error.name : undefined, code);
