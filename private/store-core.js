@@ -113,6 +113,8 @@ export function createStore(sqlSession, clock, { production = false, retentionDa
   const profileFor = flow(function* profileFor(session, profileId) {
     const profile = yield get('SELECT * FROM profiles WHERE family_id = ? AND id = ?', session.family_id, profileId);
     requireThat(profile, 'profile_not_found', 404);
+    // Digit parent tickets are issued for one play profile; they may only manage that profile.
+    if (session.digit) requireThat(profileId === session.profile_id, 'wrong_role', 403);
     return profile;
   });
 

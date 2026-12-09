@@ -857,7 +857,7 @@ function settlePendingStars() {
 function victoryMessage(round) {
   const stickers = round.unlocked.length ? ` 获得贴纸「${round.unlocked.join('」「')}」！` : '';
   const star = pendingStarMessage(round.id) ||
-    (starLedger && stars?.describeStarDraw(stars.starDrawForRound(game, round.id, starLedger?.legacyWitnesses)));
+    stars?.describeStarDraw(stars.starDrawForRound(game, round.id, starLedger?.legacyWitnesses));
   return `过关啦！获得 ${round.award} 分。${stickers}${star ? ` ${star}` : ''}`;
 }
 
@@ -928,12 +928,23 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
   const places = round.values.map((_, i) => place(i, LEVELS[game.level]));
   const at = Date.now();
   const won = awardCompletion(game, game.level, activePuzzle().solution, at);
+  let accountStarDraw = null;
   if (won) {
     const reservation = sudokuReservation(round.id);
     if (reservation) reservation.end_reason = "completed";
     if (!privateGame) {
       markPendingStar(round.id);
       return saveWithStarIntent(round, at).then(finish);
+    }
+    // Family/account play: settle into the authorized profile save (not the guest IndexedDB ledger).
+    if (stars) {
+      game.constellations = stars.withStarSeed(game.constellations,
+        stars.validStarSeed(game.constellations?.seed) ?? stars.randomStarSeed());
+      accountStarDraw = stars.settleStarDraw(game, round.id);
+    } else {
+      const pending = new Set(game.constellations?.pending ?? []);
+      pending.add(round.id);
+      game.constellations = { ...(game.constellations ?? {}), pending: [...pending] };
     }
   }
   finish(save());
@@ -955,6 +966,7 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
     render();
     if (won) renderLibrary();
     if (won && saved) starView?.refresh();
+    if (won && saved && accountStarDraw && !accountStarDraw.replayed) showOwedStar(accountStarDraw);
     if (won && round === activeRound() && round.award) say(victoryMessage(round));
     else if (won && !saved) say('这一步还没保存，请再试一次。');
     else if (conflictsFor(selected, places, round.values)) say('有重复数字，看看同一行、列或小宫。');
@@ -1543,13 +1555,36 @@ void starsLoading.then(loaded => {
   starView.setOpener(get('lobby-star-album') || get('star-album-open'));
   starView.refresh();
   stars = loaded;
-  void syncWeightedStars().then(() => {
+  if (privateGame) {
+    const owed = [...new Set([
+      ...(game.constellations?.pending ?? []),
+      ...Object.keys(game.rounds ?? {}).map(level => game.rounds[level])
+        .filter(round => round?.award && !game.constellations?.draws?.[round.id]).map(round => round.id),
+    ])];
+    if (owed.length) {
+      write(() => {
+        if (!refreshFromStorage()) return;
+        game.constellations = loaded.withStarSeed(game.constellations,
+          loaded.validStarSeed(game.constellations?.seed) ?? loaded.randomStarSeed());
+        for (const id of owed) loaded.settleStarDraw(game, id);
+        delete game.constellations.pending;
+        save({ publishStars: false });
+        starView.refresh();
+      });
+    }
     get('star-album-open').dataset.ready = '';
     const lobbyStar = get('lobby-star-album');
     if (lobbyStar) lobbyStar.disabled = false;
     if (ready && activeRound()?.award) say(victoryMessage(activeRound()));
-  });
-  void ensureStarSeed();
+  } else {
+    void syncWeightedStars().then(() => {
+      get('star-album-open').dataset.ready = '';
+      const lobbyStar = get('lobby-star-album');
+      if (lobbyStar) lobbyStar.disabled = false;
+      if (ready && activeRound()?.award) say(victoryMessage(activeRound()));
+    });
+    void ensureStarSeed();
+  }
 });
 await updateFamily(() => null, { checkpoint: false });
 dinoView.refresh();

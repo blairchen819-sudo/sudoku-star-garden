@@ -111,7 +111,7 @@ test('family play shell loads constellation album through playAssets', () => {
   }
 });
 
-test('local family save keeps the album while play-save export and import drop it', () => {
+test('local family save keeps the album; guest export drops it; online projection keeps it', () => {
   const family = readFamily(v11Save(), false);
   settle(family, 'warmup', 3);
   family.constellationsV2 = { draws: { 'round-v2': { id: null } } };
@@ -119,12 +119,13 @@ test('local family save keeps the album while play-save export and import drop i
   assert.equal(local.constellations.draws[family.rounds.warmup.id].id, STAR_CARDS[3].id);
   assert.equal(typeof local.constellations.seed, 'string');
   assert.deepEqual(readFamily(JSON.stringify(local), false).constellations, local.constellations);
-  for (const includeOnline of [false, true]) {
-    const packet = exportPlaySave(family, { includeOnline });
-    assert.doesNotMatch(packet, /constellation/);
-    assert.equal(packet.includes(local.constellations.seed), false, 'the card seed never leaves the local save');
-    assert.equal(Object.hasOwn(JSON.parse(packet).save, 'constellations'), false);
-  }
+  const guestPacket = exportPlaySave(family, { includeOnline: false });
+  assert.doesNotMatch(guestPacket, /constellation/);
+  assert.equal(guestPacket.includes(local.constellations.seed), false, 'guest transfer omits the card seed');
+  assert.equal(Object.hasOwn(JSON.parse(guestPacket).save, 'constellations'), false);
+  const online = JSON.parse(exportPlaySave(family, { includeOnline: true })).save;
+  assert.equal(online.constellations.seed, local.constellations.seed);
+  assert.equal(online.constellations.draws[family.rounds.warmup.id].id, STAR_CARDS[3].id);
   const forged = JSON.parse(exportPlaySave(family));
   forged.save.constellations = local.constellations;
   forged.save.constellationsV2 = local.constellationsV2;
@@ -134,22 +135,25 @@ test('local family save keeps the album while play-save export and import drop i
   assert.doesNotMatch(storage.get('imported'), /constellation/);
 });
 
-test('private account play-state projection never stores constellation fields', async t => {
+test('private account play-state projection keeps constellation fields for the profile ledger', async t => {
   const store = openStore(':memory:', () => at, { accountSync: true, retentionDays: null });
   t.after(() => store.close());
   await seedSynthetic(store, at, { accountSync: true });
   const parent = store.auth(store.login(roles[0]).token, 'parent');
   const { id: profile } = store.profiles(parent)[0];
   const packet = JSON.parse(exportPlaySave(readFamily(v11Save(), false)));
-  packet.save.constellations = { ...newStarAlbum(), seed: 'a'.repeat(32), counts: { [STAR_CARDS[0].id]: 1 } };
+  // Guest transfer still strips albums; online/account projection keeps them.
+  assert.equal(Object.hasOwn(packet.save, 'constellations'), false);
+  const album = { ...newStarAlbum(), seed: 'a'.repeat(32), counts: { [STAR_CARDS[0].id]: 1 },
+    draws: { 'round-family-1': { id: STAR_CARDS[0].id, first: true, count: 1 } } };
   assert.equal(store.importPlay(parent, profile, packet).revision, 1);
   const game = store.auth(store.accountSession(parent, profile).token, 'game');
   const first = store.accountRead(game);
-  assert.equal(Object.hasOwn(first.snapshot, 'constellations'), false);
-  const snapshot = { ...structuredClone(first.snapshot), constellations: packet.save.constellations };
+  const snapshot = { ...structuredClone(first.snapshot), constellations: album };
   assert.equal(store.accountWrite(game, { operation_id: 'with-album', revision: 1, snapshot }).duplicate, false);
-  assert.doesNotMatch(JSON.stringify(store.accountRead(game)), /constellation/);
-  assert.doesNotMatch(JSON.stringify(store.accountRead(game)), /a{32}/, 'the card seed stays out of account sync');
+  const saved = store.accountRead(game).snapshot;
+  assert.equal(saved.constellations.seed, 'a'.repeat(32));
+  assert.equal(saved.constellations.counts[STAR_CARDS[0].id], 1);
 });
 
 test('private event contract rejects constellation fields', () => {

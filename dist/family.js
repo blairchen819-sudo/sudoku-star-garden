@@ -99,15 +99,19 @@ const transferFormat = 'star-sudoku-play-save-v1';
 
 export function exportPlaySave(family, { includeOnline = false } = {}) {
   const { version, level, score, wins, hardWins, legacyHistoryIncomplete, lastLevels, rounds, queuedRounds,
-    completed, rewards, dino, egg, clockFloor, wallFloor, protection } = family;
+    completed, rewards, dino, egg, clockFloor, wallFloor, protection, constellations, constellationsV2 } = family;
   const play = { ...dino, observationDay: null, seenWide: dino.seenWide.filter(value => practiceSignatures.has(value)),
     run: dino.run?.variant === 'observation' ? null : dino.run,
     last: dino.last?.variant === 'observation' ? null : dino.last };
   const playEgg = { ...(egg ?? newEggState()), obsSeen: [] };
   const insectSeen = validInsectSeen(protection.insectSeen);
+  // Guest transfer/import still omits constellation albums. Account/online projection keeps the
+  // authorized profile ledger so family digests survive refresh and a new browser login.
   return JSON.stringify({ format: transferFormat, save: JSON.parse(serializeFamily({
     version, level, score, wins, hardWins, legacyHistoryIncomplete, lastLevels, rounds, queuedRounds,
     completed, rewards, dino: play, egg: playEgg, parent: { pin: null, failures: 0, retryAt: 0, attempt: null }, clockFloor, wallFloor,
+    ...(includeOnline && constellations ? { constellations } : {}),
+    ...(includeOnline && constellationsV2 ? { constellationsV2 } : {}),
     protection: {
       settings: protection.settings,
       ...(protection.insectTrained ? { insectTrained: true } : {}),

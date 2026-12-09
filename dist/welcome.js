@@ -1,6 +1,26 @@
 import config from './family-config.js';
 import { clearProfileQueues, localGrantClosed } from './client.js';
 import { grantKey } from './game-link.js';
+import { showGuestArchive } from './guest-archive.js';
+
+// Old public Sites cached the garden shell at root. Drop that worker/cache so an
+// online revisit always shows the unified digit login; guest localStorage stays.
+async function releaseStaleRootCache() {
+  try {
+    if (navigator.serviceWorker) {
+      for (const reg of await navigator.serviceWorker.getRegistrations()) {
+        const script = reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
+        if (script.includes('games-common.js')) await reg.unregister();
+      }
+    }
+    if (globalThis.caches?.keys) {
+      for (const name of await caches.keys()) {
+        if (name.startsWith('star-garden-offline-')) await caches.delete(name);
+      }
+    }
+  } catch { /* Keep showing the network welcome even if cache cleanup fails. */ }
+}
+void releaseStaleRootCache().then(() => showGuestArchive());
 
 const CODE_LENGTH = 6;
 const get = id => document.getElementById(id);

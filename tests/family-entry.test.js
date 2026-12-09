@@ -12,7 +12,9 @@ import {
   SYNTHETIC_ENTRY_KEY, SYNTHETIC_FAMILY_CODE, SYNTHETIC_NEW_PUBLIC_ID,
   SYNTHETIC_DUAL_JWT, SYNTHETIC_OLD_PARENT_JWT, SYNTHETIC_PARENT_CODE, SYNTHETIC_PARENT_JWT,
 } from '../scripts/family-entry-fixture.mjs';
-import { newParentCode, PARENT_GRANT_HEADER, weakParentCode } from '../private/family-parent-code.js';
+import {
+  newParentCode, PARENT_GRANT_HEADER, PARENT_TICKET_TTL_MS, weakParentCode,
+} from '../private/family-parent-code.js';
 
 const origin = 'https://family-site.test';
 const base = 'https://api.test/functions/v1/family';
@@ -368,4 +370,96 @@ test('admin-initial weak parent PIN still issues tickets with role isolation', a
     headers: { origin, 'Content-Type': 'application/json', 'X-Sudoku-Game-Grant': grant.token },
     body: JSON.stringify({ credit_id: 'credit-admin-denied', points: 3 }),
   }))).status, 403);
+});
+
+test('digit parent ticket binds to issued profile; peer/cross-family/expiry/out-of-scope rejected', async () => {
+  const fixture = await createEntryEdge({ now: noon, allowedOrigin: origin });
+  const familyId = fixture.parentAuth.family_id;
+  const peerId = 'synthetic-new-peer';
+  fixture.sql.run('INSERT INTO profiles (id, family_id) VALUES (?, ?)', peerId, familyId);
+  const otherId = fixture.oldProfile.id;
+  const handler = fixture.handler;
+  const enter = await handler(new Request(base + '/family/entry', {
+    method: 'POST', headers: json, body: JSON.stringify({ public_id: SYNTHETIC_NEW_PUBLIC_ID, code: SYNTHETIC_FAMILY_CODE }),
+  }));
+  assert.equal(enter.status, 200);
+  const grant = await enter.json();
+  const gate = code => handler(new Request(base + '/family/parent-gate', {
+    method: 'POST',
+    headers: { origin, 'Content-Type': 'application/json', 'X-Sudoku-Game-Grant': grant.token },
+    body: JSON.stringify({ code }),
+  }));
+  assert.equal((await gate('000000')).status, 401);
+  const opened = await gate(SYNTHETIC_PARENT_CODE);
+  assert.equal(opened.status, 200);
+  const ticket = await opened.json();
+  assert.equal(ticket.profile, fixture.newProfile.id);
+  const headers = { origin, 'Content-Type': 'application/json', [PARENT_GRANT_HEADER]: ticket.token };
+  assert.equal((await handler(new Request(base + `/profiles/${fixture.newProfile.id}/play-credit`, {
+    method: 'POST', headers, body: JSON.stringify({ credit_id: 'credit-bound-ok', points: 2 }),
+  }))).status, 200);
+  assert.equal((await handler(new Request(base + `/profiles/${peerId}/play-credit`, {
+    method: 'POST', headers, body: JSON.stringify({ credit_id: 'credit-peer-denied', points: 2 }),
+  }))).status, 403);
+  assert.equal((await handler(new Request(base + `/profiles/${otherId}/play-credit`, {
+    method: 'POST', headers, body: JSON.stringify({ credit_id: 'credit-cross-denied', points: 2 }),
+  }))).status, 404);
+  assert.equal((await handler(new Request(base + `/profiles/${fixture.newProfile.id}/events`, {
+    method: 'GET', headers: { origin, [PARENT_GRANT_HEADER]: ticket.token },
+  }))).status, 403);
+  assert.equal((await handler(new Request(base + `/profiles/${fixture.newProfile.id}`, {
+    method: 'DELETE', headers: { origin, [PARENT_GRANT_HEADER]: ticket.token },
+  }))).status, 403);
+  fixture.clock.now = noon + PARENT_TICKET_TTL_MS + 1;
+  assert.equal((await handler(new Request(base + `/profiles/${fixture.newProfile.id}/play-credit`, {
+    method: 'POST', headers, body: JSON.stringify({ credit_id: 'credit-expired', points: 2 }),
+  }))).status, 403);
+});
+
+test('parent-gate wrong codes lock separately from entry; locked replies skip password work', async () => {
+  const fixture = await createEntryEdge({ now: noon, allowedOrigin: origin });
+  const handler = fixture.handler;
+  const enter = await handler(new Request(base + '/family/entry', {
+    method: 'POST', headers: json, body: JSON.stringify({ public_id: SYNTHETIC_NEW_PUBLIC_ID, code: SYNTHETIC_FAMILY_CODE }),
+  }));
+  assert.equal(enter.status, 200);
+  const grant = await enter.json();
+  const gate = code => handler(new Request(base + '/family/parent-gate', {
+    method: 'POST',
+    headers: { origin, 'Content-Type': 'application/json', 'X-Sudoku-Game-Grant': grant.token },
+    body: JSON.stringify({ code }),
+  }));
+  const parentGuard = () => fixture.sql.get(
+    'SELECT failures, window_failures, locked_until FROM family_parent_codes WHERE family_id = ?',
+    fixture.parentAuth.family_id);
+  const entryGuard = () => fixture.sql.get(
+    'SELECT failures, locked_until FROM family_code_entries WHERE public_id = ?', SYNTHETIC_NEW_PUBLIC_ID);
+
+  for (let index = 1; index < ENTRY_FREE_FAILURES; index++) {
+    const response = await gate('000000');
+    assert.equal(response.status, 401);
+    assert.equal((await response.json()).error, 'parent_incorrect');
+  }
+  const locking = await gate('000000');
+  assert.equal(locking.status, 401);
+  const lockingBody = await locking.json();
+  assert.equal(lockingBody.error, 'parent_incorrect');
+  assert.ok(lockingBody.retry_after_s >= 1);
+  assert.equal(parentGuard().failures, ENTRY_FREE_FAILURES);
+  assert.ok(parentGuard().locked_until);
+  assert.equal(entryGuard().failures, 0);
+  assert.equal(entryGuard().locked_until, null);
+
+  const locked = await gate(SYNTHETIC_PARENT_CODE);
+  assert.equal(locked.status, 429);
+  const lockedBody = await locked.json();
+  assert.equal(lockedBody.error, 'parent_locked');
+  assert.ok(lockedBody.retry_after_s >= 1);
+  assert.equal(parentGuard().failures, ENTRY_FREE_FAILURES, 'locked parent-gate does not re-hash or count');
+
+  fixture.clock.now = noon + 30_000 + 1;
+  const reopened = await gate(SYNTHETIC_PARENT_CODE);
+  assert.equal(reopened.status, 200);
+  assert.equal(parentGuard().failures, 0);
+  assert.equal(parentGuard().locked_until, null);
 });
