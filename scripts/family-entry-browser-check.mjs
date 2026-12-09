@@ -235,6 +235,19 @@ try {
     await submit(page, code);
     await lobbyReady(page);
     await shot(page, '根路径-家庭大厅');
+    await page.locator('#lobby-star-album').waitFor({ timeout: 20_000 });
+    await page.locator('#lobby-dino-album').waitFor({ timeout: 5_000 });
+    assert.ok(await page.locator('#lobby-star-album').isVisible());
+    assert.ok(await page.locator('#lobby-dino-album').isVisible());
+    await page.waitForFunction(() => !document.getElementById('lobby-star-album')?.disabled, null, { timeout: 20_000 });
+    await page.locator('#lobby-star-album').click();
+    await page.waitForFunction(() => document.getElementById('star-album')?.open, null, { timeout: 20_000 });
+    await shot(page, '大厅-星座图鉴');
+    await page.locator('#star-album-close').click();
+    await page.locator('#lobby-dino-album').click();
+    await page.waitForFunction(() => document.getElementById('dino-album')?.open, null, { timeout: 20_000 });
+    await shot(page, '大厅-恐龙图鉴');
+    await page.locator('#dino-album-close').click();
     await page.locator('#limits-open:visible').waitFor({ timeout: 5_000 });
     await page.locator('#limits-open').click();
     await page.waitForFunction(() => document.getElementById('limits-dialog')?.open);
@@ -243,15 +256,6 @@ try {
     await page.locator('#limits-content').getByText('家长加分').waitFor({ timeout: 20_000 });
     await shot(page, '根路径-家长设置');
     await page.locator('#limits-dialog').evaluate(node => node.close());
-    await page.goto(site + '/play/#sudoku');
-    await page.locator('#star-album-open:visible').waitFor({ timeout: 20_000 });
-    await page.locator('#star-album-open').click();
-    await page.waitForFunction(() => document.getElementById('star-album')?.open);
-    await shot(page, '根路径-星座图鉴');
-    await page.locator('#star-album-close').click();
-    await page.goto(site + '/play/#dino');
-    await page.locator('#dino-album-open').waitFor({ timeout: 20_000 });
-    assert.ok(await page.locator('#dino-album-open').isVisible());
     // Unauthenticated /play/ returns to unified root.
     const empty = await context(390, 844);
     const blank = await empty.newPage();

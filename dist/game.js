@@ -1523,6 +1523,11 @@ lobbyView = setupLobby({
   privateGame,
   syncLegacy: dinoView.refresh,
   syncSudoku: syncSudokuAccess,
+  openStarAlbum: () => {
+    if (starView) starView.openAlbum();
+    else get('star-album-open')?.click();
+  },
+  openDinoAlbum: () => dinoView.openAlbum(),
 });
 // The board never waits for the album. Load the public ledger independently.
 if (!privateGame) void syncWeightedStars();
@@ -1535,11 +1540,13 @@ void starsLoading.then(loaded => {
       if (open) rewardView.dismiss();
     },
   });
-  starView.setOpener(get('star-album-open'));
+  starView.setOpener(get('lobby-star-album') || get('star-album-open'));
   starView.refresh();
   stars = loaded;
   void syncWeightedStars().then(() => {
     get('star-album-open').dataset.ready = '';
+    const lobbyStar = get('lobby-star-album');
+    if (lobbyStar) lobbyStar.disabled = false;
     if (ready && activeRound()?.award) say(victoryMessage(activeRound()));
   });
   void ensureStarSeed();

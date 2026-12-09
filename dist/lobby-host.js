@@ -113,7 +113,8 @@ function finishedInsectToday(family, at) {
   return { passed, note: row.plan?.note ?? null };
 }
 
-export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendSudoku, syncLegacy, syncSudoku, privateGame }) {
+export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendSudoku, syncLegacy, syncSudoku, privateGame,
+  openStarAlbum, openDinoAlbum }) {
   const form = get('new-game-options');
   const notice = get('new-game-notice');
   const newQuota = get('new-game-quota');
@@ -276,9 +277,28 @@ export function setupLobby({ getFamily, update, now, dismiss, exitDino, suspendS
     get('new-game').dataset.game = Object.hasOwn(newGames, route) ? route : '';
     form.hidden = route === 'insect-light' || route === 'number-detective';
     get('choose-lobby').hidden = route === 'lobby';
-    for (const id of ['sudoku-total', 'collection', 'star-album-open', 'library']) get(id).hidden = route !== 'sudoku';
+    for (const id of ['sudoku-total', 'collection', 'library']) get(id).hidden = route !== 'sudoku';
+    // Keep the header star control on lobby and sudoku; lobby also has dedicated album buttons.
+    get('star-album-open').hidden = route !== 'sudoku' && route !== 'lobby';
     if (Object.hasOwn(newGames, route)) get('new-game-title').textContent = GAME_NAMES[route];
     refresh();
+  }
+
+  const lobbyStar = get('lobby-star-album');
+  const lobbyDino = get('lobby-dino-album');
+  if (lobbyStar) {
+    // Enabled once constellation modules mark #star-album-open ready (or immediately if already ready).
+    lobbyStar.disabled = !get('star-album-open')?.hasAttribute('data-ready');
+    lobbyStar.addEventListener('click', () => {
+      if (typeof openStarAlbum === 'function') openStarAlbum();
+      else get('star-album-open')?.click();
+    });
+  }
+  if (lobbyDino) {
+    lobbyDino.addEventListener('click', () => {
+      if (typeof openDinoAlbum === 'function') openDinoAlbum();
+      else get('dino-album-open')?.click();
+    });
   }
 
   get('choose-lobby').addEventListener('click', () => { location.hash = 'lobby'; });

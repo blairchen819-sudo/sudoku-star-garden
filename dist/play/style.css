@@ -537,6 +537,25 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   gap: 12px;
 }
+.lobby-albums {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 12px;
+  margin: 16px 0 8px;
+}
+.lobby-albums button {
+  min-height: 52px;
+  border: 1px solid #ded1eb;
+  border-radius: 18px;
+  background: #fff;
+  color: #483167;
+  font: inherit;
+  font-weight: 600;
+  padding: 14px 18px;
+  cursor: pointer;
+}
+.lobby-albums button:hover, .lobby-albums button:focus-visible { background: #f6efff; }
+.lobby-albums button:disabled { opacity: .55; cursor: wait; }
 #lobby, #new-game { max-width: 920px; margin-inline: auto; padding: 0 16px 24px; }
 .lobby-games a, .lobby-panel {
   border: 1px solid #ded1eb;
