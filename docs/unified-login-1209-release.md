@@ -1,8 +1,8 @@
 # 发布与回退｜W2-261209-0CDF99D8
 
-候选基线相对在服：Sites v27 静态 `8d3795b` / Edge v18 源 `5593396`。
+在服：Sites **v28** 部署 `appgdep_6b18ba6408388191920015013e0a8eec`，候选 `8d500f1d02f50c964295c8d3b77f4111be2c846f`，正式站 https://sudoku-star-garden.mirroredpumpkin8.chatgpt.site ，受众 public。Edge 生产回读 v20（部署回执）。
 
-工程候选：以本分支 HEAD 为准（统一公开入口边界 + 单家庭管理员初始家长口令；承接大厅图鉴补证 5923708546a6f5d1739eff70bbf01fa0a3627449）。
+相对旧基线：Sites v27 静态 `8d3795b` / Edge v18 源 `5593396`。
 
 ## 候选范围
 
@@ -10,13 +10,12 @@
 - Edge：`private/family-entry.js`（根 `{code}`）、`private/family-parent-code.js`（`--admin-initial` / `allowWeak`）、`private/public-game.js`、`supabase/functions/family/index.ts`
 - 库：`supabase/migrations/20261209090000_family_parent_code.sql`
 
-## 发布顺序（Peter 授权后）
+## 已执行发布（Peter）
 
-1. 应用迁移 `20261209090000_family_parent_code.sql`
-2. Edge：`SUDOKU_FAMILY_ENTRY_KEY`（既有）+ `SUDOKU_FAMILY_ENTRY_ROOT_PUBLIC_ID=<public_id>`；部署本候选 Edge 源
-3. 注入正式家庭口令与家长口令（`family-entry-code.mjs` / `family-parent-code.mjs`；单家庭用户指定初始口令用 `--admin-initial` + `SUDOKU_PARENT_CODE_ADMIN_FAMILY_ID`）；**勿写入台账**
-4. Sites：归档本候选 `dist/`，保留当前访问权限
-5. 抽检：匿名打开 `/` `/play/` `/garden/` `/parent/` `/family/` → 统一家庭登录；口令进大厅 → 图鉴与家长数字口令；旧 `/join/?e=` 与无关家庭仍隔离
+1. 应用家长口令迁移与正式家庭绑定
+2. Edge 根入口密钥与家长配置
+3. Sites 归档同版 `dist/` 并部署 v28（`archive_hash` 见票目录 `20261209-v28部署回执.json`）
+4. 生产双浏览器验收通过（票目录 `20261209-v28生产双浏览器验收.json`）；独立复核中
 
 ## 回退
 
@@ -24,11 +23,12 @@
 2. Edge → `5593396b3fa0b6bd441ab4501bcddd7ec196c6a2`
 3. 新表可保留；清空 `SUDOKU_FAMILY_ENTRY_ROOT_PUBLIC_ID` 即关闭根 `{code}`；`--disable` 关闭家长数字口令
 
-## 工程验证（本候选）
+## 工程验证（交付候选）
 
 | 检查 | 结果 |
 | --- | --- |
-| `npm test` | 见终态（以 HEAD 实测为准） |
-| `family-entry-browser-check.mjs chromium` | 见终态 |
-| `family-entry-browser-check.mjs webkit` | 见终态 |
-| 独立评审 | 见终态 |
+| `npm test` | 258 pass / 8 skip |
+| `family-entry-browser-check.mjs chromium` | 9/9 |
+| `family-entry-browser-check.mjs webkit` | 9/9 |
+| 独立评审 | PASS（补证复检） |
+| 同版无头证据（已迁出工作树） | `outputs/STAR-SUDOKU-UNIFIED-LOGIN-1209/evidence-8d500f1-family-entry/` |
