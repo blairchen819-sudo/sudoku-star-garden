@@ -18,8 +18,11 @@ const iso = ms => new Date(ms).toISOString();
 export const validParentGrant = token => typeof token === 'string' && grantPattern.test(token);
 export { validFamilyCode as validParentCode, weakFamilyCode as weakParentCode };
 
-export function newParentCode(code, key) {
-  requireThat(validFamilyCode(code) && validEntryKey(key) && !weakFamilyCode(code), 'invalid_input');
+// Default rejects guessable codes. Restricted admin-initial for one family may pass
+// { allowWeak: true } so Peter can set a household-chosen six-digit PIN once.
+export function newParentCode(code, key, options = {}) {
+  const allowWeak = options?.allowWeak === true;
+  requireThat(validFamilyCode(code) && validEntryKey(key) && (allowWeak || !weakFamilyCode(code)), 'invalid_input');
   const salt = randomBytes(16).toString('hex');
   return { salt, code_hash: familyCodeHash(code, salt, key) };
 }

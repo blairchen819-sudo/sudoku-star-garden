@@ -55,6 +55,9 @@ export const entrySchema = `
   CREATE TABLE game_accounts (user_id TEXT PRIMARY KEY, profile_id TEXT, enabled INTEGER NOT NULL DEFAULT 0);
 `;
 export const SYNTHETIC_PARENT_CODE = '519274';
+// Weak six-digit PIN used only via admin-initial path (simulates household-chosen initial).
+export const SYNTHETIC_ADMIN_PARENT_CODE = '123456';
+export const SYNTHETIC_ADMIN_FAMILY_ID = 'synthetic-admin-family';
 
 // Optional richer NEW-family save for live preview (not used by unit tests).
 export function householdSave(at) {
@@ -249,8 +252,8 @@ export function setFamilyCode(sql, profileId, code, key = SYNTHETIC_ENTRY_KEY) {
   return publicId;
 }
 
-export function setParentCode(sql, familyId, code, key = SYNTHETIC_ENTRY_KEY) {
-  const { salt, code_hash: hash } = newParentCode(code, key);
+export function setParentCode(sql, familyId, code, key = SYNTHETIC_ENTRY_KEY, options = {}) {
+  const { salt, code_hash: hash } = newParentCode(code, key, options);
   sql.run(`INSERT INTO family_parent_codes (family_id, salt, code_hash) VALUES (?, ?, ?)
     ON CONFLICT (family_id) DO UPDATE SET salt = excluded.salt, code_hash = excluded.code_hash,
       enabled = 1, generation = family_parent_codes.generation + 1, failures = 0, window_start = NULL,

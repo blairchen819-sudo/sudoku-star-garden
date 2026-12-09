@@ -1,4 +1,4 @@
-// Headless acceptance for independent /join/ entry (W2-261207-0EA41762).
+// Headless acceptance for independent /join/ entry (W2-261207-0EA41762 / W2-261209-0CDF99D8).
 // Usage: node scripts/family-entry-browser-check.mjs [chromium|webkit]
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -8,8 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createEntryEdge, serveEntry, SYNTHETIC_FAMILY_CODE, SYNTHETIC_NEW_PUBLIC_ID,
-  SYNTHETIC_OLD_PARENT_EMAIL, SYNTHETIC_OLD_PARENT_PASSWORD,
-  SYNTHETIC_PARENT_CODE, SYNTHETIC_PARENT_EMAIL, SYNTHETIC_PARENT_PASSWORD,
+  SYNTHETIC_PARENT_CODE,
 } from './family-entry-fixture.mjs';
 
 const engine = process.argv[2] ?? 'chromium';
@@ -48,13 +47,12 @@ async function lobbyReady(page) {
   await page.waitForFunction(() => /家庭档案已同步|游戏会话|已同步/.test(document.getElementById('private-status')?.textContent ?? ''),
     null, { timeout: 20_000 });
 }
-async function parentLogin(page, email, password) {
-  await page.goto(`${site}/parent/`);
-  await page.locator('#login').waitFor({ timeout: 20_000 });
-  await page.fill('#login [name="username"]', email);
-  await page.fill('#login [name="password"]', password);
-  await page.locator('#login button').click();
-  await page.locator('#parent:not([hidden])').waitFor({ timeout: 20_000 });
+async function expectUnifiedLogin(page) {
+  await page.waitForURL(url => {
+    const next = new URL(url);
+    return next.pathname === '/' || next.pathname === '/index.html';
+  }, { timeout: 20_000 });
+  await welcomeReady(page);
 }
 async function check(name, work) {
   await work();
@@ -78,15 +76,18 @@ try {
   const joinUrl = `${site}/join/?e=${publicId}`;
   browser = await playwright[engine].launch({ headless: true });
 
-  await check('formal stage omits family id from public config and shared parent chrome', async () => {
+  await check('formal stage omits family id and email login chrome on public paths', async () => {
     const config = await readFile(join(staged, 'family-config.js'), 'utf8');
     assert.doesNotMatch(config, /familyEntryPublicId/);
     assert.doesNotMatch(config, new RegExp(publicId));
-    for (const page of ['parent/index.html', 'family/index.html']) {
+    for (const page of ['parent/index.html', 'family/index.html', 'garden/index.html']) {
       const html = await readFile(join(staged, page), 'utf8');
+      assert.match(html, /public-route-redirect\.js/);
+      assert.doesNotMatch(html, /type="email"|家长邮箱|玩法邮箱/);
       assert.doesNotMatch(html, /\/join\//);
-      assert.doesNotMatch(html, /新家庭入口|数字入口/);
     }
+    const play = await readFile(join(staged, 'play/index.html'), 'utf8');
+    assert.doesNotMatch(play, /type="email"|玩法邮箱|家长邮箱/);
     const welcome = await readFile(join(staged, 'welcome.js'), 'utf8');
     assert.doesNotMatch(welcome, /config\.familyEntryPublicId/);
   });
@@ -107,7 +108,7 @@ try {
     }
   });
 
-  await check('bare /join/ stays closed; NEW ?e= opens play; OLD email login still works', async () => {
+  await check('bare /join/ stays closed; NEW ?e= opens play; OLD email API login still works', async () => {
     resetGuard();
     const ctx = await context(390, 844);
     const page = await ctx.newPage();
@@ -133,24 +134,28 @@ try {
     await ctx.close();
   });
 
-  await check('OLD parent UI has no join/unlock; NEW parent sees only own /join/?e=', async () => {
-    const oldCtx = await context(390, 844);
-    const oldPage = await oldCtx.newPage();
-    await parentLogin(oldPage, SYNTHETIC_OLD_PARENT_EMAIL, SYNTHETIC_OLD_PARENT_PASSWORD);
-    await shot(oldPage, '旧家长-无他户入口');
-    assert.equal(await oldPage.locator('text=清除家庭入口试错锁定').count(), 0);
-    assert.equal(await oldPage.locator('a[href*="/join/"]').count(), 0);
-    await oldCtx.close();
-
-    const newCtx = await context(390, 844);
-    const newPage = await newCtx.newPage();
-    await parentLogin(newPage, SYNTHETIC_PARENT_EMAIL, SYNTHETIC_PARENT_PASSWORD);
-    await newPage.locator('text=清除家庭入口试错锁定').waitFor({ timeout: 20_000 });
-    const href = await newPage.locator('a[href*="/join/"]').getAttribute('href');
-    assert.equal(href, `/join/?e=${publicId}`);
-    assert.equal(await newPage.locator('a[href="/join/"]').count(), 0);
-    await shot(newPage, '新家长-本户入口');
-    await newCtx.close();
+  await check('legacy /garden/ /parent/ /family/ bounce to unified login; session resumes /play/', async () => {
+    resetGuard();
+    for (const path of ['/garden/', '/parent/', '/family/']) {
+      const ctx = await context(390, 844);
+      const page = await ctx.newPage();
+      await page.goto(site + path);
+      await expectUnifiedLogin(page);
+      assert.equal(await page.locator('input[type="email"]').count(), 0);
+      await shot(page, `直达-${path.replace(/\W+/g, '') || 'root'}`);
+      await ctx.close();
+    }
+    const logged = await context(390, 844);
+    const page = await logged.newPage();
+    await page.goto(site + '/');
+    await welcomeReady(page);
+    await openKeypad(page);
+    await submit(page, code);
+    await lobbyReady(page);
+    await page.goto(site + '/garden/');
+    await page.waitForURL(url => new URL(url).pathname === '/play/', { timeout: 20_000 });
+    await lobbyReady(page);
+    await logged.close();
   });
 
   await check('wrong public_id cannot open NEW; lock before password work; parent unlock', async () => {
@@ -223,8 +228,17 @@ try {
     await second.close();
   });
 
-  await check('formal root is family welcome; code-only login reaches lobby with albums and parent gate', async () => {
+  await check('formal root is family welcome; /play/ first screen has no email; albums and parent gate', async () => {
     resetGuard();
+    const empty = await context(390, 844);
+    const blank = await empty.newPage();
+    await blank.goto(site + '/play/');
+    await expectUnifiedLogin(blank);
+    assert.equal(await blank.locator('input[type="email"]').count(), 0);
+    assert.equal(await blank.locator('text=玩法邮箱').count(), 0);
+    await shot(blank, '无会话-play回根');
+    await empty.close();
+
     const ctx = await context(390, 844);
     const page = await ctx.newPage();
     await page.goto(site + '/');
@@ -256,15 +270,6 @@ try {
     await page.locator('#limits-content').getByText('家长加分').waitFor({ timeout: 20_000 });
     await shot(page, '根路径-家长设置');
     await page.locator('#limits-dialog').evaluate(node => node.close());
-    // Unauthenticated /play/ returns to unified root.
-    const empty = await context(390, 844);
-    const blank = await empty.newPage();
-    await blank.goto(site + '/play/');
-    await blank.waitForURL(url => {
-      const next = new URL(url);
-      return next.pathname === '/' || next.pathname === '/index.html';
-    }, { timeout: 20_000 });
-    await empty.close();
     await ctx.close();
   });
 

@@ -46,12 +46,8 @@ if (args[0] === '--site') {
   for (const file of playAssets) {
     try {
       const raw = await readDist(file);
-      accountAssets.push([
-        '/play/' + file,
-        file === 'reward-view.js'
-          ? raw.replace("location.assign('/');", "location.assign('/parent/');")
-          : stageAccountPlay(file, raw),
-      ]);
+      // Keep reward-view returning to formal root (unified family login), not /parent/.
+      accountAssets.push(['/play/' + file, stageAccountPlay(file, raw)]);
     } catch (error) {
       if (!(args[2] && error.code === 'ENOENT' && file.startsWith('media/'))) throw error;
     }
@@ -64,27 +60,12 @@ if (args[0] === '--site') {
   const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; style-src \'self\'; img-src \'self\' data:; media-src \'self\'; worker-src \'self\'; connect-src ' +
     api.origin + '; base-uri \'none\'; form-action \'none\'; object-src \'none\'">';
   const welcomePolicy = policy.replace(' worker-src \'self\';', '');
-  // Formal root is the family digit welcome. Legacy offline garden stays under /garden/.
+  const bouncePolicy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; base-uri \'none\'; form-action \'none\'; object-src \'none\'">';
+  // Formal root is the family digit welcome. Legacy /garden/ /parent/ /family/ bounce there.
   const welcomeHtml = (await readDist('index.html')).replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, welcomePolicy);
   await writeFile(new URL('index.html', site), welcomeHtml);
-  const gardenShell = await readDist('garden/index.html');
-  const playHtml = gardenShell.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy)
-    .replace('src="/game.js"', 'src="/family-play.js"')
-    .replace('<body>', `<body><p><a href="/">家庭登录</a> · <a href="/parent/">家长私库</a> · <button id="change-game-account" hidden>切换玩法账号</button>
-    <a id="paired-entry" href="/play/" hidden></a> · <span id="private-status" role="status">正在检查游戏会话。</span></p>
-    <form id="game-login" method="post" hidden>
-      <label>玩法邮箱 <input type="email" name="username" autocomplete="username" required></label>
-      <label>密码 <input type="password" name="password" autocomplete="current-password" required></label>
-      <button disabled>登录玩法账号</button>
-    </form><div id="private-shell" hidden inert>`)
-    .replace('</body>', '</div></body>');
-  const parentHtml = (await read('private/portal.html'))
-    .replace('<title>', policy + '\n<meta name="referrer" content="no-referrer">\n<title>')
-    .replace(/  <p>家长同意后可配对[^\n]+\n  <a href="\/play\/">[^\n]+\n/, '')
-    .replace('<h1>家长私库</h1>', '<h1>家长私库</h1>\n<p><a href="/">家庭登录</a> · <a href="/play/">家庭玩法账号</a></p>')
-    .replace('家长账号 <input', '家长邮箱 <input type="email"')
-    .replace('<button>登录</button>', '<button disabled>登录</button>')
-    .replace('src="/portal.js"', 'src="/parent-entry.js"');
+  const playHtml = (await readDist('play/index.html')).replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy);
+  const bounceHtml = (await readDist('garden/index.html')).replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, bouncePolicy);
   // Public config carries only API origin/key. Root public_id and codes stay in Edge secrets.
   const familyConfig = { url, key };
   const joinHtml = (await readDist('join/index.html'))
@@ -94,24 +75,20 @@ if (args[0] === '--site') {
     ['/join/', joinHtml],
     ['/family-config.js', 'export default ' + JSON.stringify(familyConfig) + ';\n'],
     ['/family-play.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./public-game-login.js');\n"],
+    ['/public-route-redirect.js', await readDist('public-route-redirect.js')],
     ...await Promise.all(['client', 'events', 'game-link', 'account-sync', 'sudoku-observation', 'public-game-login']
       .map(async name => ['/' + name + '.js', await read('private/' + name + '.js')])),
     ['/play/account-evidence.js', await read('private/account-evidence.js')],
     ...accountAssets,
   ]);
-  const parentFiles = new Map([
-    ['parent/index.html', parentHtml],
-    ['family/index.html', parentHtml],
-    ['family-parent.js', "import './parent-entry.js';\n"],
-    ['parent-entry.js', "import config from './family-config.js';\nimport { configurePrivateApi } from './client.js';\nconfigurePrivateApi(config);\nawait import('./portal.js');\n"],
-    ['portal.js', await read('private/portal.js')],
-  ]);
   await Promise.all(['parent/', 'family/', 'join/', 'garden/'].map(path => mkdir(new URL(path, site), { recursive: true })));
-  for (const [path, raw] of parentFiles) await writeFile(new URL(path, site), raw);
+  for (const path of ['parent/index.html', 'family/index.html', 'garden/index.html']) {
+    await writeFile(new URL(path, site), bounceHtml);
+  }
   await writeFile(new URL('welcome.js', site), await readDist('welcome.js'));
   await writeFile(new URL('welcome.css', site), await readDist('welcome.css'));
   await writeFile(new URL('guest-archive.js', site), await readDist('guest-archive.js'));
-  await writeFile(new URL('garden/index.html', site), gardenShell.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, policy));
+  await writeFile(new URL('public-route-redirect.js', site), await readDist('public-route-redirect.js'));
   await cp(new URL('media/', dist), new URL('media/', play), { recursive: true });
   const hash = createHash('sha256');
   for (const [path, raw] of files) {

@@ -11,13 +11,9 @@
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="/family-play.js"></script>
 </head>
-<body><p><a href="/">公开游戏</a> · <a href="/parent/">家长私库</a> · <button id="change-game-account" hidden>切换玩法账号</button>
+<body><p><a href="/">家庭登录</a> · <button id="change-game-account" hidden>切换玩法账号</button>
     <a id="paired-entry" href="/play/" hidden></a> · <span id="private-status" role="status">正在检查游戏会话。</span></p>
-    <form id="game-login" method="post" hidden>
-      <label>玩法邮箱 <input type="email" name="username" autocomplete="username" required></label>
-      <label>密码 <input type="password" name="password" autocomplete="current-password" required></label>
-      <button disabled>登录玩法账号</button>
-    </form><div id="private-shell" hidden inert>
+    <div id="private-shell" hidden inert>
   <header class="masthead">
     <nav class="game-choice" aria-label="选择游戏">
       <button id="choose-lobby" type="button">游戏大厅</button>

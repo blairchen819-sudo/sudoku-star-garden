@@ -8,10 +8,11 @@ import {
 } from '../private/family-entry.js';
 import { publicGame } from '../private/public-game.js';
 import {
-  createEntryEdge, setFamilyCode, SYNTHETIC_ENTRY_KEY, SYNTHETIC_FAMILY_CODE, SYNTHETIC_NEW_PUBLIC_ID,
+  createEntryEdge, setFamilyCode, setParentCode, SYNTHETIC_ADMIN_FAMILY_ID, SYNTHETIC_ADMIN_PARENT_CODE,
+  SYNTHETIC_ENTRY_KEY, SYNTHETIC_FAMILY_CODE, SYNTHETIC_NEW_PUBLIC_ID,
   SYNTHETIC_DUAL_JWT, SYNTHETIC_OLD_PARENT_JWT, SYNTHETIC_PARENT_CODE, SYNTHETIC_PARENT_JWT,
 } from '../scripts/family-entry-fixture.mjs';
-import { PARENT_GRANT_HEADER } from '../private/family-parent-code.js';
+import { newParentCode, PARENT_GRANT_HEADER, weakParentCode } from '../private/family-parent-code.js';
 
 const origin = 'https://family-site.test';
 const base = 'https://api.test/functions/v1/family';
@@ -312,4 +313,59 @@ test('lobby parent digit gate issues a ticket; play grants cannot write parent o
   }));
   assert.equal(playWrite.status, 403);
   assert.doesNotMatch(JSON.stringify(ticket), new RegExp(SYNTHETIC_PARENT_CODE));
+});
+
+test('admin-initial parent code allows one household-chosen weak PIN; default path still rejects', () => {
+  assert.ok(weakParentCode(SYNTHETIC_ADMIN_PARENT_CODE));
+  assert.throws(() => newParentCode(SYNTHETIC_ADMIN_PARENT_CODE, SYNTHETIC_ENTRY_KEY), /invalid_input/);
+  const stored = newParentCode(SYNTHETIC_ADMIN_PARENT_CODE, SYNTHETIC_ENTRY_KEY, { allowWeak: true });
+  assert.match(stored.salt, /^[a-f0-9]{32}$/);
+  assert.match(stored.code_hash, /^[a-f0-9]{128}$/);
+
+  const script = new URL('../scripts/family-parent-code.mjs', import.meta.url).pathname;
+  const run = (input, env, ...args) => spawnSync(process.execPath, [script, ...args], {
+    input, encoding: 'utf8', env: { ...process.env, SUDOKU_FAMILY_ENTRY_KEY: SYNTHETIC_ENTRY_KEY, ...env },
+  });
+  assert.equal(run(`${SYNTHETIC_ADMIN_PARENT_CODE}\n${SYNTHETIC_ADMIN_PARENT_CODE}\n`, {},
+    '--family', SYNTHETIC_ADMIN_FAMILY_ID, '--stdin').status, 1);
+  const denied = run(`${SYNTHETIC_ADMIN_PARENT_CODE}\n${SYNTHETIC_ADMIN_PARENT_CODE}\n`,
+    { SUDOKU_PARENT_CODE_ADMIN_FAMILY_ID: 'other-family' },
+    '--admin-initial', '--family', SYNTHETIC_ADMIN_FAMILY_ID, '--stdin');
+  assert.equal(denied.status, 1);
+  const ok = run(`${SYNTHETIC_ADMIN_PARENT_CODE}\n${SYNTHETIC_ADMIN_PARENT_CODE}\n`,
+    { SUDOKU_PARENT_CODE_ADMIN_FAMILY_ID: SYNTHETIC_ADMIN_FAMILY_ID },
+    '--admin-initial', '--family', SYNTHETIC_ADMIN_FAMILY_ID, '--stdin');
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.doesNotMatch(ok.stdout + ok.stderr, new RegExp(SYNTHETIC_ADMIN_PARENT_CODE));
+  assert.match(ok.stdout, new RegExp(`VALUES \\('${SYNTHETIC_ADMIN_FAMILY_ID}', '[a-f0-9]{32}', '[a-f0-9]{128}'\\)`));
+});
+
+test('admin-initial weak parent PIN still issues tickets with role isolation', async () => {
+  const fixture = await createEntryEdge({ now: noon, allowedOrigin: origin });
+  setParentCode(fixture.sql, fixture.parentAuth.family_id,
+    SYNTHETIC_ADMIN_PARENT_CODE, SYNTHETIC_ENTRY_KEY, { allowWeak: true });
+  const handler = fixture.handler;
+  const enter = await handler(new Request(base + '/family/entry', {
+    method: 'POST', headers: json, body: JSON.stringify({ public_id: SYNTHETIC_NEW_PUBLIC_ID, code: SYNTHETIC_FAMILY_CODE }),
+  }));
+  assert.equal(enter.status, 200);
+  const grant = await enter.json();
+  const opened = await handler(new Request(base + '/family/parent-gate', {
+    method: 'POST',
+    headers: { origin, 'Content-Type': 'application/json', 'X-Sudoku-Game-Grant': grant.token },
+    body: JSON.stringify({ code: SYNTHETIC_ADMIN_PARENT_CODE }),
+  }));
+  assert.equal(opened.status, 200);
+  const ticket = await opened.json();
+  const credit = await handler(new Request(base + `/profiles/${fixture.newProfile.id}/play-credit`, {
+    method: 'POST',
+    headers: { origin, 'Content-Type': 'application/json', [PARENT_GRANT_HEADER]: ticket.token },
+    body: JSON.stringify({ credit_id: 'credit-admin-initial-1', points: 3 }),
+  }));
+  assert.equal(credit.status, 200);
+  assert.equal((await handler(new Request(base + `/profiles/${fixture.newProfile.id}/play-credit`, {
+    method: 'POST',
+    headers: { origin, 'Content-Type': 'application/json', 'X-Sudoku-Game-Grant': grant.token },
+    body: JSON.stringify({ credit_id: 'credit-admin-denied', points: 3 }),
+  }))).status, 403);
 });

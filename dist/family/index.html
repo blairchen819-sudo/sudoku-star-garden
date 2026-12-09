@@ -1,41 +1,15 @@
 <!doctype html>
-<html lang="zh-CN">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; worker-src 'self'; connect-src https://whchzfmkhmfkfyiaquhq.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
-<meta name="referrer" content="no-referrer">
-<title>家长私库</title>
-<h1>家长私库</h1>
-<p><a href="/play/">家庭玩法账号</a></p>
-<form id="login" method="post">
-  <label>家长邮箱 <input type="email" name="username" autocomplete="username" required></label>
-  <label>密码 <input name="password" type="password" autocomplete="current-password" required></label>
-  <button disabled>登录</button>
-</form>
-<section id="parent" hidden>
-  <p id="profile"></p>
-  <button id="consent">同意采集</button>
-  <button id="revoke">撤回同意</button>
-  <button id="launch">发游戏会话并进入大厅</button>
-  <button id="pair">授权此浏览器离家开局</button>
-  <section id="limits"><h2>私库限额</h2><div id="limit-rows"></div></section>
-  <form id="filters">
-    <label>上海日起 <input name="from" type="date" required></label>
-    <label>上海日止 <input name="to" type="date" required></label>
-    <label>游戏 <select name="game"><option value="">全部</option></select></label>
-    <label>模式 <select name="mode"><option value="">全部</option><option value="play">普通玩法</option><option value="observation">观察</option><option value="teaching">教学</option></select></label>
-    <label>题库版本 <input name="bank_version"></label>
-    <label>事件字典版本 <select name="schema_version"><option value="">全部</option><option>1</option><option>2</option></select></label>
-    <label>条件 <input name="condition"></label>
-    <label>难度 <input name="difficulty"></label>
-    <label>类别 <select name="category"><option value="">全部</option></select></label>
-    <button>查询流水</button>
-    <button type="button" id="export">下载当前页 JSON</button>
-    <button type="button" id="next" disabled>下一页</button>
-  </form>
-  <button id="delete">删除档案</button>
-  <pre id="results"></pre>
-</section>
-<p id="status" role="status"></p>
-<script type="module" src="/parent-entry.js"></script>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>星星数独｜家庭登录</title>
+  <script type="module" src="/public-route-redirect.js"></script>
+</head>
+<body>
+  <p>正式入口已统一到家庭登录。正在前往…</p>
+  <p><a href="/">家庭登录</a></p>
+</body>
 </html>
