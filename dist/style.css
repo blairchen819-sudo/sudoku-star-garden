@@ -244,14 +244,25 @@
     .keypad { grid-template-columns: repeat(9, minmax(44px, 1fr)); }
     .keypad[data-size="6"] { grid-template-columns: repeat(6, minmax(44px, 1fr)); }
   }
-  @media (max-width: 520px) {
+  /* Include iPad split-view (~600 CSS px) so the extra constellation control
+     does not push the board past the first viewport. */
+  @media (max-width: 640px) {
     .masthead { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding-block: 7px; }
     .rewards { display: contents; }
     .total { justify-self: end; }
     .rewards button { padding-inline: 3px; }
-    main { padding-top: 12px; }
-    .intro p { font-size: .92rem; }
-    .intro { margin-bottom: 12px; }
+    main { padding-top: 2px; padding-bottom: 6px; }
+    h1 { font-size: 1.28rem; margin: 0 0 1px; }
+    .intro p {
+      font-size: .82rem;
+      margin: 0;
+      display: -webkit-box;
+      -webkit-line-clamp: 1;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .intro { margin-bottom: 2px; }
+    .modes, .levels { margin-bottom: 6px; }
     .keypad { grid-template-columns: repeat(5, minmax(44px, 1fr)); }
     .keypad button { min-height: 48px; }
     .art { width: 77px; transform: scale(.75); transform-origin: left center; height: 58px; }

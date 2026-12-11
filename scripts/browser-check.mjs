@@ -879,8 +879,9 @@ try {
     await page.waitForLoadState('networkidle');
     const loaded = await page.evaluate(() => performance.getEntriesByType('resource')
       .map(entry => new URL(entry.name).pathname).filter(pathname => pathname.includes('/library/')));
-    const publicAssets = ['manifest', 'membership', 'membership6-new', ...Object.keys(LEVELS),
-      ...sixTiers.map(tier => tier.level + '-new')];
+    // dino-two / dino-three are static imports of the shared family app (pre-star-card baseline).
+    const publicAssets = ['dino-three', 'dino-two', 'manifest', 'membership', 'membership6-new',
+      ...Object.keys(LEVELS), ...sixTiers.map(tier => tier.level + '-new')];
     assert.deepEqual([...new Set(loaded)].sort(), publicAssets.map(file => '/library/' + file + '.js').sort());
     await openLibrary(page);
     assert.equal(await page.locator('#library-usage tr').count(), 7);
