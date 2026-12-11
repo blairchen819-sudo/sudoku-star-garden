@@ -42,7 +42,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory dist
 
 选「入门」用两张牌凑成 10，选「进阶」用三张。先说出想法，点够牌，再点「确定这组牌」。经典和扩展练习每题 20 秒，题目出现即开始倒数；在截止前确认两组不同的凑十组合，就自动进下一题。同一张牌只能选一次，有两张相同数字的实体牌时可以各选一张。相同数字组合调换顺序或换同数字的牌仍是同一个答案，不算第二组。入门与进阶题库各 120 题，本机按档洗牌出题；刷新、断网或切换标签会接回同一题和原截止时间。
 
-每组新答案得 10 分。若发题后已用 `t` 秒，速度分是 `max(0, 5 − floor(t / 2))`，从 5 分降到 0 分。错误、重复和超时提交都得 0 分。一题 20 秒内没找齐两组，这局结束、不算完成，可重新开局。超时或中途结束的普通局不占当天开局次数，完成 10 题才占一次；观察局仍按每次开局计。完成 10 题才结算一次，记入月积分并抽一张恐龙卡：入门只抽通用 15 种，进阶可抽全部 30 种（独占组约七成）。重复卡只加张数，不加分。大厅可开「恐龙图鉴」，也可选已收集的恐龙做陪玩。
+每组新答案得 10 分。若发题后已用 `t` 秒，速度分是 `max(0, 5 − floor(t / 2))`，从 5 分降到 0 分。错误、重复和超时提交都得 0 分。一题 20 秒内没找齐两组，这局结束、不算完成，可重新开局。超时或中途结束的普通局不占当天开局次数，完成 10 题才占一次；观察局仍按每次开局计。完成 10 题才结算一次，记入月积分并抽一张恐龙卡：入门只抽通用 15 种，进阶可抽全部 30 种（独占组约七成）。重复卡只加张数，不加分。大厅可开「恐龙图鉴」，也可选已收集的恐龙做陪玩；已收集的卡片详情里有「播放英文配音」，点按才播，可随时停止，未收集的卡没有此按钮。
 
 每天最多完整结算 3 局（两档合计），只有做满 10 题的局占用。规则固定，家长设置不再提供每局时长。观察玩法不变：每局 60 秒、4 题，答对一次即可下一题，不计分、不抽卡。遇到时钟回拨，恐龙凑十会提前结算原局并暂缓开新局，直到时间恢复。
 
@@ -87,9 +87,12 @@ PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/dino-cards-browser-ch
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/board-ux-browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-browser-check.mjs
 PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-v11-browser-check.mjs
+PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/dino-voice-rules-browser-check.mjs
 STAR_UPGRADE_FROM=/tmp/live/dist PLAYWRIGHT_MODULE="$(npm root -g)/playwright" node scripts/star-cards-upgrade-snapshot.mjs   # 线上完整 dist → 本版
 ```
 
 数独换题直接可填、手填底色与「清空手填」的验收见[数独棋盘交互验收](docs/board-ux-verification.md)。
 
-浏览器验收使用独立上下文和临时 PIN，验证记录见[凑十工程验收](docs/dino-verification.md)、[图鉴题库验收](docs/dino-cards-verification.md)与[星座集卡 v11 集成](docs/star-cards-v11-integration.md)。
+浏览器验收使用独立上下文和临时 PIN，验证记录见[凑十工程验收](docs/dino-verification.md)、[图鉴题库验收](docs/dino-cards-verification.md)、[星座集卡 v11 集成](docs/star-cards-v11-integration.md)与[配音和固定规则验收](docs/dino-voice-rules-verification.md)。
+
+GitHub 仓库的 Actions 会在每次推送和拉取请求时运行 `npm test`。浏览器验收仍在本机手动执行。

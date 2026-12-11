@@ -11,7 +11,9 @@
     "private:test:postgres": "node scripts/private-postgres-check.mjs"
   },
   "dependencies": {
-    "pg": "^8.23.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
     "playwright": "^1.57.0"
   }
 }
