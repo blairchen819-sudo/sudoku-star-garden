@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { publicGame } from '../private/public-game.js';
 import { routes } from '../private/routes.js';
+import { RequestError } from '../private/events.js';
 
 const id = 'known-synthetic-profile';
 const origin = 'https://synthetic.example.test';
@@ -50,6 +51,66 @@ test('guest and LAN/paired game grants do not authorize public gameplay', async 
 const emptyStream = () => new ReadableStream({ start(controller) { controller.close(); } });
 const hosted = (url, method, headers, body) => new Request(url, body === undefined ? { method, headers }
   : { method, headers, body, duplex: 'half' });
+
+test('the legacy shell hold is opt-in and only stops authenticated account reads', async () => {
+  let hold = false;
+  let authorized = true;
+  let account = true;
+  let revoked = false;
+  let reads = 0;
+  const authority = { revision: 8, snapshot: { score: 40 } };
+  const handle = publicGame({
+    allowedOrigin: origin, identity: async () => 'synthetic-parent',
+    legacyStarHold: () => hold,
+    usingStore: (_, work) => work({
+      auth: () => {
+        if (revoked) throw new RequestError(403, 'session_revoked');
+        return { account, paired: !account, epoch: 2 };
+      },
+      accountRead: () => { reads++; return authority; },
+      accountWrite: (_, body) => ({ revision: body.revision + 1 }),
+    }, { get: sql => authorized && sql.includes('public_game_sessions') }),
+    usingParentStore: (_, work) => work({ parentPlay: () => authority }, { get: () => ({ family_id: 'synthetic-family' }) }),
+  });
+  const path = 'http://127.0.0.1/functions/v1/family/game/play-state';
+  const headers = { origin, 'X-Sudoku-Game-Grant': 'a'.repeat(64) };
+  const request = (query = '', options = {}) => handle(new Request(path + query, { headers, ...options }));
+  assert.deepEqual(await (await request()).json(), authority);
+  hold = true;
+  const denied = await request();
+  assert.equal(denied.status, 503);
+  assert.equal(denied.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await denied.json(), { error: 'shell_upgrade_required' });
+  assert.equal((await request('?stars=v1')).status, 503);
+  assert.equal(reads, 1);
+  assert.deepEqual(await (await request('?stars=v2')).json(), authority);
+  assert.equal((await request('', { headers: { ...headers, origin: 'https://wrong.test' } })).status, 403);
+  assert.equal((await request('?stars=v2', { headers: { origin } })).status, 401);
+  const options = await request('?stars=v2', { method: 'OPTIONS' });
+  assert.equal(options.status, 204);
+  assert.equal(options.headers.get('access-control-allow-headers'), 'authorization, apikey, content-type, x-sudoku-game-grant, x-sudoku-parent-grant');
+  const put = epoch => request('', { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: 8, epoch }) });
+  assert.deepEqual(await (await put(2)).json(), { revision: 9 });
+  assert.equal((await put(1)).status, 409);
+  revoked = true;
+  assert.deepEqual(await (await request()).json(), { error: 'session_revoked' });
+  revoked = false;
+  authorized = false;
+  assert.equal((await request('?stars=v2')).status, 403);
+  authorized = true;
+  account = false;
+  assert.equal((await request()).status, 403);
+  const parent = await handle(new Request('http://127.0.0.1/functions/v1/family/profiles/' + id + '/play-state', {
+    headers: { origin, authorization: 'Bearer parent.token.synthetic' },
+  }));
+  assert.deepEqual(await parent.json(), authority);
+  account = true;
+  hold = false;
+  assert.deepEqual(await (await request()).json(), authority);
+  assert.deepEqual(await (await request('?stars=v2')).json(), authority);
+  assert.equal(reads, 4);
+});
 
 test('bodyless POSTs accept the hosted Deno empty stream; JSON routes stay strict', async () => {
   const { requireThat } = await import('../private/events.js');

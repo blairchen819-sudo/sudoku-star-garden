@@ -1,9 +1,10 @@
 import { dayMs, eventRow, games, modes } from './events.js';
 
 export class PrivateStoreError extends Error {
-  constructor(status, code) {
+  constructor(status, code, apiCode) {
     super(code);
     this.status = status;
+    this.apiCode = apiCode;
   }
 }
 
@@ -42,7 +43,13 @@ export function privateApi({ base = '', token, fetcher = globalThis.fetch, timeo
       // A browser may reject fetch or JSON parsing with a generic abort error.
       throw signal.reason ?? error;
     }
-    if (!result.ok) throw new PrivateStoreError(result.status, directLogin ? '登录失败，请核对账号和密码。' : payload.error);
+    if (!result.ok) {
+      if (directLogin) throw new PrivateStoreError(result.status, '登录失败，请核对账号和密码。');
+      const code = payload.error;
+      const type = result.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+      const apiCode = type === 'application/json' && typeof code === 'string' && code.length > 0 ? code : undefined;
+      throw new PrivateStoreError(result.status, code, apiCode);
+    }
     if (directLogin) return { token: payload.access_token };
     return payload;
   };
@@ -57,6 +64,34 @@ export function localGrantClosed(storage, grant) {
   return marker === 'deleted' || (marker != null && Number(marker) > grant.epoch);
 }
 
+export const starBackupKey = saveKey => saveKey + ':constellation-backup';
+
+export function backupFamilyStars(storage, saveKey, accountEpoch) {
+  const keys = saveKey === undefined ? Array.from({ length: storage.length }, (_, index) => storage.key(index)) : [saveKey];
+  for (const key of keys) {
+    const profile = /^synthetic-profile:([\w.-]+):account:sudoku-star-garden-v6$/.exec(key)?.[1];
+    if (!profile) continue;
+    let source;
+    let epoch;
+    try {
+      const record = JSON.parse(storage.getItem(key));
+      epoch = record?.epoch;
+      if (accountEpoch !== undefined && accountEpoch !== epoch) continue;
+      if (!Number.isSafeInteger(epoch) || epoch < 0 || localGrantClosed(storage, { profile, epoch })) continue;
+      source = JSON.parse(record.local)?.constellations ?? record.starHistory;
+    } catch { continue; }
+    if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
+    const target = starBackupKey(key);
+    let archived;
+    let migrated;
+    try { archived = JSON.parse(storage.getItem(target)); } catch {}
+    try { migrated = JSON.parse(storage.getItem(key + ':constellations')); } catch {}
+    if (archived?.epoch >= epoch || migrated?.epoch >= epoch) continue;
+    const { counts, draws, last, seed, pending } = source;
+    storage.setItem(target, JSON.stringify({ epoch, legacy: { counts, draws, last, seed, pending } }));
+  }
+}
+
 export function clearProfileQueues(storage, profile, { epoch, deleted, queue_scopes = [] }) {
   const marker = markerKey(profile);
   const previous = storage.getItem(marker);
@@ -69,7 +104,9 @@ export function clearProfileQueues(storage, profile, { epoch, deleted, queue_sco
     if (!deleted && key.startsWith(profilePrefix(profile) + 'account:')) {
       try {
         const cached = JSON.parse(storage.getItem(key));
-        if (cached?.epoch < epoch) storage.removeItem(key);
+        if (cached?.epoch < epoch || (/:(?:constellations|constellation-backup)$/.test(key) && !Number.isSafeInteger(cached?.epoch))) {
+          storage.removeItem(key);
+        }
       } catch { storage.removeItem(key); }
     }
     if (!key.startsWith(queuePrefix)) continue;

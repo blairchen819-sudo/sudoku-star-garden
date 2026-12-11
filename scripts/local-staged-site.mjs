@@ -1,9 +1,9 @@
 // Copy a staged site (by default the committed dist/) to a local directory and point its
 // family pages at a synthetic API instead of the published project.
 import { cp, readFile, readdir, writeFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { playManifest } from './play-manifest.mjs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -19,16 +19,6 @@ export async function stageLocalSite(target, { url, key, source = join(root, 'di
     if (html.split(published.url).length !== 2) throw new Error('Expected one published API origin in ' + page);
     await writeFile(join(target, page), html.replace(published.url, url));
   }
-  const workerPath = join(target, 'play/offline-worker.js');
-  const [head, ...rest] = (await readFile(workerPath, 'utf8')).split('\n');
-  const manifest = JSON.parse(/^const OFFLINE_MANIFEST = (\{.*\});$/.exec(head)[1]);
-  const hash = createHash('sha256');
-  for (const path of manifest.paths) {
-    const raw = await readFile(join(target, path === '/play/' ? 'play/index.html' : path.slice(1)), 'utf8');
-    hash.update(path).update('\0').update(raw).update('\0');
-  }
-  const worker = rest.join('\n');
-  manifest.version = hash.update(worker).digest('hex');
-  await writeFile(workerPath, 'const OFFLINE_MANIFEST = ' + JSON.stringify(manifest) + ';\n' + worker);
+  await playManifest(pathToFileURL(target.replace(/\/$/, '') + '/'), { write: true });
   return { files: (await readdir(target, { recursive: true })).length };
 }

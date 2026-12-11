@@ -61,6 +61,7 @@ const storeOptions = { production: !local, collectionActivation: () => Deno.env.
 Deno.serve(publicGame({
   allowedOrigin, identity, clockFor, testClock,
   familyEntryKey: Deno.env.get("SUDOKU_FAMILY_ENTRY_KEY"),
+  legacyStarHold: () => Deno.env.get("SUDOKU_LEGACY_STAR_HOLD") === "1",
   // Bound only in Edge secrets for the formal root keypad — never stage into static files.
   familyEntryRootPublicId: Deno.env.get("SUDOKU_FAMILY_ENTRY_ROOT_PUBLIC_ID") ?? "",
   logError(error: unknown) {

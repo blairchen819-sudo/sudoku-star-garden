@@ -3,6 +3,7 @@ import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { stageAccountPlay } from './stage-sudoku-account.mjs';
 import { playAssets } from '../private/play-assets.js';
+import { playManifest } from './play-manifest.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
@@ -41,6 +42,28 @@ if (args[0] === '--site') {
     JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role === 'anon';
   if (!anonKey && !/^sb_publishable_[\w-]+$/.test(key ?? '')) throw new Error('Supply only a publishable or anon API key');
   const dist = args[2] ? pathToFileURL(args[2].replace(/\/$/, '') + '/') : new URL('dist/', root);
+  const stagedPlay = await readFile(new URL('play/family-stars.js', dist)).then(() => true, error => {
+    if (error.code !== 'ENOENT') throw error;
+    return false;
+  });
+  if (stagedPlay) {
+    const configPath = 'family-config.js';
+    const active = JSON.parse((await readFile(new URL(configPath, dist), 'utf8'))
+      .replace(/^export default /, '').replace(/;\s*$/, ''));
+    await mkdir(site, { recursive: true });
+    await cp(dist, site, { recursive: true });
+    await writeFile(new URL(configPath, site), 'export default ' + JSON.stringify({ url, key }) + ';\n');
+    for (const page of ['play/index.html', 'parent/index.html', 'family/index.html']) {
+      const path = new URL(page, site);
+      const html = await readFile(path, 'utf8');
+      if (html.split(active.url).length !== 2) throw new Error('Expected one family API origin in ' + page);
+      await writeFile(path, html.replace(active.url, url));
+    }
+    await playManifest(site, { write: true, stars: true });
+  } else await stageLegacySite(dist, api, url, key);
+}
+
+async function stageLegacySite(dist, api, url, key) {
   const readDist = async file => readFile(new URL(file, dist), 'utf8');
   const accountAssets = [];
   for (const file of playAssets) {

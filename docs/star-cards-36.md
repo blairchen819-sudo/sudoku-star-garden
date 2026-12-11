@@ -1,6 +1,6 @@
 # 36 张星座卡
 
-适用工单 W2-261206-19B4E082，验收项 C5–C7。公开游戏的候选从 Sites 第 18 版实源 `b373bb579194cca97967e7ba6c06b5235820e771` 开始。家庭玩法使用独立的 `dist/play/`。星座模块只由公开游戏动态加载。
+适用工单 W2-261206-19B4E082，验收项 C5–C7。公开游戏的候选从 Sites 第 18 版实源 `b373bb579194cca97967e7ba6c06b5235820e771` 开始。家庭玩法使用独立的 `dist/play/`。修订 6 以 Sites v22 和 family Edge v12 的共同实源 `c09cd7f3fa34b11cb6fc3bf7c88b0a7f418a5ec2` 为对照。
 
 ## 图鉴
 
@@ -10,7 +10,7 @@
 
 全部 36 张图使用新包无字插画，包括原 12 张。素材包 SHA-256 为 `08008ca696a761546e3719d9c96e1639458def25794bab6d588cbb879c803657`。图鉴和卡背均可打开 [来源与许可](../dist/media/constellations/credits.html)。插画署名 Edna Mode / OpenAI ImageGen，星图连线使用 Olaf Frohn 的 d3-celestial（随附 BSD 3-Clause 全文），代表星数据来自 David Nash / Astronomy Nexus 的 HYG v4.1（CC BY-SA 4.0）。卡背列出 IAU 星图及逐卡资料链接。
 
-## 结算和升级
+## 公开入口结算和升级
 
 - 常规数独完成时，新版先在 IndexedDB `sudoku-star-garden-writes` 版本 1 的 `writes` 存储、`star-results` 键提交意图，注明 roundId、难度、拟记积分和时间，然后提交本地计分。计分成功后在保存锁内提交 `scoreReceipts`，记录公开档身份、roundId、难度、应得分、计分后总分、挑战胜场增量、完成时间及已完成棋盘。每张收据代表一次胜场、一个完成 ID 和同一时间的数独积分流水。只有 IndexedDB 写锁时，先在锁事务中提交意图，再用相同写锁重读并核对原始存档后记分，收据使用第二个锁事务。旧页面仍可打开原数据库。
 - 新版在载入、存档通知、重新获得焦点或可见性以及结算前持锁对账。仅在同一公开档身份下、完成列表和奖励流水都没有该轮时，追加这一轮应得的总分、胜场、挑战胜场、完成 ID 和月度流水。原槽仍是同一局时，恢复玩家完成后的棋盘、记号和撤销状态。该局只在队列中时移出该局。其他轮次的盘面、草稿、游戏状态、收藏、兑换和家长设置沿用最新可读的存档。兑换写入流水中的支出，月度余额扣除这些支出，`game.score` 为累计积分。恢复只增加原应得分，后续有效兑换和仍在档中的其他积分继续保留。旧页可以再次覆盖，同一把锁内的重读和轮次判据让每次恢复仍只保留一份。卡裁决一旦确认即保持原结果。
@@ -31,6 +31,32 @@
 - 分数写入失败后仍显示胜利提示属于 v18 继承行为（F3），本次修订保留该路径。
 
 
+## 家庭 /play/
+
+- 家庭登录通过后，由 `dist/play/game.js` 加载家庭星座模块。正反面、互动、星图、说明、许可与 36 幅图和公开入口一致。首批 12 个 ID 和已有张数保留。打开任一卡或翻面不改变账本。
+- 家庭账户在常规数独的本地计分写入中标记待抽局。现有账户同步收到成功或幂等回执、或读回服务器已经确认的同局有效积分后，才消费标记。拒绝并回滚的待送结算不会发卡。旧图鉴中仍待补且有有效积分凭证的局使用原 12 张等权规则。新局使用与公开入口相同的 25% 和每张 5 或 25 权重规则，确认无卡也是一个持久裁决。
+- 家庭结算在既有跨标签保存锁中重读本机账本，以同一个 profile 的保存键加 `:constellations` 存储旧收藏、种子和逐局结果。公开档继续用原来的 localStorage 存档和 IndexedDB `star-seed`、`star-results`。同一个 roundId 在两个入口独立裁决。家庭种子来自该家庭旧图鉴或第一次初始化，之后沿用账号本机账本的权威值。账户缓存的同步元数据只用于恢复发卡，进度导出和请求继续走原来的字段白名单。家庭卡册留在当前浏览器及家庭档案作用域，换设备时没有服务器副本。卡册随账户 epoch 失效，撤权关闭已打开的卡面和图鉴，并删除该账户的本机副本。
+- Sites 专用 `/play/offline-worker.js` 精确预缓存新图鉴和版权页。只有版权 HTML 可以跟随到同源无扩展名的规范地址。替换旧壳时，已有标签经一次带版本参数的完整导航切换到新文档，再恢复干净地址并保留路由。首次安装不主动重载。旧版本的家庭登录器始终跳过图鉴，即使静态目录仍可下载 12 张旧图。浏览器缓存测试分别从已安装的 v21 和 v22 公共和家庭控制器出发。正式访问权限、迁移、采集和导出契约与 Edge v12 一致。
+- 账户缓存内层 JSON 损坏时，星座读取按无可读旧快照处理。账户仍可读取和换入同修订的健康远端档案。
+- 家长私库 `/parent/` 和 `/family/` 从同源网络加载门户。在家庭跳转前，它同步备份仍可读取的旧星座字段，再主动更新已注册的 `/play/` Worker。已有公开 Worker 不缓存门户，两引擎也验证了从未打开过公开页的情形。打开候选门户一次即可，公开页无需先刷新。若门户已停在发布前打开的旧文档，需在线刷新门户一次再进入。原生家庭链接始终可见。门户功能脚本独立加载，备份程序可运行时会准备家庭 Worker，点击至多等待 5 秒。脚本失效时原生链接照常跳转。候选游戏按同一档案和 epoch 迁移，独立账本落盘后消费备份。待补卡缺少已确认积分时先保留本机待抽，补证后仍走旧规则。
+- 只有在 HTTP 403 的 JSON 错误正文中确认 `session_revoked`，才写同源 epoch 作废标记并清理本机缓存。仍开的同源标签关闭两层卡面，旧 epoch 无法再写图鉴。更高 epoch 和其他档案继续有效。图鉴落盘后消费同或更早 epoch 的备份。响应状态短语、读取超时和无效正文不写跨标签作废标记。可读 JSON 和已收到响应头的正文超时沿用原 HTTP 状态处理，包括本标签重登。
+- 候选页的会话自然到期、普通 401 或非撤权 403 会停止同步并要求重登。整条本机账户记录、待送队列、星座账本和备份仍保留。同账号同 epoch 重登后继续同步，由服务端按原修订与历史规则验证。如果冻结 PUT 已入库且权威快照仍与该请求吻合，客户端在确认其修订后继续提交后续草稿。家长撤权、升代和删档仍会关闭旧标签并清除对应的旧 epoch 数据。
+- 同 epoch 的账户记录和星座备份按抽卡条目合并，同一条目以账户记录为准。结算时只从备份移除已消费或已写回账户记录的条目。尚无同 epoch 账户记录时，未消费的条目继续留在备份里。
+- v21 和 v22 的旧 Worker 能先于新版接管换入更高修订的远端档案。家庭 API 的临时迁移门闩在原鉴权通过后，会拦住旧壳的家庭档案 GET，返回 `503 shell_upgrade_required`。普通导航继续触发浏览器自身的 Worker 更新。候选 Worker 自动接管并重载一次，随后在账户同步锁内先把旧册写入同 epoch 本机备份，再发送带 `?stars=v2` 的 GET。合法 PUT 继续走原规则。备份写入失败时，本次同步在发请求前停止。家长门户备份路径继续可用。
+- 旧 v20/v21 的离线草稿如果明确收到 `409 round_history_changed`，并且旧投影缺少送蛋字段、读回的权威修订与草稿相等，候选同步会从权威快照补回缺失的顶层和保护字段，再以新操作 ID 提交。保留红绿灯训练、路线记忆、送蛋记录和本机数独编辑。更高修订的 409 继续采用原冲突规则。
+
+### 迁移开关与回退
+
+`SUDOKU_LEGACY_STAR_HOLD=1` 才开启门闩。未设置、`0` 或其他值沿用 Edge v12 的 GET 行为。新版 GET 的查询参数只是协议就绪标记，旧 Edge v12 能按原路径正常响应。CORS、权限、epoch 校验和数据模型沿用现有契约。
+
+升级窗口先准备好静态制品，在新 Edge 设置 `SUDOKU_LEGACY_STAR_HOLD=1`，确认旧 GET 返回 503 后再发布候选 Sites。先开门闩可保护仍受旧缓存控制的用户。两边未同时就绪的间隔内，旧壳会短暂显示无法同步，已有档案不被替换。若浏览器已在期间检查过旧 Worker，候选静态上线后须再正常打开一次。新版静态可用后的直达验收无需第二次手工刷新。
+
+仅回退 Edge 时，关开关或恢复 v12，新客户端的 `?stars=v2` 继续可用。整套回退可先恢复旧 GET，再恢复 v22 静态。保留同源的已迁移 epoch 账本和备份。仍未迁移的旧缓存一旦恢复旧 GET，就会重新暴露于较高远端修订覆盖本机的风险，关开关前需确认该风险可接受。
+
+无头 iPad Mini WebKit 与 Chromium 验证了普通刷新、书签、缓存首页直达和冷进程主屏模拟。模拟使用真实持久浏览器配置保留 CacheStorage 和 Worker 注册，并恢复合成会话标签状态。实体 iPadOS 的主屏 Web App 生命周期、系统保留会话和在服换版仍待实机验收。
+
+尚未被候选接管的 v20/v21/v22 驻留旧标签，如果在 24 小时会话到期后先收到焦点事件，仍会在本机执行旧版清理。唯一旧档可能在任何 API 请求前被删除。过期后的冷打开会先停在登录入口，旧缓存可由候选同 epoch 重登恢复。
+
 ## 回环复验
 
 安装仓库依赖后运行 `npm test`。浏览器运行使用已安装的 Playwright Chromium 和 WebKit。
@@ -45,8 +71,22 @@ node scripts/c36-review-browser.mjs
 STAR_ENGINE=chromium node scripts/c36-review-browser.mjs
 node scripts/star-cards-v11-regressions.mjs
 STAR_ENGINE=chromium node scripts/star-cards-v11-regressions.mjs
+node scripts/family-star-cards-ipad-browser.mjs webkit
+node scripts/family-star-cards-ipad-browser.mjs chromium
+node scripts/family-star-cards-ipad-browser.mjs webkit --portal
+node scripts/family-star-cards-ipad-browser.mjs chromium --portal
 ```
+
+家庭浏览器脚本默认从 v22 升级。加 `--v21` 复验 v21 旧缓存，加 `--race` 或 `--equal` 切换远端修订。默认旧版本下再加 `--baseline-only` 可在同一夹具复验只提供 v22 制品。
+
+门闩回环验证使用 `--hold=refresh`。入口覆盖还包括 `refresh-lobby`、`bookmark`、`bookmark-lobby`、`homescreen` 和 `public-link`。其他模式为 `offline`、`focus`、`draft`、`conflict`、`retry`、`old-edge`、`gap`、`flag-off`、`rollback` 和 `cold`。双引擎原始记录见 [修订 7 证据](../output/evidence/ipad-old-art/revision-7/)。
+
+修订 8 加入 `--v20`、`--migrated-expiry`、`--hold=initial-401`、`--profile-close=epoch` 和 `--profile-close=deleted`。v20/v21 带红绿灯和送蛋权威状态的真实离线重提使用 `--hold=offline`，检查真实合成 SQLite 快照。 [修订 8 证据](../output/evidence/ipad-old-art/revision-8/)。
+
+修订 9 扩展 `--migrated-expiry`，用真实冻结 PUT、回执丢失和第二处离线笔记验证同 epoch 重登。加上 `--epoch-relogin` 验证升代重登隔离旧待送队列。`family-star-account-probes.mjs` 增加双适配器分批消费星卡的用例。 [修订 9 证据](../output/evidence/ipad-old-art/revision-9/)。
 
 旧的 12 项浏览器回归使用在加权规则下会出卡的确定性种子，仍检查原有慢加载、失败保存、读失败、焦点、跨标签和种子重试。新版脚本覆盖无卡、稀有卡重复、普通卡、旧新标签、混合模块及真实 SW 升级。复审脚本另外固定两代写入顺序，冻结后手的读取视图，逐次检查 localStorage、IndexedDB 和弹窗。截图和记录写入 `output/evidence/star-cards-36/`。
 
 手动查看可运行 `node scripts/star-cards-36-browser.mjs --serve`，打开脚本输出的 `http://127.0.0.1:<随机端口>/#sudoku`。
+
+账户损坏与授权探针可用 `node scripts/family-star-account-probes.mjs webkit` 和 `node scripts/family-star-account-probes.mjs chromium` 复验。
