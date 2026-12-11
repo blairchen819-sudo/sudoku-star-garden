@@ -182,7 +182,7 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
               !path.endsWith('/game-access') && !path.endsWith('/paired-device') &&
               !/\/(events|export)$/.test(path) && request.method !== 'DELETE', 'wrong_role', 403);
             return handler(store, session, match[1], body, url.searchParams, match[2]);
-          }));
+          }, { write: request.method !== 'GET' }));
         }
         const user = await identity(bearer(request.headers.get('authorization')));
         requireThat(!request.headers.has(PARENT_GRANT_HEADER), 'wrong_role', 403);
@@ -193,7 +193,7 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
           if (path.endsWith('/account-session')) return parentPlaySession(store, sql, session, user, match[1]);
           const access = path.endsWith('/parent-play') ? parentPlayAccess : gameAccess;
           return access(sql, session, match[1], request.method === 'PUT' ? body : undefined);
-        }));
+        }, { write: request.method !== 'GET' }));
       }
       const grant = request.headers.get('x-sudoku-game-grant') ?? '';
       requireThat(grantPattern.test(grant), 'unauthenticated', 401);
@@ -216,7 +216,7 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
           body = operation;
         }
         return handler(store, session, match[1], body, url.searchParams, match[2]);
-      }));
+      }, { write: request.method !== 'GET' }));
     } catch (error) {
       if (error instanceof RequestError) return reply({ error: error.message }, error.status);
       if (['55P03', '57014'].includes(error?.code)) return reply({ error: 'store_busy' }, 503);

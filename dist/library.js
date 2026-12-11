@@ -66,6 +66,13 @@ export function loadSavedPuzzle(level, id) {
   if (previousLevels.get(id) === level && !currentLevels.has(id)) return loadFile(level);
 }
 
+export function puzzleCatalogReady(level, id) {
+  if (!Object.hasOwn(LEVELS, level)) return true;
+  if (!libraries.has(currentFile(level))) return false;
+  if (id && previousLevels.get(id) === level && !currentLevels.has(id)) return libraries.has(level);
+  return true;
+}
+
 export function libraryEntries(level) {
   const library = libraries.get(currentFile(level));
   if (!library) throw new Error(`Puzzle library not loaded: ${level}`);

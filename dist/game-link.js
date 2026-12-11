@@ -154,7 +154,7 @@ async function launch(status) {
   const offsetKey = grant.account
     ? savePrefix + 'clock-offset'
     : (grant.paired ? pairedPrefix(grant) : '') + 'synthetic-offset:' + grant.queue_scope;
-  const api = privateApi({ token: grant.token, timeout: 5000 });
+  const api = privateApi({ token: grant.token, timeout: 12_000 });
   // Verified server-to-device clock offset persisted across reloads.
   let serverOffset = (() => {
     try {
@@ -194,7 +194,8 @@ async function launch(status) {
       for (;;) {
         try { return await send(path, method, body); }
         catch (error) {
-          if ((!interruptedRequest(error) && error.message !== 'store_busy') || retry === retryDelays.length || !navigator.onLine || closed()) throw error;
+          // A timed-out save is still running on the server. Retrying it piles onto the same lock.
+          if (error.message !== 'store_busy' || retry === retryDelays.length || !navigator.onLine || closed()) throw error;
           if (retry === 0 && retrying++ === 0) {
             statusBeforeRetry = status.textContent;
             if (!assetUnavailable) status.textContent = syncStatus;
@@ -525,11 +526,19 @@ async function launch(status) {
     if (!result.provisional) saveState(localId);
   }
 
-  async function attachSaved(saved) {
-    const active = (saved?.protection?.rounds ?? []).filter(row => !row.end_reason && !row.migrated && !row.imported_play &&
+  const pendingResume = new Set();
+  function activeRows(saved) {
+    return (saved?.protection?.rounds ?? []).filter(row => !row.end_reason && !row.migrated && !row.imported_play &&
       (row.plan || row.trays || row.round_id === saved.dino?.run?.id ||
         Object.values(saved.rounds ?? {}).some(round => round?.id === row.round_id) ||
         (grant.account && Object.values(saved.queuedRounds ?? {}).flat().some(round => round.id === row.round_id))));
+  }
+  function expectResume(saved) {
+    for (const row of activeRows(saved)) pendingResume.add(row.round_id);
+  }
+
+  async function attachSaved(saved) {
+    const active = activeRows(saved);
     if (!offline) await Promise.all(active.filter(row => !rounds.has(row.round_id) ||
       (grant.account && rounds.get(row.round_id)?.ended && (!grant.collect || rounds.get(row.round_id)?.collect === false))).map(async row => {
       try {
@@ -546,20 +555,42 @@ async function launch(status) {
   if (grant.account) {
     if (!navigator.locks) throw new Error('当前浏览器无法安全同步档案。');
     const { createAccountSync } = await import('/account-sync.js');
-    accountSync = createAccountSync({ request, grant, key: stableSaveKey, beforeAdopt: attachSaved,
+    accountSync = createAccountSync({
+      request, grant, key: stableSaveKey,
+      beforeAdopt: async (snapshot) => {
+        expectResume(snapshot);
+        try {
+          await attachSaved(snapshot);
+        } catch (error) {
+          if ([401, 403].includes(error.status)) { revoke(); return; }
+          if (networkFailed(error)) setOffline(true);
+          else if (!closed()) status.textContent = syncFailure(error) + expiryNotice();
+        } finally {
+          pendingResume.clear();
+          if (!closed()) window.dispatchEvent(new Event('family-sync'));
+        }
+      },
       changed: () => {
         if (accountSync.notice()) status.textContent = accountSync.notice();
         window.dispatchEvent(new Event('family-sync'));
       } });
-    if (!offline) {
+    const cached = !offline && accountSync.storage.getItem(stableSaveKey);
+    if (!offline && !cached) {
+      status.textContent = syncStatus;
       try {
         await accountSync.sync();
-        await attachSaved(JSON.parse(accountSync.storage.getItem(stableSaveKey)));
       } catch (error) {
         if ([401, 403].includes(error.status)) { revoke(); return; }
         if (!networkFailed(error) || !accountSync.storage.getItem(stableSaveKey)) throw error;
         setOffline(true);
       }
+    } else if (cached) {
+      try { expectResume(JSON.parse(cached)); } catch { /* A damaged cache is replaced by the sync below. */ }
+      void accountSync.sync().catch(error => {
+        if ([401, 403].includes(error.status)) { revoke(); return; }
+        if (networkFailed(error)) setOffline(true);
+        else if (!closed()) status.textContent = syncFailure(error) + expiryNotice();
+      });
     }
     if (offline && !accountSync.storage.getItem(stableSaveKey)) throw new Error('请联网加载此家庭档案。');
   }
@@ -628,8 +659,10 @@ async function launch(status) {
     offline: () => offline,
     observationSaveKey: 'synthetic-game:' + grant.queue_scope + ':sudoku-observation',
     canResume: id => {
+      if (closed()) return false;
+      if (pendingResume.has(id)) return true;
       const state = getRound(id);
-      return !closed() && state && !state.ended && (state.keepUntil == null || state.keepUntil >= Date.now());
+      return state && !state.ended && (state.keepUntil == null || state.keepUntil >= Date.now());
     },
     deadline: id => getRound(id)?.deadline,
     quota(game, mode) {

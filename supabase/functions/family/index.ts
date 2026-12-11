@@ -10,7 +10,7 @@ const authKey = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}").de
 const allowedOrigin = new URL(Deno.env.get("SUDOKU_SITE_ORIGIN") ?? "").origin;
 const localAuth = /^https?:\/\/(kong|supabase_kong_sudoku-direct-synthetic):8000\/?$/.test(authUrl);
 
-function databasePool(database: URL, role: string, local: boolean) {
+function databasePool(database: URL, role: string, local: boolean, max = 2) {
   const direct = /^db\.[a-z0-9]+\.supabase\.co$/.test(database.hostname) && database.username === role;
   const pooled = /\.pooler\.supabase\.com$/.test(database.hostname) &&
     database.username.startsWith(role + ".") && /^[a-z0-9]+$/.test(database.username.slice(role.length + 1));
@@ -22,8 +22,8 @@ function databasePool(database: URL, role: string, local: boolean) {
   const pool = new pg.Pool({
     connectionString: database.toString(),
     ssl: local ? false : { rejectUnauthorized: true, ca: Deno.env.get("SUDOKU_DB_CA_PEM") },
-    max: 2,
-    connectionTimeoutMillis: 4000,
+    max,
+    connectionTimeoutMillis: 8000,
     idleTimeoutMillis: 10000,
     types: {
       getTypeParser(oid: number, format: "binary" | "text") {
@@ -45,7 +45,8 @@ if (new URL(allowedOrigin).protocol !== "https:" && !(local && allowedOrigin ===
   throw new Error("Invalid family site origin");
 }
 const testClock = local && Deno.env.get("SUDOKU_SYNTHETIC_CLOCK") === "1";
-const pool = databasePool(database, "sudoku_family_edge", local);
+// Login fires the save read together with round resume. This cap is ours, not Supabase's.
+const pool = databasePool(database, "sudoku_family_edge", local, 6);
 const parentDatabaseUrl = Deno.env.get("SUDOKU_PARENT_DATABASE_URL");
 const parentPool = parentDatabaseUrl && databasePool(new URL(parentDatabaseUrl), "sudoku_family_parent_edge", local);
 

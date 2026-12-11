@@ -4,15 +4,18 @@ import { hostedStore } from './hosted-store.js';
 export function edgePostgres(pool, options = {}) {
   const { production = true, publicParent = false, collectionActivation = () => undefined } = options;
 
-  return async (clock, work) => {
+  return async (clock, work, { write = true } = {}) => {
     const client = await pool.connect();
     let discard;
     try {
       await client.query("BEGIN");
       await client.query("SET LOCAL search_path TO pg_catalog, family_direct, pg_temp");
-      await client.query("SET LOCAL statement_timeout TO '4s'");
-      await client.query("SET LOCAL lock_timeout TO '3s'");
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('sudoku-private-store:family_direct', 0))");
+      await client.query("SET LOCAL statement_timeout TO '8s'");
+      // Reads skip the family-wide lock so login can fetch the save while a write is open.
+      if (write) {
+        await client.query("SET LOCAL lock_timeout TO '3s'");
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended('sudoku-private-store:family_direct', 0))");
+      }
       function query(statement, params) {
         let index = 0;
         return client.query(statement.replaceAll("?", () => "$" + ++index), params);

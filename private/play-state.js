@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { exportPlaySave, readFamily } from '../dist/family.js';
-import { preloadLibraries } from '../dist/library.js';
+import { loadLibrary, loadSavedPuzzle, preloadLibraries, puzzleCatalogReady } from '../dist/library.js';
 import { parseSeenSignature } from '../dist/library/egg-routes.js';
 import { LEVELS } from '../dist/puzzles.js';
 import { puzzleForRound } from '../dist/progress.js';
@@ -33,7 +33,31 @@ function pausedTrayBound(round) {
 }
 import { flow } from './sql-flow.js';
 
-if ((await preloadLibraries()).some(result => result.status === 'rejected')) throw new Error('Cannot load play save catalogs');
+// Node tests need the catalogs before synchronous saves. The Edge function loads
+// only the puzzle a write is checking, so a cold login does not parse every bank.
+if (typeof Deno === 'undefined' &&
+  (await preloadLibraries()).some(result => result.status === 'rejected')) {
+  throw new Error('Cannot load play save catalogs');
+}
+
+function ensureCatalogs(snapshot) {
+  const jobs = [];
+  const seen = new Set();
+  const add = (level, id) => {
+    if (!Object.hasOwn(LEVELS, level) || puzzleCatalogReady(level, id)) return;
+    const key = level + ':' + (id ?? '');
+    if (seen.has(key)) return;
+    seen.add(key);
+    jobs.push(loadLibrary(level));
+    const saved = id && loadSavedPuzzle(level, id);
+    if (saved) jobs.push(saved);
+  };
+  for (const [level, board] of Object.entries(snapshot?.rounds ?? {})) add(level, board?.id);
+  for (const [level, queued] of Object.entries(snapshot?.queuedRounds ?? {})) {
+    for (const board of queued ?? []) add(level, board?.id);
+  }
+  return jobs.length ? Promise.all(jobs) : undefined;
+}
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const roundKey = value => typeof value === 'string' && id(value.replaceAll(':', '-'));
@@ -260,6 +284,7 @@ export function playState({ get, run, clock, limits, profileFor, setLimit, commi
     const revision = row?.revision ?? 0;
     const prior = row ? JSON.parse(row.snapshot) : blank();
     snapshot.protection.settings = prior.protection.settings;
+    yield ensureCatalogs(snapshot);
     // A device that has not read a credit gets a revision gap, so it reloads the save.
     const restoredCredits = keepParentCredits(prior, snapshot);
     let rebasedEggLast = null;

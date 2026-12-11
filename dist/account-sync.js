@@ -124,17 +124,27 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   let stopped = false;
   const lock = (work) => navigator.locks.request(key + ':sync', work);
 
+  function resumeRounds(snapshot) {
+    void Promise.resolve(beforeAdopt(snapshot)).catch(() => {});
+  }
+
   async function adopt(remote, failure, equivalent = false) {
-    await beforeAdopt(remote.snapshot);
     if (stopped) return;
     const current = read();
-    if (!failure && remote.revision < current.revision) return;
+    if (!failure && remote.revision < current.revision) {
+      resumeRounds(remote.snapshot);
+      return;
+    }
     if (equivalent && (current.draft || current.openings?.length)) {
       // Edits made during the request still need to be sent.
       put({ ...current, revision: remote.revision, pending: null, base: remote.snapshot });
+      resumeRounds(remote.snapshot);
       return;
     }
-    if (!failure && !equivalent && hasUpdates(current)) return;
+    if (!failure && !equivalent && hasUpdates(current)) {
+      resumeRounds(remote.snapshot);
+      return;
+    }
     const local = mergeDeviceLocal(remote.snapshot, current.local, Boolean(grant.collect));
     // Use the same projection for the baseline and for subsequent writes.
     put({ ...empty, revision: remote.revision, local, projection: JSON.stringify(projectSave(local)), base: remote.snapshot });
@@ -146,6 +156,8 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
       redemption_rejected: '兑换条件有变化，待送的本机改动未生效。',
     })[failure] ?? '待送存档未通过验证，已载入家庭档案。';
     changed();
+    // Round resume talks to the server. The save is already local, so login can draw first.
+    resumeRounds(remote.snapshot);
   }
 
   async function exchange() {
