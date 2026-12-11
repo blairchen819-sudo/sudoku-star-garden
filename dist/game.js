@@ -999,7 +999,7 @@ function sudokuBlock() {
   const round = ready && activeRound();
   if (!round || round.award) return null;
   if (gameSetting(game, 'sudoku').paused) return '这款游戏已由家长暂停。';
-  if (sudokuReservation(round.id) || sudokuStarting?.id === round.id) return null;
+  if (sudokuReservation(round.id) || sudokuStarting?.id === round.id || privateGame?.canResume(round.id)) return null;
   const message = startMessage(game, 'sudoku', effectiveNow());
   return message && `${message}这道题还没开始，暂时不能填。`;
 }
@@ -1054,7 +1054,7 @@ function startPrivateSudoku(roundId) {
     const error = await privateGame.reserve(roundId, 'sudoku', { bankVersion: 'sudoku-catalog' });
     if (error) return error;
     await write(() => {
-      if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award) return;
+      if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award || get('sudoku').hidden) return;
       if (!sudokuReservation(roundId)) allowSudoku(activeRound());
     });
     return null;
