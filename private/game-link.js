@@ -68,11 +68,30 @@ export const grantKey = 'synthetic-game-grant';
 
 // Read the family save and warm the play modules before leaving the password
 // dialog, so the lobby opens ready to play.
-export async function warmFamilyPlay(grant, report = () => {}) {
+export async function warmFamilyPlay(grant, report = () => {}, { signal } = {}) {
   if (!grant?.account || !grant.token) return;
+  const checkActive = () => { if (signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError'); };
+  checkActive();
   report(20, '正在读取家庭档案');
-  const { createAccountSync } = await import('/account-sync.js');
   const key = profilePrefix(grant.profile) + 'account:sudoku-star-garden-v6';
+  let createAccountSync;
+  try {
+    ({ createAccountSync } = await import('/account-sync.js'));
+  } catch (error) {
+    // A root page is outside the /play service-worker scope. When fully offline,
+    // trust only the profile/epoch-scoped, previously serialized family cache.
+    if (!navigator.onLine) {
+      try {
+        const record = JSON.parse(localStorage.getItem(key) ?? 'null');
+        const archive = JSON.parse(record?.local ?? 'null');
+        if (record?.epoch === grant.epoch && archive?.version === 4 && archive.rounds && archive.protection && archive.rewards) {
+          report(68, '正在读取本机缓存档案');
+          return;
+        }
+      } catch { /* Corrupt or stale cache must go through normal online recovery. */ }
+    }
+    throw error;
+  }
   const api = privateApi({ token: grant.token, timeout: 12_000 });
   const accountSync = createAccountSync({
     request(path, method, body) {
@@ -81,15 +100,41 @@ export async function warmFamilyPlay(grant, report = () => {}) {
     },
     grant, key, beforeAdopt: () => {}, changed: () => {},
   });
-  const ready = await accountSync.sync();
-  if (ready === false) throw new Error(accountSync.notice() || '家庭档案没有读完');
+  try {
+    const ready = await accountSync.sync();
+    if (ready === false) throw new Error(accountSync.notice() || '家庭档案没有读完');
+  } catch (error) {
+    const cached = accountSync.storage.getItem(key);
+    if (!networkFailed(error) || !cached) throw error;
+    const { readFamily } = await import('/play/family.js');
+    readFamily(cached, false);
+    report(68, '正在读取本机缓存档案');
+  }
+  checkActive();
+  // The /play service worker cannot satisfy a preload requested by the root
+  // password page. A valid local archive can still be opened through /play/.
+  if (!navigator.onLine) return;
   report(78, '正在准备游戏');
-  await new Promise(resolve => {
+  await new Promise((resolve, reject) => {
     const link = document.createElement('link');
     link.rel = 'modulepreload';
     link.href = '/play/game.js';
-    link.onload = () => resolve();
-    link.onerror = () => resolve();
+    let settled = false;
+    const finish = error => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', aborted);
+      link.remove();
+      if (error) reject(error);
+      else resolve();
+    };
+    const aborted = () => finish(new DOMException('The operation was aborted', 'AbortError'));
+    const timer = setTimeout(() => finish(new Error('game_module_preload_timeout')), 10_000);
+    signal?.addEventListener('abort', aborted, { once: true });
+    checkActive();
+    link.onload = () => finish();
+    link.onerror = () => finish(new Error('game_module_preload_failed'));
     document.head.append(link);
   });
   report(100, '正在进入游戏');
@@ -338,10 +383,9 @@ async function launch(status) {
     status.textContent = '无法确认游戏会话。请联网后刷新，或向家长重新申请。';
     return;
   }
-  // The lobby markup is already in the page. Show it while the game module and
-  // the family save load, instead of holding a status line in front of it.
-  shell.hidden = false;
-  const gameModule = import('/play/game.js');
+  // Keep the lobby unavailable until its archive and initial quota are ready.
+  shell.hidden = true;
+  shell.inert = true;
   let shellReady = true;
   if (!offline) void prepareOfflineShell().catch(() => { shellReady = false; });
   document.getElementById('paired-entry').hidden = !grant.paired;
@@ -441,7 +485,10 @@ async function launch(status) {
       // A Sudoku first edit must reach the account transaction before later
       // local events can attach or the allowance can reflect the new round.
       const syncBeforeEvents = directFamily() && grant.account;
-      if (syncBeforeEvents) await accountSync?.sync();
+      if (syncBeforeEvents) {
+        if (!await accountSync?.sync()) return;
+        archiveReady = true;
+      }
       const result = skipQueue ? { revoked: false } : await queue.flush();
       if (result.revoked) {
         revoke();
@@ -450,6 +497,7 @@ async function launch(status) {
         await refreshSlots();
         await refreshLimits();
         if (!syncBeforeEvents) await accountSync?.sync();
+        revealIfReady();
       }
       if (!assetUnavailable) {
         status.textContent = accountSync ? (accountSync.notice() || (accountSync.pending() ? '档案待同步' :
@@ -572,6 +620,7 @@ async function launch(status) {
       }
     }));
   }
+  let accountSyncReady = Promise.resolve(true);
   if (grant.account) {
     if (!navigator.locks) throw new Error('当前浏览器无法安全同步档案。');
     const { createAccountSync } = await import('/account-sync.js');
@@ -586,38 +635,47 @@ async function launch(status) {
           if (networkFailed(error)) setOffline(true);
           else if (!closed()) status.textContent = syncFailure(error) + expiryNotice();
         } finally {
-          pendingResume.clear();
+          if (!offline) pendingResume.clear();
           if (!closed()) window.dispatchEvent(new Event('family-sync'));
         }
       },
-      changed: () => {
+      changed: ({ rejected = false } = {}) => {
         if (accountSync.notice()) status.textContent = accountSync.notice();
-        window.dispatchEvent(new Event('family-sync'));
+        window.dispatchEvent(new CustomEvent('family-sync', { detail: { rejected } }));
       } });
-    const cached = !offline && accountSync.storage.getItem(stableSaveKey);
+    const cached = accountSync.storage.getItem(stableSaveKey);
     if (cached) {
       try { expectResume(JSON.parse(cached)); } catch { /* A damaged cache is replaced by the sync below. */ }
     }
     if (!offline) {
       if (!cached) status.textContent = syncStatus;
-      void accountSync.sync().catch(error => {
+      accountSyncReady = accountSync.sync().then(ready => {
+        if (ready === false && !accountSync.storage.getItem(stableSaveKey)) {
+          document.getElementById('session-bar')?.removeAttribute('hidden');
+          status.textContent = accountSync.notice() || '请联网加载此家庭档案。';
+          return false;
+        }
+        return true;
+      }).catch(error => {
         if ([401, 403].includes(error.status)) { revoke(); return; }
         if (networkFailed(error)) {
           if (!cached) {
             document.getElementById('session-bar')?.removeAttribute('hidden');
             status.textContent = '请联网加载此家庭档案。';
             shell.hidden = shell.inert = true;
+            return false;
           }
           setOffline(true);
-          return;
+          return true;
         }
         if (!cached && !accountSync.storage.getItem(stableSaveKey)) {
           document.getElementById('session-bar')?.removeAttribute('hidden');
           status.textContent = syncFailure(error);
           shell.hidden = shell.inert = true;
-          return;
+          return false;
         }
         if (!closed()) status.textContent = syncFailure(error) + expiryNotice();
+        return true;
       });
     } else if (!cached) {
       document.getElementById('session-bar')?.removeAttribute('hidden');
@@ -876,6 +934,16 @@ async function launch(status) {
       });
     },
   };
+  // game.js captures syntheticGame at module evaluation time. Load it only
+  // after the account bridge and cached archive have been installed.
+  const gameModule = import('/play/game.js');
+  let gameModuleReady = false;
+  let archiveReady = !grant.account;
+  function revealIfReady() {
+    if (closed() || !gameModuleReady || !archiveReady || (grant.account && !offline && !limits)) return false;
+    shell.hidden = shell.inert = false;
+    return true;
+  }
   window.addEventListener('online', flush);
   if (grant.account) window.addEventListener('offline', flush);
   window.addEventListener('focus', flush);
@@ -903,7 +971,17 @@ async function launch(status) {
   else void flush();
   try {
     await gameModule;
-    if (!closed()) shell.hidden = shell.inert = false;
+    gameModuleReady = true;
+    if (!await accountSyncReady) return;
+    archiveReady = true;
+    if (grant.account && !offline) {
+      try { await refreshLimits(); } catch { /* A network failure switches to the cached, offline path. */ }
+      if (!offline && !limits) {
+        document.getElementById('session-bar')?.removeAttribute('hidden');
+        status.textContent = '正在确认今天的游戏次数，请保持联网后重试。';
+      }
+    }
+    revealIfReady();
   } catch (error) {
     if (!offline && !networkFailed(error)) throw error;
     assetUnavailable = true;

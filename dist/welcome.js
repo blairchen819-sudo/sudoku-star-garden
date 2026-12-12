@@ -1,7 +1,11 @@
 import config from './family-config.js';
-import { clearProfileQueues, localGrantClosed } from './client.js';
+import { clearProfileQueues, configurePrivateApi, localGrantClosed } from './client.js';
 import { grantKey, warmFamilyPlay } from './game-link.js';
 import { showGuestArchive } from './guest-archive.js';
+
+// The welcome page warms the account archive before entering /play/, so it
+// must use the same direct Supabase Edge transport as the play shell.
+configurePrivateApi(config);
 
 // Old public Sites cached the garden shell at root. Drop that worker/cache so an
 // online revisit always shows the unified digit login; guest localStorage stays.
@@ -44,6 +48,7 @@ const rootEntry = location.pathname === '/' || location.pathname === '/index.htm
 
 let value = '';
 let attempt = 0;
+let activeLoadController;
 
 function currentGrant() {
   try {
@@ -92,20 +97,27 @@ function showArchiveProgress(percent, text) {
   track.setAttribute('aria-valuenow', String(next));
 }
 
-async function loadFamilyArchive(grant) {
+async function loadFamilyArchive(grant, mine) {
+  activeLoadController?.abort();
+  const controller = new AbortController();
+  activeLoadController = controller;
   let shown = 12;
-  showArchiveProgress(shown, '正在读取家庭档案');
+  if (mine === attempt) showArchiveProgress(shown, '正在读取家庭档案');
   const creep = setInterval(() => {
+    if (mine !== attempt || controller.signal.aborted || shown >= 68) return;
     shown = Math.min(shown + 4, 68);
     showArchiveProgress(shown, '正在读取家庭档案');
   }, 250);
+  controller.signal.addEventListener('abort', () => clearInterval(creep), { once: true });
   try {
     await warmFamilyPlay(grant, (percent, text) => {
+      if (mine !== attempt || controller.signal.aborted) return;
       shown = Math.max(shown, percent);
       showArchiveProgress(shown, text);
-    });
+    }, { signal: controller.signal });
   } finally {
     clearInterval(creep);
+    if (activeLoadController === controller) activeLoadController = undefined;
   }
 }
 
@@ -130,18 +142,20 @@ function open() {
   }
   const savedGrant = currentGrant();
   if (savedGrant) {
+    activeLoadController?.abort();
     attempt++;
     const mine = attempt;
     error.textContent = '';
     dialog.classList.add('waiting');
     dialog.showModal();
-    loadFamilyArchive(savedGrant).then(() => {
+    loadFamilyArchive(savedGrant, mine).then(() => {
       if (mine === attempt) location.assign(target);
     }).catch(() => {
       if (mine === attempt) settle('家庭档案没有读完，请联网后再试。');
     });
     return;
   }
+  activeLoadController?.abort();
   attempt++;
   value = '';
   error.textContent = '';
@@ -178,14 +192,17 @@ async function confirm() {
   if (waiting()) return;
   const savedGrant = currentGrant();
   if (savedGrant && value.length === 0) {
+    activeLoadController?.abort();
+    const mine = ++attempt;
     dialog.classList.add('waiting');
     error.textContent = '';
     try {
-      await loadFamilyArchive(savedGrant);
+      await loadFamilyArchive(savedGrant, mine);
     } catch {
-      settle('家庭档案没有读完，请联网后再试。');
+      if (mine === attempt) settle('家庭档案没有读完，请联网后再试。');
       return;
     }
+    if (mine !== attempt) return;
     location.assign(target);
     return;
   }
@@ -216,7 +233,7 @@ async function confirm() {
   }
   value = '';
   try {
-    await loadFamilyArchive(JSON.parse(sessionStorage.getItem(grantKey)));
+    await loadFamilyArchive(JSON.parse(sessionStorage.getItem(grantKey)), mine);
   } catch {
     if (mine === attempt) settle('家庭档案没有读完，请联网后再试。');
     return;
@@ -226,12 +243,21 @@ async function confirm() {
 }
 
 dialog.querySelectorAll('.key.digit').forEach(key => key.addEventListener('click', () => addDigit(key.textContent.trim())));
+dialog.addEventListener('cancel', () => {
+  // A dismissed password dialog must not navigate after an in-flight request.
+  attempt++;
+  activeLoadController?.abort();
+  dialog.classList.remove('waiting');
+  const track = get('load-track');
+  if (track) track.hidden = true;
+});
 get('clear').addEventListener('click', () => erase(true));
 get('backspace').addEventListener('click', () => erase(false));
 confirmKey.addEventListener('click', () => void confirm());
 get('close').addEventListener('click', () => dialog.close());
 dialog.addEventListener('close', () => {
   attempt++;
+  activeLoadController?.abort();
   value = '';
   draw();
   error.textContent = '';

@@ -7,9 +7,106 @@ import { exportPlaySave, readFamily } from '../dist/family.js';
 import { monthKey, recordCompletion, redemptionOffer, monthlyProgress, redeemGift, setGift } from '../dist/rewards.js';
 import { applyDraw, collectedCount } from '../dist/dino-album.js';
 import { dinoAction, dinoRoundDuration, solutions, startDino } from '../dist/dino.js';
+import { createAccountSync } from '../dist/account-sync.js';
+import { readFile } from 'node:fs/promises';
+import { stageAccountPlay } from '../scripts/stage-sudoku-account.mjs';
 
 const first = Date.parse('2026-12-05T15:59:50Z');
 const newSave = () => readFamily(null, true);
+
+test('site staging keeps the private bridge ahead of game module evaluation and marks the optimistic opening save', async () => {
+  const entry = await readFile(new URL('../dist/game-link.js', import.meta.url), 'utf8');
+  assert.ok(entry.indexOf('globalThis.syntheticGame = {') < entry.indexOf("const gameModule = import('/play/game.js')"));
+  const source = await readFile(new URL('../dist/play/game.js', import.meta.url), 'utf8');
+  const staged = stageAccountPlay('game.js', source);
+  assert.ok(staged.indexOf('const view = sudokuView;') < staged.indexOf('const apply = () => write(() => {'));
+  assert.match(staged, /if \(privateGame\?\.atomicSudoku\) \{\s*const saved = rawSave;\s*writeFirstAccountMove\(\(\) => applyMove\(true, '数字填好了。', 'edit'\)\)/);
+  assert.match(staged, /if \(privateGame\?\.atomicSudoku && \(sudokuStarting \|\| sudokuInputPending\)\)/);
+  assert.match(staged, /sudokuInputPending = false;\s*syncSudokuAccess\(\);/);
+  assert.match(staged, /view !== sudokuView \|\| location\.hash !== '#sudoku'/);
+  assert.match(staged, /saveStorage\.setItem\(saveKey, snapshot, \{ sudokuOpening: openingSudoku \}\)/);
+});
+
+test('same-revision account reads attach cached active rounds again in a fresh page', async t => {
+  const priorStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const priorNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const values = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: key => values.delete(key),
+  } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    locks: { request: async (_name, work) => work() },
+  } });
+  t.after(() => {
+    if (priorStorage) Object.defineProperty(globalThis, 'localStorage', priorStorage);
+    else delete globalThis.localStorage;
+    if (priorNavigator) Object.defineProperty(globalThis, 'navigator', priorNavigator);
+    else delete globalThis.navigator;
+  });
+
+  const family = newSave();
+  const board = ensureRound(family, 'warmup');
+  family.protection.rounds.push({
+    game: 'sudoku', mode: 'play', round_id: board.id,
+    started_shanghai_date: '2026-12-05', started_at: first, end_reason: null,
+  });
+  const snapshot = JSON.parse(exportPlaySave(family, { includeOnline: true })).save;
+  const resumed = [];
+  const sync = createAccountSync({
+    request: async path => {
+      assert.equal(path, '/game/play-state');
+      return { revision: 4, snapshot };
+    },
+    key: 'synthetic-profile:same-revision:account:sudoku-star-garden-v6',
+    grant: { epoch: 3, collect: false },
+    beforeAdopt: async current => { await Promise.resolve(); resumed.push(current); },
+    changed: () => {},
+  });
+
+  assert.equal(await sync.sync(), true);
+  assert.equal(resumed.length, 1);
+  assert.equal(await sync.sync(), true);
+  assert.equal(resumed.length, 2);
+  assert.equal(resumed[1].protection.rounds[0].round_id, board.id);
+});
+
+test('rejected authoritative save replacement is marked so the UI drops its optimistic board', async t => {
+  const priorStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const priorNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const values = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: key => values.delete(key),
+  } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request: async (_name, work) => work() } } });
+  t.after(() => {
+    if (priorStorage) Object.defineProperty(globalThis, 'localStorage', priorStorage);
+    else delete globalThis.localStorage;
+    if (priorNavigator) Object.defineProperty(globalThis, 'navigator', priorNavigator);
+    else delete globalThis.navigator;
+  });
+  const remote = JSON.parse(exportPlaySave(newSave(), { includeOnline: true })).save;
+  const changes = [];
+  const sync = createAccountSync({
+    request: async (_path, method) => {
+      if (method === 'PUT') throw Object.assign(new Error('game_paused'), { status: 409 });
+      return { revision: 0, snapshot: remote };
+    },
+    key: 'synthetic-profile:rejected:account:sudoku-star-garden-v6',
+    grant: { epoch: 9, collect: false }, beforeAdopt: async () => {}, changed: detail => changes.push(detail),
+  });
+  await sync.sync();
+  const local = readFamily(null, true);
+  const round = ensureRound(local, 'warmup');
+  const cell = puzzleForRound('warmup', round).clues.indexOf(0);
+  editCell(round, cell, 1);
+  sync.storage.setItem('unused', JSON.stringify(local));
+  await sync.sync();
+  assert.ok(changes.some(detail => detail?.rejected === true));
+});
 
 function oldSave(at) {
   const family = newSave();

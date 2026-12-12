@@ -291,7 +291,7 @@ function localAhead(updated) {
     (question?.selected?.length ?? 0) > (incomingQuestion?.selected?.length ?? 0);
 }
 
-function refreshFromStorage({ peer = false } = {}) {
+function refreshFromStorage({ peer = false, rejected = false } = {}) {
   try {
     const { snapshot: incoming, legacy } = loadSnapshot();
     if (familySaved && legacy) {
@@ -306,7 +306,7 @@ function refreshFromStorage({ peer = false } = {}) {
         JSON.stringify(updated.rounds) !== JSON.stringify(game.rounds) ||
         JSON.stringify(updated.queuedRounds) !== JSON.stringify(game.queuedRounds) ||
         updated.completed.length !== game.completed.length;
-      if (!peer && localAhead(updated)) {
+      if (!peer && !rejected && localAhead(updated)) {
         if (updated.protection?.settings) {
           game = { ...game, protection: { ...game.protection, settings: updated.protection.settings } };
         }
@@ -342,7 +342,7 @@ function refreshFromStorage({ peer = false } = {}) {
   return true;
 }
 
-function refreshFamilyView({ key, oldValue, newValue, peer = false }) {
+function refreshFamilyView({ key, oldValue, newValue, peer = false, rejected = false }) {
   if (key === null || key === saveKey || (saveKeys.includes(key) && !saveStorage.getItem(saveKey))) {
     if (!privateGame && key === saveKey && newValue === null) {
       try {
@@ -351,7 +351,7 @@ function refreshFamilyView({ key, oldValue, newValue, peer = false }) {
     }
     const previousRewards = JSON.stringify(game.rewards);
     const albumBefore = starSnapshot();
-    refreshFromStorage({ peer });
+    refreshFromStorage({ peer, rejected });
     if (JSON.stringify(game.rewards) !== previousRewards) refreshRewards();
     dinoView.refresh();
     lobbyView?.refresh();
@@ -370,7 +370,7 @@ function refreshFamilyView({ key, oldValue, newValue, peer = false }) {
 window.addEventListener('storage', event => refreshFamilyView({
   key: event.key, oldValue: event.oldValue, newValue: event.newValue, peer: true,
 }));
-window.addEventListener('family-sync', () => refreshFamilyView({ key: saveKey }));
+window.addEventListener('family-sync', event => refreshFamilyView({ key: saveKey, rejected: event.detail?.rejected }));
 
 function say(message) {
   if (status.textContent !== message) status.textContent = message;
@@ -476,7 +476,7 @@ function setupRound({ synced = false } = {}) {
   board.append(...cells);
   for (let number = 1; number <= size; number += 1) {
     const button = makeButton(number);
-    button.addEventListener('click', () => queueBoardAction(() => enterNumber(number), editable));
+    button.addEventListener('click', () => queueBoardAction(options => enterNumber(number, options), editable));
     keypad.append(button);
   }
   render();
@@ -1058,6 +1058,7 @@ function sudokuReservation(id) {
 }
 
 let sudokuStarting = null;
+let sudokuInputPending = false;
 
 // A board is reserved by its first edit. Until then, show why it cannot start
 // instead of a board that looks playable.
@@ -1133,10 +1134,15 @@ function startPrivateSudoku(roundId) {
 
 // `canAct` keeps taps that would change nothing from using a daily start.
 // A queued tap applies to the cell that was selected when it was made.
+let sudokuView = 0;
+window.addEventListener('hashchange', () => { sudokuView++; });
+window.addEventListener('pagehide', () => { sudokuView++; });
+
 function queueBoardAction(action, canAct) {
   if (!ready) return;
   const roundId = activeRound().id;
   const index = selected;
+  const view = sudokuView;
   const apply = () => write(() => {
     if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award || get('sudoku').hidden) return;
     if (!privateGame && restoreStarScoreSave() && activeRound()?.award) {
@@ -1161,9 +1167,16 @@ function queueBoardAction(action, canAct) {
     }
   });
   if (!privateGame || activeRound().award || sudokuReservation(roundId)) return apply();
+  if (privateGame?.atomicSudoku && (sudokuStarting || sudokuInputPending)) {
+    say('正在确认开局，请稍等。');
+    return;
+  }
   if (!canAct()) return;
   let snapshot = null;
-  const starting = startPrivateSudoku(roundId);
+  let preview = null;
+  sudokuInputPending = Boolean(privateGame?.atomicSudoku);
+  const starting = startPrivateSudoku(roundId).catch(error =>
+    error?.message || '开局没有确认，请联网后重试。');
   const painting = write(() => {
     if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award || get('sudoku').hidden) return false;
     const shown = selected;
@@ -1177,25 +1190,44 @@ function queueBoardAction(action, canAct) {
     }
     const round = activeRound();
     snapshot = { index, value: round.values[index], marks: round.marks[index] };
-    return action({ persist: false }) !== false;
+    const changed = action({ persist: false }) !== false;
+    if (changed) preview = { value: round.values[index], marks: round.marks[index] };
+    return changed;
   });
+  function restorePreview() {
+    const round = activeRound();
+    if (!snapshot || !preview || round?.id !== roundId ||
+        round.values[index] !== preview.value || round.marks[index] !== preview.marks) return;
+    round.values[index] = snapshot.value;
+    round.marks[index] = snapshot.marks;
+    const last = round.undo.at(-1);
+    if (last?.index === index && last.value === snapshot.value && last.marks === snapshot.marks) round.undo.pop();
+    render();
+    syncSudokuAccess();
+  }
   return Promise.all([starting, painting]).then(([error, drawn]) => write(() => {
     const round = activeRound();
     if (error) {
-      if (drawn && snapshot && round?.id === roundId) {
-        round.values[snapshot.index] = snapshot.value;
-        round.marks[snapshot.index] = snapshot.marks;
-        const last = round.undo.at(-1);
-        if (last?.index === snapshot.index && last.value === snapshot.value && last.marks === snapshot.marks) round.undo.pop();
-        render();
-      }
+      if (drawn) restorePreview();
       if (ready && round?.id === roundId) say(error);
       return;
     }
-    if (!drawn || !refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award || get('sudoku').hidden) return;
+    if (!drawn || !refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award || get('sudoku').hidden ||
+        view !== sudokuView || location.hash !== '#sudoku') {
+      if (drawn) restorePreview();
+      return;
+    }
     selected = index;
-    if (sudokuReservation(roundId) || allowSudoku(activeRound())) applyMove(true, '数字填好了。', 'edit');
-  }));
+    if (privateGame?.atomicSudoku) {
+      const saved = rawSave;
+      writeFirstAccountMove(() => applyMove(true, '数字填好了。', 'edit'));
+      if (rawSave === saved) restorePreview();
+    } else if (sudokuReservation(roundId) || allowSudoku(activeRound())) applyMove(true, '数字填好了。', 'edit');
+    else restorePreview();
+  })).finally(() => {
+    sudokuInputPending = false;
+    syncSudokuAccess();
+  });
 }
 
 function erase() {
@@ -1401,7 +1433,7 @@ board.addEventListener('keydown', (event) => {
     queueBoardAction(erase, canErase);
   } else if (/^[1-9]$/.test(event.key) && Number(event.key) <= size) {
     event.preventDefault();
-    queueBoardAction(() => enterNumber(Number(event.key)), editable);
+    queueBoardAction(options => enterNumber(Number(event.key), options), editable);
   }
 });
 

@@ -25,11 +25,11 @@ function patchGame(replace, v14, twoCombinations, source) {
   // Star-card board actions may return a pending draw and restore the selected cell after it.
   const restoresSelection = source.includes('if (result?.then) return result.then(restoreSelection);');
   const undoMove = source.includes("  return applyMove(true, '已撤销刚才的操作。', 'undo');") ? 'return applyMove' : 'applyMove';
-  replace('function allowSudoku(round) {', `let sudokuView = 0;
-let openingSudoku = false;
+  const viewPrelude = source.includes('let sudokuView = 0;') ? '' : `let sudokuView = 0;
 window.addEventListener('hashchange', () => { sudokuView++; });
 window.addEventListener('pagehide', () => { sudokuView++; });
-
+`;
+  replace('function allowSudoku(round) {', `${viewPrelude}let openingSudoku = false;
 function writeFirstAccountMove(action) {
   const previous = game;
   const saved = rawSave;
@@ -54,8 +54,10 @@ function allowSudoku(round, deferSave = false) {`);
     replace('if (!reserved || !save()) {', 'if (!reserved || (!deferSave && !save())) {');
     replace('    if (error) return error;\n    await write(() => {',
       '    if (error || privateGame.atomicSudoku) return error;\n    await write(() => {');
-    replace('  const index = selected;\n  const apply = () => write(() => {',
-      '  const index = selected;\n  const view = sudokuView;\n  const apply = () => write(() => {\n    if (privateGame?.atomicSudoku && (view !== sudokuView || location.hash !== "#sudoku")) return;');
+    if (!source.includes('const view = sudokuView;')) replace('  const index = selected;\n  const apply = () => write(() => {',
+      '  const index = selected;\n  const view = sudokuView;\n  const apply = () => write(() => {');
+    replace('  const apply = () => write(() => {',
+      '  const apply = () => write(() => {\n    if (privateGame?.atomicSudoku && (view !== sudokuView || location.hash !== "#sudoku")) return;');
     if (restoresSelection) {
       replace(`    if (canAct() && (sudokuReservation(roundId) || allowSudoku(activeRound()))) {
       syncSudokuAccess();

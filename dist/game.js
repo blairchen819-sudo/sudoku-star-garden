@@ -476,7 +476,7 @@ function setupRound({ synced = false } = {}) {
   board.append(...cells);
   for (let number = 1; number <= size; number += 1) {
     const button = makeButton(number);
-    button.addEventListener('click', () => queueBoardAction(() => enterNumber(number), editable));
+    button.addEventListener('click', () => queueBoardAction(options => enterNumber(number, options), editable));
     keypad.append(button);
   }
   render();
@@ -1401,7 +1401,7 @@ board.addEventListener('keydown', (event) => {
     queueBoardAction(erase, canErase);
   } else if (/^[1-9]$/.test(event.key) && Number(event.key) <= size) {
     event.preventDefault();
-    queueBoardAction(() => enterNumber(Number(event.key)), editable);
+    queueBoardAction(options => enterNumber(Number(event.key), options), editable);
   }
 });
 

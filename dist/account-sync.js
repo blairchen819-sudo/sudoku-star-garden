@@ -1,4 +1,4 @@
-import { exportPlaySave, localId, readFamily } from '/play/family.js';
+import { exportPlaySave, localId, readFamily } from './play/family.js';
 
 function equalJson(left, right) {
   if (left === right) return true;
@@ -126,25 +126,25 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
   let stopped = false;
   const lock = (work) => navigator.locks.request(key + ':sync', work);
 
-  function resumeRounds(snapshot) {
-    void Promise.resolve(beforeAdopt(snapshot)).catch(() => {});
+  async function resumeRounds(snapshot) {
+    try { await beforeAdopt(snapshot); } catch { /* Round recovery reports status through its callback. */ }
   }
 
   async function adopt(remote, failure, equivalent = false) {
     if (stopped) return;
     const current = read();
     if (!failure && remote.revision < current.revision) {
-      resumeRounds(remote.snapshot);
+      await resumeRounds(remote.snapshot);
       return;
     }
     if (equivalent && (current.draft || current.openings?.length)) {
       // Edits made during the request still need to be sent.
       put({ ...current, revision: remote.revision, pending: null, base: remote.snapshot });
-      resumeRounds(remote.snapshot);
+      await resumeRounds(remote.snapshot);
       return;
     }
     if (!failure && !equivalent && hasUpdates(current)) {
-      resumeRounds(remote.snapshot);
+      await resumeRounds(remote.snapshot);
       return;
     }
     const local = mergeDeviceLocal(remote.snapshot, current.local, Boolean(grant.collect));
@@ -157,9 +157,9 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
       game_paused: '家长已暂停游戏，待送的本机改动未生效。',
       redemption_rejected: '兑换条件有变化，待送的本机改动未生效。',
     })[failure] ?? '待送存档未通过验证，已载入家庭档案。';
-    changed();
+    changed({ rejected: Boolean(failure) });
     // Round resume talks to the server. The save is already local, so login can draw first.
-    resumeRounds(remote.snapshot);
+    await resumeRounds(remote.snapshot);
   }
 
   async function exchange() {
@@ -169,10 +169,18 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
         const remote = await request('/game/play-state');
         if (stopped) return;
         record = read();
-        if (!hasUpdates(record) && (record.local === null || remote.revision > record.revision)) await adopt(remote);
+        let adopted = false;
+        if (!hasUpdates(record) && (record.local === null || remote.revision > record.revision)) {
+          await adopt(remote);
+          adopted = true;
+        }
         // A local opening may arrive during the remote read. Its events
         // cannot attach until the save operation has committed.
-        if (!hasUpdates(read())) return true;
+        if (!hasUpdates(read())) {
+          // Same-revision reads skip adoption; a fresh page still needs to attach cached rounds.
+          if (!adopted && read().local) await resumeRounds(projectSave(read().local));
+          return true;
+        }
         continue;
       }
       if (!record.pending) {

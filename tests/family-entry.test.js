@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   ENTRY_FREE_FAILURES, ENTRY_MAX_LOCK_MS, ENTRY_WINDOW_FAILURES, ENTRY_WINDOW_MS, FAMILY_CODE_LENGTH,
   entryLockMs, failedEntry, familyCodeHash, validFamilyCode, weakFamilyCode,
@@ -260,7 +261,7 @@ test('changing the family code bumps generation and closes old grants; email OLD
 });
 
 test('the configuration script prints only a salted keyed hash of the code', () => {
-  const script = new URL('../scripts/family-entry-code.mjs', import.meta.url).pathname;
+  const script = fileURLToPath(new URL('../scripts/family-entry-code.mjs', import.meta.url));
   const run = (input, ...args) => spawnSync(process.execPath, [script, ...args], {
     input, encoding: 'utf8', env: { ...process.env, SUDOKU_FAMILY_ENTRY_KEY: SYNTHETIC_ENTRY_KEY },
   });
@@ -324,7 +325,7 @@ test('admin-initial parent code allows one household-chosen weak PIN; default pa
   assert.match(stored.salt, /^[a-f0-9]{32}$/);
   assert.match(stored.code_hash, /^[a-f0-9]{128}$/);
 
-  const script = new URL('../scripts/family-parent-code.mjs', import.meta.url).pathname;
+  const script = fileURLToPath(new URL('../scripts/family-parent-code.mjs', import.meta.url));
   const run = (input, env, ...args) => spawnSync(process.execPath, [script, ...args], {
     input, encoding: 'utf8', env: { ...process.env, SUDOKU_FAMILY_ENTRY_KEY: SYNTHETIC_ENTRY_KEY, ...env },
   });

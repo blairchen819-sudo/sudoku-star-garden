@@ -42,25 +42,22 @@ if (args[0] === '--site') {
     JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role === 'anon';
   if (!anonKey && !/^sb_publishable_[\w-]+$/.test(key ?? '')) throw new Error('Supply only a publishable or anon API key');
   const dist = args[2] ? pathToFileURL(args[2].replace(/\/$/, '') + '/') : new URL('dist/', root);
-  const stagedPlay = await readFile(new URL('play/family-stars.js', dist)).then(() => true, error => {
-    if (error.code !== 'ENOENT') throw error;
-    return false;
-  });
-  if (stagedPlay) {
-    const configPath = 'family-config.js';
-    const active = JSON.parse((await readFile(new URL(configPath, dist), 'utf8'))
-      .replace(/^export default /, '').replace(/;\s*$/, ''));
-    await mkdir(site, { recursive: true });
-    await cp(dist, site, { recursive: true });
-    await writeFile(new URL(configPath, site), 'export default ' + JSON.stringify({ url, key }) + ';\n');
-    for (const page of ['play/index.html', 'parent/index.html', 'family/index.html']) {
-      const path = new URL(page, site);
-      const html = await readFile(path, 'utf8');
-      if (html.split(active.url).length !== 2) throw new Error('Expected one family API origin in ' + page);
-      await writeFile(path, html.replace(active.url, url));
-    }
-    await playManifest(site, { write: true, stars: true });
-  } else await stageLegacySite(dist, api, url, key);
+  const configPath = 'family-config.js';
+  const active = JSON.parse((await readFile(new URL(configPath, dist), 'utf8'))
+    .replace(/^export default /, '').replace(/;\s*$/, ''));
+  await mkdir(site, { recursive: true });
+  await cp(dist, site, { recursive: true });
+  await writeFile(new URL(configPath, site), 'export default ' + JSON.stringify({ url, key }) + ';\n');
+  for (const page of ['index.html', 'join/index.html', 'play/index.html']) {
+    const path = new URL(page, site);
+    const html = await readFile(path, 'utf8');
+    if (html.split(active.url).length !== 2) throw new Error('Expected one family API origin in ' + page);
+    await writeFile(path, html.replace(active.url, url));
+  }
+  const stagedGamePath = new URL('play/game.js', site);
+  const stagedGame = stageAccountPlay('game.js', await readFile(stagedGamePath, 'utf8'));
+  await writeFile(stagedGamePath, stagedGame);
+  await playManifest(site, { write: true, stars: true });
 }
 
 async function stageLegacySite(dist, api, url, key) {

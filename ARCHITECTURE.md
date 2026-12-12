@@ -4,6 +4,14 @@
 
 > 最近核对：2026-12-11。家庭密码确认后，在密码对话框里读完家庭档案再进入 `/play/`。下面第 1–3 节仍是 2026-12-05 静态游戏的模块图，家庭云档、Edge 函数和 `private/` 以代码为准。版本管理改为 GitHub 仓库，见 `AGENTS.md`。
 
+> 家庭账号运行链（2026-12-13）：`dist/welcome.js` 配置家庭 API 并缓存档案，随后跳转 `/play/`。`dist/game-link.js` 先校验会话、读/同步本机档案并设置 `globalThis.syntheticGame`，然后才导入 `dist/play/game.js`；后者在模块初始化时捕获桥接对象。登录大厅保持隐藏，直到游戏模块、档案和首次账号额度读取就绪。额度暂时失败时后续同步恢复成功会打开大厅。离线时从 profile 与 epoch 专属缓存读取档案；恢复联网后再次校验额度。Same-revision play-state 响应仍调用续局恢复回调，以便新页面重新 attach 活跃局。服务端拒绝首笔保存时，UI 按 authoritative 通知放弃乐观棋盘，避免下次保存重发被拒内容。
+
+> 数独首笔暂存：Sites 的 atomic-start 变换在服务端开局预览后，只允许一个乐观输入等待回执；成功时 `writeFirstAccountMove` 将数字和 `sudokuOpening` 标记一起写入，拒绝时恢复原格。等待期间的撤销、擦除和清空输入不另行写存档。
+
+> 星座图鉴调用路径：活动页面由 `dist/play/game.js` 的 `loadStars()` 动态加载 `star-album.js` 与 `star-view.js`，并独立加载 `star-ledger.js`，之后调用 `setupStars()`。`dist/play/family-stars.js` 是随离线包提供的旧迁移辅助模块；生产入口没有导入它，也不依赖其 `readStars`/`clearStars` 桥接或 `stars=v2` 握手。未把此既有接线状态当成本次登录回归。
+
+> Sites 候选暂存由 `scripts/stage-supabase-direct.mjs` 从 `dist/` 复制并只改 public API 配置，再对 `play/game.js` 应用 `stageAccountPlay`，最后重算 `/play/` service-worker manifest。不要把直接打开的 `dist/play/game.js` 当作已应用 hosted atomic-start 转换的 Sites 包。
+
 ## 1. 约束
 
 - 纯静态站点，无构建、无运行时依赖、无第三方库，浏览器原生 ES 模块。部署目录是 `dist/`。
