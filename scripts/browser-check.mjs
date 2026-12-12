@@ -12,6 +12,7 @@ import legacyMediumSix from '../dist/library/medium6.js';
 import { newRewards, recordCompletion, setGift } from '../dist/rewards.js';
 import { LEVELS } from '../dist/puzzles.js';
 import { FAMILY_SAVE_KEY } from '../dist/family.js';
+import { dismissStarCardDialog } from './star-dialog.mjs';
 
 const require = createRequire(import.meta.url);
 const { webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -203,7 +204,10 @@ async function libraryCounts(page, level, solved) {
   assert.deepEqual((await row.allTextContents()).map(Number), [total, solved, total - solved]);
 }
 
-const openLibrary = page => button(page, '题库').tap();
+const openLibrary = async page => {
+  await dismissStarCardDialog(page);
+  await button(page, '题库').tap();
+};
 const closeLibrary = page => page.locator('#library-close').tap();
 const boardId = page => page.locator('#board').getAttribute('data-puzzle-id');
 const localSave = page => page.evaluate(key => JSON.parse(localStorage.getItem(key)), FAMILY_SAVE_KEY);
@@ -223,6 +227,8 @@ async function solve(page, level, stopBefore = -1) {
       await key(page, solution[index]).tap();
     }
   }
+  // First valid settlement opens the constellation draw modal; clear it for later taps.
+  await dismissStarCardDialog(page);
 }
 
 async function checkHelpAndFeedback(page, level) {
@@ -804,6 +810,7 @@ try {
   for (const tab of [oldTab, peer]) {
     await text(tab, '#status', /过关啦！获得 20 分/);
     await text(tab, '#score', /^40$/);
+    await dismissStarCardDialog(tab);
   }
   const savedV4 = await localSave(oldTab);
   assert.deepEqual(savedV4.completed, [established.id, playing.id]);
@@ -872,8 +879,9 @@ try {
     await page.waitForLoadState('networkidle');
     const loaded = await page.evaluate(() => performance.getEntriesByType('resource')
       .map(entry => new URL(entry.name).pathname).filter(pathname => pathname.includes('/library/')));
-    const publicAssets = ['manifest', 'membership', 'membership6-new', ...Object.keys(LEVELS),
-      ...sixTiers.map(tier => tier.level + '-new')];
+    // dino-two / dino-three are static imports of the shared family app (pre-star-card baseline).
+    const publicAssets = ['dino-three', 'dino-two', 'manifest', 'membership', 'membership6-new',
+      ...Object.keys(LEVELS), ...sixTiers.map(tier => tier.level + '-new')];
     assert.deepEqual([...new Set(loaded)].sort(), publicAssets.map(file => '/library/' + file + '.js').sort());
     await openLibrary(page);
     assert.equal(await page.locator('#library-usage tr').count(), 7);
@@ -902,7 +910,10 @@ try {
     for (const tab of [page, other]) await cell(tab, last).tap();
     await Promise.all([page, other].map(tab => key(tab, first.solution[last]).evaluate(node => node.click())));
     await libraryCounts(observer, 'warmup', 1);
-    for (const tab of [page, other]) await text(tab, '#score', /^10$/);
+    for (const tab of [page, other]) {
+      await text(tab, '#score', /^10$/);
+      await dismissStarCardDialog(tab);
+    }
     const saved = await localSave(page);
     assert.deepEqual(saved.completed, [first.id]);
     assert.equal(saved.rewards.months['2026-12'].completions.length, 1);

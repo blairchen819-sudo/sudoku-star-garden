@@ -31,33 +31,34 @@ function answerIndexes(cards, count) {
   return found;
 }
 
-function clearOnce(game, rolls = [0, 1, 2, 3, 4, 5, 6, 7]) {
+// Two distinct value combinations clear a normal question and deal the next one.
+function clearQuestion(game, rolls = [0, 1, 2, 3, 4, 5, 6, 7], now) {
   const run = game.dino.run;
   const question = currentQuestion(run);
-  const selected = answerIndexes(question.cards, run.count)[0];
-  assert.ok(selected, 'expected a solvable selection');
-  question.selected = selected;
-  assert.equal(
-    dinoAction(game, { id: run.id, number: run.questions.length, selected: selected.join(',') },
-      { type: 'submit' }, at + run.questions.length * 10, rolls),
-    null,
-  );
+  const seen = new Set();
+  const picks = answerIndexes(question.cards, run.count).filter(indexes => {
+    const key = indexes.map(index => question.cards[index]).sort((a, b) => a - b).join('+');
+    return !seen.has(key) && seen.add(key);
+  }).slice(0, 2);
+  assert.equal(picks.length, 2, 'expected two distinct combinations');
+  const number = run.questions.length;
+  for (const selected of picks) {
+    question.selected = selected;
+    assert.equal(
+      dinoAction(game, { id: run.id, number, selected: selected.join(',') },
+        { type: 'submit' }, now ?? question.dealtAt + 10, rolls),
+      null,
+    );
+  }
 }
 
 function completeRound(game, id, count = 2, now = at, rolls) {
   const bag = rolls ? [...rolls] : Array.from({ length: 400 }, (_, index) => index * 3 + 1);
   assert.equal(startDino(game.dino, count, now, id, bag), null);
   for (let step = 0; step < DINO_QUESTIONS_PER_ROUND; step += 1) {
-    if (!game.dino.run) break;
-    clearOnce(game, bag);
-    if (!game.dino.run) break;
-    if (completedQuestionCount(game.dino.run) < DINO_QUESTIONS_PER_ROUND) {
-      assert.equal(dinoAction(game, {
-        id: game.dino.run.id,
-        number: game.dino.run.questions.length,
-        selected: '',
-      }, { type: 'next' }, now + 1000 + step, bag), null);
-    }
+    assert.ok(game.dino.run);
+    assert.equal(completedQuestionCount(game.dino.run), step);
+    clearQuestion(game, bag);
   }
   assert.equal(game.dino.run, null);
   assert.equal(game.dino.last.reason, 'completed');
@@ -94,23 +95,23 @@ test('legacy low quotas cannot truncate the fixed ten-by-three rule', () => {
   assert.equal(normalized.run.settings.questions, DINO_QUESTIONS_PER_ROUND);
 });
 
-test('incomplete end and timeout show session score but never credit, draw, or consume a slot', () => {
+test('incomplete end and timeout score 0 and never credit, draw, or consume a slot', () => {
   const game = fresh();
   startDino(game.dino, 2, at, 'dino:incomplete', [0, 1, 2, 3, 4, 5, 6]);
-  clearOnce(game);
-  assert.ok(game.dino.run.score > 0);
+  clearQuestion(game);
+  assert.equal(game.dino.run.score, 0);
   assert.equal(finishDino(game, at + 500, 'ended', [0]), true);
   assert.equal(game.dino.last.draw, null);
   assert.equal(game.dino.last.reason, 'ended');
   assert.equal(game.dino.last.completed, 1);
   assert.equal(game.dino.last.credited, false);
-  assert.ok(game.dino.last.score > 0);
+  assert.equal(game.dino.last.score, 0);
   assert.equal(allowance(game.dino, at + 500).completes, 3);
   assert.equal(monthlyProgress(game.rewards, at + 500).earned, 0);
 
   startDino(game.dino, 2, at + 600, 'dino:timeout', [1, 2, 3, 4, 5, 6, 7]);
+  clearQuestion(game);
   const deadline = game.dino.run.deadline;
-  clearOnce(game);
   assert.equal(finishDino(game, deadline, 'time', [1]), true);
   assert.equal(game.dino.last.draw, null);
   assert.equal(game.dino.last.reason, 'time');
@@ -122,7 +123,7 @@ test('incomplete end and timeout show session score but never credit, draw, or c
 test('skipping an unfinished question is rejected', () => {
   const game = fresh();
   startDino(game.dino, 2, at, 'dino:no-skip', [0, 1, 2, 3, 4, 5]);
-  assert.match(dinoAction(game, { id: 'dino:no-skip', number: 1, selected: '' }, { type: 'next' }, at), /还没凑出 10/);
+  assert.match(dinoAction(game, { id: 'dino:no-skip', number: 1, selected: '' }, { type: 'next' }, at), /自动进下一题/);
   assert.equal(game.dino.run.questions.length, 1);
 });
 

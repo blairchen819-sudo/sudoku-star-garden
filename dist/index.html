@@ -2,164 +2,62 @@
 <html lang="zh-Hans">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://whchzfmkhmfkfyiaquhq.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#fff9ed">
-  <title>星星数独</title>
+  <meta name="theme-color" content="#20205b">
+  <title>星星数独｜一起玩吧</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./game.js"></script>
+  <link rel="stylesheet" href="/welcome.css">
+  <script type="module" src="/welcome.js"></script>
 </head>
 <body>
-  <header class="masthead">
-    <nav class="game-choice" aria-label="选择游戏">
-      <button id="choose-sudoku" type="button" aria-pressed="true"><span aria-hidden="true">✦</span> 星星数独</button>
-      <button id="choose-dino" type="button" aria-pressed="false"><span aria-hidden="true">🦕</span> 恐龙凑十</button>
-    </nav>
-    <div class="rewards">
-      <span id="sudoku-total" class="total"><span aria-hidden="true">★</span> 总积分 <strong id="score">0</strong></span>
-      <button id="collection" type="button">贴纸册</button>
-      <button id="monthly" type="button" aria-haspopup="dialog">每月挑战</button>
-      <button id="gifts" type="button" aria-haspopup="dialog">礼物</button>
-      <button id="library" type="button">题库</button>
+<main class="page" id="welcome">
+  <header class="topbar"><span class="brand-star" aria-hidden="true">✦</span><span>星星数独</span><small>一起发现数字里的星光</small></header>
+  <section class="hero" aria-labelledby="title">
+    <div class="copy">
+      <h1 id="title">准备好<br>点亮星星了吗？</h1>
+      <p>和家人一起，把数字放进星星棋盘。</p>
+      <button class="play" id="start" type="button" disabled>开始玩</button>
     </div>
-  </header>
-  <main id="sudoku" aria-label="星星数独">
-    <div class="intro">
-      <h1>给星星找座位</h1>
-      <p id="instruction">先点格子，再选数字。每行、每列、每个小宫里的数字都只出现一次。</p>
+    <svg class="art" id="art" viewBox="0 0 540 450" role="img" aria-label="星光围绕着一张蓝紫色九宫格数独棋盘">
+      <ellipse cx="284" cy="395" rx="174" ry="20" fill="#252662" opacity=".10"/><circle cx="282" cy="218" r="179" fill="#f8dfa0" opacity=".52"/><circle cx="282" cy="218" r="151" fill="#e8efff"/>
+      <path d="M114 191 127 173l4 19 19 8-19 5-7 19-5-19-19-7zM432 141l9-14 3 15 15 5-15 4-5 15-4-15-14-5zM405 317l8-12 3 13 12 4-12 4-4 13-4-13-12-4zM163 344l6-10 3 11 11 4-11 3-4 11-3-11-11-4z" fill="#e9b634"/>
+      <g fill="#fff" opacity=".9"><circle cx="170" cy="126" r="4"/><circle cx="387" cy="206" r="3"/><circle cx="213" cy="363" r="4"/><circle cx="385" cy="106" r="3"/><circle cx="129" cy="274" r="3"/></g>
+      <g transform="rotate(-5 282 220)"><rect x="161" y="97" width="242" height="242" rx="25" fill="#21235f" opacity=".12" transform="translate(0 9)"/><rect x="153" y="87" width="242" height="242" rx="25" fill="#fffdf7" stroke="#242664" stroke-width="7"/><rect x="166" y="100" width="216" height="216" rx="11" fill="#eef2ff"/>
+        <path d="M238 100v216M310 100v216M166 172h216M166 244h216" stroke="#a9b7e4" stroke-width="2"/><path d="M238 100v216M310 100v216M166 172h216M166 244h216" stroke="#626caa" stroke-width="3" stroke-dasharray="2 70"/>
+        <g font-family="system-ui,sans-serif" font-size="30" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="#303477"><text x="202" y="136">4</text><text x="274" y="136">8</text><text x="346" y="136">2</text><text x="202" y="208">9</text><text x="346" y="208">6</text><text x="202" y="280">3</text><text x="274" y="280">5</text><text x="346" y="280">1</text></g>
+        <circle cx="274" cy="208" r="28" fill="#ffdf76"/><path d="m274 185 7 15 17 2-12 11 3 17-15-8-15 8 3-17-12-11 17-2z" fill="#e4a91e"/>
+      </g><path d="M174 78c14-23 41-35 70-35" fill="none" stroke="#f6c64c" stroke-width="3" stroke-linecap="round"/><circle cx="242" cy="41" r="5" fill="#f6c64c"/>
+    </svg>
+  </section>
+  <div class="foot">一个家庭密码，全家一起玩</div>
+  <section id="guest-archive" class="guest-archive" hidden>
+    <p id="guest-archive-summary"></p>
+    <button type="button" id="guest-archive-download">下载本机旧档</button>
+  </section>
+</main>
+<dialog id="password" aria-labelledby="dialog-title">
+  <div class="modal" id="modal">
+    <button type="button" class="close" id="close" aria-label="关闭密码输入">×</button>
+    <h2 id="dialog-title">输入家庭密码</h2>
+    <p class="hint" id="hint">输入 6 位数字，和家人一起开始玩</p>
+    <div class="dots" role="status" aria-label="已输入 0 位" id="dots"></div>
+    <div class="error" id="error" aria-live="polite"></div>
+    <div class="keys" id="keys" role="group" aria-label="数字键盘">
+      <button type="button" class="key digit">1</button><button type="button" class="key digit">2</button><button type="button" class="key digit">3</button>
+      <button type="button" class="key digit">4</button><button type="button" class="key digit">5</button><button type="button" class="key digit">6</button>
+      <button type="button" class="key digit">7</button><button type="button" class="key digit">8</button><button type="button" class="key digit">9</button>
+      <button type="button" class="key action" id="clear">清空</button><button type="button" class="key digit">0</button><button type="button" class="key action" id="backspace" aria-label="退格">⌫ 退格</button>
+      <button type="button" class="key confirm" id="confirm">确认</button>
     </div>
-    <div class="game">
-      <section class="puzzle" aria-label="数独题目">
-        <div id="modes" class="modes" role="group" aria-label="选择棋盘"></div>
-        <div id="levels" class="levels" role="group" aria-label="选择难度"></div>
-        <div id="board" class="board" role="group" aria-label="数独棋盘" aria-describedby="instruction"></div>
-        <div class="progress">
-          <span id="given-count" hidden></span>
-          <progress id="progress" aria-label="填格进度"></progress>
-          <span id="progress-text"></span>
-        </div>
-      </section>
-      <section class="controls" aria-label="填数和操作">
-        <div class="toolbox">
-          <div class="tools">
-            <button id="undo" type="button">↶ 撤销</button>
-            <button id="erase" type="button">擦除</button>
-            <button id="notes" type="button" aria-pressed="false">笔记</button>
-          </div>
-          <div id="keypad" class="keypad" role="group" aria-label="数字键"></div>
-          <div class="actions">
-            <button id="check" class="primary" type="button">检查</button>
-            <button id="new" type="button">换一题</button>
-            <button id="help" type="button">怎么玩</button>
-          </div>
-        </div>
-        <div class="orbit-card">
-          <div class="art" aria-hidden="true">
-            <span class="orbit"></span><span class="planet"></span>
-            <span class="spark spark-one">✦</span><span class="spark spark-two">✧</span>
-            <span class="mascot"><span class="face"></span></span>
-          </div>
-          <div class="feedback">
-            <p id="status" role="status" aria-atomic="true"></p>
-            <p id="save-warning" role="status" hidden>这台浏览器暂时无法保存，刷新后可能丢失进度。</p>
-          </div>
-        </div>
-      </section>
+    <div class="wait" role="status"><span class="waitmark" aria-hidden="true">◌</span><span id="wait-label">正在确认…</span>
+      <div class="load-track" id="load-track" hidden role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="读取家庭档案">
+        <div class="load-bar" id="load-bar"></div>
+      </div>
     </div>
-  </main>
-  <main id="dino" aria-labelledby="dino-title" hidden>
-    <header class="dino-header">
-      <div>
-        <h1 id="dino-title">恐龙凑十</h1>
-        <p>先说出你的想法，再点数字牌，凑成 10。</p>
-      </div>
-      <div class="dino-header-tools">
-        <p id="dino-quota"></p>
-        <button id="dino-album-open" type="button">恐龙图鉴</button>
-      </div>
-    </header>
-    <section id="dino-lobby" class="dino-panel" aria-label="选择难度">
-      <div class="dino-modes">
-        <button id="dino-two" type="button"><strong>入门</strong><span>选 2 张凑成 10</span></button>
-        <button id="dino-three" type="button"><strong>进阶</strong><span>选 3 张凑成 10</span></button>
-      </div>
-      <p id="dino-limits"></p>
-      <p id="dino-companion" class="dino-companion" hidden></p>
-      <div id="dino-result" role="status" hidden>
-        <p id="dino-result-text"></p>
-        <div id="dino-draw" class="dino-draw" hidden></div>
-        <button id="dino-open-from-result" type="button" hidden>打开图鉴</button>
-      </div>
-    </section>
-    <section id="dino-play" class="dino-panel" aria-label="凑十题目" hidden>
-      <div class="dino-ribbon">
-        <p id="dino-position"></p>
-        <p id="dino-score"></p>
-      </div>
-      <div class="dino-trail" aria-hidden="true">
-        <div class="dino-trail-track">
-          <span class="dino-trail-prints"></span>
-          <span id="dino-trail-buddy" class="dino-trail-buddy">🦕</span>
-        </div>
-        <p id="dino-time" role="timer">剩 0 秒</p>
-      </div>
-      <p id="dino-equation"></p>
-      <div id="dino-cards" role="group" aria-label="数字牌"></div>
-      <p id="dino-feedback" role="status"></p>
-      <div class="dino-actions">
-        <button id="dino-submit" class="primary" type="button">确定这组牌</button>
-        <button id="dino-next" type="button">下一题</button>
-        <button id="dino-finish" type="button">结束这局</button>
-      </div>
-    </section>
-    <p id="dino-notice" role="status" hidden></p>
-    <details class="dino-rules">
-      <summary>积分和抽卡怎么算</summary>
-      <p>每个新答案得 10 分，再加速度分。每题刚发出时速度分是 5 分，每过满 2 秒少 1 分，最低 0 分。</p>
-      <p>速度分 = max(0, 5 − ⌊这题已用秒数 ÷ 2⌋)。换顺序或换同数字的牌还是同一组。错答、重复和超时都是 0 分。</p>
-      <p>一道题至少正确凑出一次 10 才算完成；多解可继续得分，但不重复计题。做满 10 题才算完整一局：抽卡和月积分一次结算。提前结束或超时只显示本次答题反馈，不抽卡、不记入月积分，也不占用今天的三局额度。</p>
-      <p>入门只抽通用 15 种；进阶 70% 专属、30% 通用。重复的卡只加张数，不加分。积分会和数独积分一起存进本月余额。</p>
-    </details>
-  </main>
-  <dialog id="dino-album" aria-labelledby="dino-album-title">
-    <div class="dino-album-head">
-      <button type="button" id="dino-album-back" hidden>返回全部卡片</button>
-      <h2 id="dino-album-title">恐龙图鉴</h2>
-      <p id="dino-album-progress"></p>
-      <button type="button" id="dino-album-close">关闭</button>
-    </div>
-    <div id="dino-album-detail" class="dino-album-detail" hidden></div>
-    <div id="dino-album-grid" class="dino-album-grid"></div>
-  </dialog>
-  <dialog id="modal" aria-labelledby="modal-title">
-    <h2 id="modal-title"></h2>
-    <div id="modal-content"></div>
-    <div class="modal-actions">
-      <button type="button" id="close">关闭</button>
-      <button type="button" class="primary" id="confirm" hidden>确定</button>
-    </div>
-  </dialog>
-  <dialog id="library-dialog" aria-labelledby="library-title">
-    <h2 id="library-title">题库</h2>
-    <p>完成记录保存在这台设备的当前浏览器里。</p>
-    <p id="library-history" hidden>过去的累计积分已保留。题库用量从可追踪的题目记录起算。</p>
-    <table class="library-table">
-      <thead><tr><th scope="col">棋盘与难度</th><th scope="col">总题数</th><th scope="col">已解数</th><th scope="col">剩余可解数</th></tr></thead>
-      <tbody id="library-usage"></tbody>
-    </table>
-    <div class="modal-actions">
-      <button type="button" id="library-close">关闭</button>
-    </div>
-  </dialog>
-  <dialog id="reward-dialog" aria-labelledby="reward-title">
-    <h2 id="reward-title"></h2>
-    <p id="reward-message" role="status"></p>
-    <div id="reward-content"></div>
-    <div class="modal-actions">
-      <button type="button" id="reward-close">关闭</button>
-    </div>
-  </dialog>
+    <p class="access-note">密码只在本次输入时显示为圆点</p>
+  </div>
+</dialog>
 </body>
 </html>

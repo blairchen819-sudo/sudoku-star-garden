@@ -18,9 +18,23 @@ export function catalogLevelForId(id) {
   return currentLevels.get(id) ?? previousLevels.get(id);
 }
 
+// Literal imports keep the catalogs available to the Edge Function bundler.
+const catalogFiles = {
+  warmup: () => import('./library/warmup.js'),
+  easy: () => import('./library/easy.js'),
+  medium: () => import('./library/medium.js'),
+  hard: () => import('./library/hard.js'),
+  easy6: () => import('./library/easy6.js'),
+  medium6: () => import('./library/medium6.js'),
+  hard6: () => import('./library/hard6.js'),
+  'easy6-new': () => import('./library/easy6-new.js'),
+  'medium6-new': () => import('./library/medium6-new.js'),
+  'hard6-new': () => import('./library/hard6-new.js'),
+};
+
 function loadFile(name) {
   if (!loading.has(name)) {
-    const pending = import(`./library/${name}.js`).then(({ default: entries }) => {
+    const pending = catalogFiles[name]().then(({ default: entries }) => {
       libraries.set(name, { entries, byId: new Map(entries.map(entry => [entry[0], entry])) });
       return entries;
     }).catch(error => {
@@ -50,6 +64,13 @@ export function loadLibrary(level) {
 
 export function loadSavedPuzzle(level, id) {
   if (previousLevels.get(id) === level && !currentLevels.has(id)) return loadFile(level);
+}
+
+export function puzzleCatalogReady(level, id) {
+  if (!Object.hasOwn(LEVELS, level)) return true;
+  if (!libraries.has(currentFile(level))) return false;
+  if (id && previousLevels.get(id) === level && !currentLevels.has(id)) return libraries.has(level);
+  return true;
 }
 
 export function libraryEntries(level) {

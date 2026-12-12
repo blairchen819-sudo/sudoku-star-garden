@@ -1,12 +1,9 @@
 import {
-  NAME_LIMIT, beijingDay, monthKey, monthlyProgress, redeemGift, redemptionOffer, setGift, setGiftActive, weekKey,
+  NAME_LIMIT, PARENT_CREDIT_SOURCE, beijingDay, monthKey, monthlyProgress, redeemGift, redemptionOffer, setGift, setGiftActive, weekKey,
 } from './rewards.js';
 
-import { beginPinAttempt, pinDigest, validPin, verifyPinAttempt } from './family.js';
-import {
-  DINO_DAILY_COMPLETE_ROUNDS, DINO_FIELDS, DINO_LIMITS, DINO_QUESTIONS_PER_ROUND, DINO_RULE_COPY,
-  normalizeSettings, validSettings,
-} from './dino.js';
+import { GAME_NAMES, beginPinAttempt, pinDigest, validPin, verifyPinAttempt } from './family.js';
+import { DINO_RULE_COPY } from './dino.js';
 
 const get = (id) => document.getElementById(id);
 
@@ -45,7 +42,7 @@ function monthLabel(month) {
   return `${year} 年 ${Number(number)} 月`;
 }
 
-export function setupRewards({ getFamily, synchronize, canRedeem, update, localId }) {
+export function setupRewards({ getFamily, synchronize, canRedeem, update, localId, account, redeem = update }) {
   const dialog = get('reward-dialog');
   const content = get('reward-content');
   const title = get('reward-title');
@@ -96,7 +93,8 @@ export function setupRewards({ getFamily, synchronize, canRedeem, update, localI
           at, name: `兑换 · ${name}`, change: `−${cost} 分（使用 ${cost} 分）`,
         })),
         ...[...record.completions].reverse().map(({ at, points, source }) => ({
-          at, name: source === 'dino' ? '恐龙凑十' : '星星数独', change: `+${points} 分`,
+          at, name: source === PARENT_CREDIT_SOURCE ? '家长加分'
+            : GAME_NAMES[source === 'dino' ? 'dino-ten' : source] ?? GAME_NAMES.sudoku, change: `+${points} 分`,
         })),
       ].sort((a, b) => b.at - a.at);
       if (!entries.length) continue;
@@ -181,7 +179,7 @@ export function setupRewards({ getFamily, synchronize, canRedeem, update, localI
       cancel.disabled = true;
       const isCurrent = () => dialog.open && confirm.isConnected;
       const id = `redeem:${localId()}`;
-      const result = await update(family => isCurrent()
+      const result = await redeem(family => isCurrent()
         ? redeemGift(family.rewards, offer, Date.now(), id) : '兑换确认已关闭。');
       if (isCurrent()) gifts(result || `已兑换「${offer.name}」！`);
     }, true);
@@ -192,6 +190,10 @@ export function setupRewards({ getFamily, synchronize, canRedeem, update, localI
   }
 
   function settingsGate(back, notice) {
+    if (account) {
+      location.assign('/');
+      return;
+    }
     const pin = getFamily().parent.pin;
     const creating = !pin;
     draw('settings-gate', creating ? '家长首次设置 PIN' : '家长设置', notice);
@@ -268,50 +270,14 @@ export function setupRewards({ getFamily, synchronize, canRedeem, update, localI
     password.focus();
   }
 
-  function dinoSettings(session) {
-    const form = element('form', '', 'reward-form');
-    const rules = element('p', '');
-    rules.append(
-      document.createTextNode(`${DINO_RULE_COPY.questions}；${DINO_RULE_COPY.rounds}。`),
-      document.createElement('br'),
-      document.createTextNode('固定规则不能用旧档里的低题数或低局数绕过。家长只能改每局时长。'),
-    );
-    form.append(rules);
-    const controls = Object.entries(DINO_FIELDS).map(([key, label]) => {
-      const input = field(form, label, 'number', getFamily().dino.settings[key]);
-      [input.min, input.max] = DINO_LIMITS[key];
-      return [key, input];
-    });
-    const submit = element('button', '保存恐龙设置', 'primary');
-    form.append(submit);
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      const isCurrent = family => form.isConnected && settingsAllowed(session, family);
-      if (!isCurrent() || submit.disabled) return;
-      const settings = Object.fromEntries(controls.map(([key, input]) => [key, input.valueAsNumber]));
-      submit.disabled = true;
-      const error = await update(family => {
-        if (!isCurrent(family)) return '家长设置已锁定。';
-        if (!validSettings(settings)) return '请检查每项设置的数字范围。';
-        family.dino.settings = normalizeSettings(settings);
-        return null;
-      });
-      if (isCurrent()) {
-        message.textContent = error || '恐龙设置已保存。';
-        dialog.scrollTop = 0;
-        submit.disabled = false;
-      }
-    });
-    return form;
-  }
-
   function settings(session, notice) {
     if (!settingsAllowed(session)) return;
     const rewards = getRewards();
     draw('settings', '家长设置', notice);
     content.append(element('h3', '恐龙凑十'),
-      element('p', `每局时长从下一局开始生效。完整局固定 ${DINO_QUESTIONS_PER_ROUND} 题，每天最多 ${DINO_DAILY_COMPLETE_ROUNDS} 局。`),
-      dinoSettings(session), element('h3', '礼物管理'));
+      element('p', `${DINO_RULE_COPY.timer}；${DINO_RULE_COPY.questions}；${DINO_RULE_COPY.rounds}。`),
+      element('p', '这些是固定规则，没有可调的时长或题量。观察玩法仍是每局 60 秒、4 题。'),
+      element('h3', '礼物管理'));
     const list = element('ul', '', 'reward-list');
     for (const gift of rewards.gifts) {
       const item = element('li');

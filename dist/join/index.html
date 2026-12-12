@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://whchzfmkhmfkfyiaquhq.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#20205b">
+  <title>星星数独｜一起玩吧</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/welcome.css">
+  <script type="module" src="/welcome.js"></script>
+</head>
+<body>
+<main class="page" id="welcome">
+  <header class="topbar"><span class="brand-star" aria-hidden="true">✦</span><span>星星数独</span><small>一起发现数字里的星光</small></header>
+  <section class="hero" aria-labelledby="title">
+    <div class="copy">
+      <h1 id="title">准备好<br>点亮星星了吗？</h1>
+      <p>和家人一起，把数字放进星星棋盘。</p>
+      <button class="play" id="start" type="button" disabled>开始玩</button>
+    </div>
+    <svg class="art" id="art" viewBox="0 0 540 450" role="img" aria-label="星光围绕着一张蓝紫色九宫格数独棋盘">
+      <ellipse cx="284" cy="395" rx="174" ry="20" fill="#252662" opacity=".10"/><circle cx="282" cy="218" r="179" fill="#f8dfa0" opacity=".52"/><circle cx="282" cy="218" r="151" fill="#e8efff"/>
+      <path d="M114 191 127 173l4 19 19 8-19 5-7 19-5-19-19-7zM432 141l9-14 3 15 15 5-15 4-5 15-4-15-14-5zM405 317l8-12 3 13 12 4-12 4-4 13-4-13-12-4zM163 344l6-10 3 11 11 4-11 3-4 11-3-11-11-4z" fill="#e9b634"/>
+      <g fill="#fff" opacity=".9"><circle cx="170" cy="126" r="4"/><circle cx="387" cy="206" r="3"/><circle cx="213" cy="363" r="4"/><circle cx="385" cy="106" r="3"/><circle cx="129" cy="274" r="3"/></g>
+      <g transform="rotate(-5 282 220)"><rect x="161" y="97" width="242" height="242" rx="25" fill="#21235f" opacity=".12" transform="translate(0 9)"/><rect x="153" y="87" width="242" height="242" rx="25" fill="#fffdf7" stroke="#242664" stroke-width="7"/><rect x="166" y="100" width="216" height="216" rx="11" fill="#eef2ff"/>
+        <path d="M238 100v216M310 100v216M166 172h216M166 244h216" stroke="#a9b7e4" stroke-width="2"/><path d="M238 100v216M310 100v216M166 172h216M166 244h216" stroke="#626caa" stroke-width="3" stroke-dasharray="2 70"/>
+        <g font-family="system-ui,sans-serif" font-size="30" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="#303477"><text x="202" y="136">4</text><text x="274" y="136">8</text><text x="346" y="136">2</text><text x="202" y="208">9</text><text x="346" y="208">6</text><text x="202" y="280">3</text><text x="274" y="280">5</text><text x="346" y="280">1</text></g>
+        <circle cx="274" cy="208" r="28" fill="#ffdf76"/><path d="m274 185 7 15 17 2-12 11 3 17-15-8-15 8 3-17-12-11 17-2z" fill="#e4a91e"/>
+      </g><path d="M174 78c14-23 41-35 70-35" fill="none" stroke="#f6c64c" stroke-width="3" stroke-linecap="round"/><circle cx="242" cy="41" r="5" fill="#f6c64c"/>
+    </svg>
+  </section>
+  <div class="foot">一个家庭密码，全家一起玩</div>
+  <section id="guest-archive" class="guest-archive" hidden>
+    <p id="guest-archive-summary"></p>
+    <button type="button" id="guest-archive-download">下载本机旧档</button>
+  </section>
+</main>
+<dialog id="password" aria-labelledby="dialog-title">
+  <div class="modal" id="modal">
+    <button type="button" class="close" id="close" aria-label="关闭密码输入">×</button>
+    <h2 id="dialog-title">输入家庭密码</h2>
+    <p class="hint" id="hint">输入 6 位数字，和家人一起开始玩</p>
+    <div class="dots" role="status" aria-label="已输入 0 位" id="dots"></div>
+    <div class="error" id="error" aria-live="polite"></div>
+    <div class="keys" id="keys" role="group" aria-label="数字键盘">
+      <button type="button" class="key digit">1</button><button type="button" class="key digit">2</button><button type="button" class="key digit">3</button>
+      <button type="button" class="key digit">4</button><button type="button" class="key digit">5</button><button type="button" class="key digit">6</button>
+      <button type="button" class="key digit">7</button><button type="button" class="key digit">8</button><button type="button" class="key digit">9</button>
+      <button type="button" class="key action" id="clear">清空</button><button type="button" class="key digit">0</button><button type="button" class="key action" id="backspace" aria-label="退格">⌫ 退格</button>
+      <button type="button" class="key confirm" id="confirm">确认</button>
+    </div>
+    <div class="wait" role="status"><span class="waitmark" aria-hidden="true">◌</span>正在确认…</div>
+    <p class="access-note">密码只在本次输入时显示为圆点</p>
+  </div>
+</dialog>
+</body>
+</html>
