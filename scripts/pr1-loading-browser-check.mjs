@@ -152,9 +152,11 @@ try {
     let unblock;
     const gate = new Promise(resolve => { unblock = resolve; });
     let delayed = true;
+    let oldRequest;
     await page.route('**/game/play-state', async route => {
       if (delayed && route.request().method() === 'GET') {
         delayed = false;
+        oldRequest = route.request();
         await gate;
       }
       try { await route.continue(); } catch { /* The UI aborts its own closed-dialog request. */ }
@@ -173,7 +175,9 @@ try {
     await lobby(page);
     assert.equal(new URL(page.url()).pathname, '/play/');
     const retryGrant = await page.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant') ?? 'null'));
+    const lateResponse = page.waitForResponse(response => response.request() === oldRequest);
     unblock();
+    assert.equal((await lateResponse).status(), 200, 'the original delayed profile response must reach the browser after retry');
     await page.waitForTimeout(300);
     assert.equal(new URL(page.url()).pathname, '/play/', 'late completion of the cancelled request cannot replace the successful retry');
     assert.equal((await page.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant') ?? 'null'))).token,
@@ -321,8 +325,19 @@ try {
     await page.unroute('**/game/play-state');
     await page.locator('#confirm').click();
     await lobby(page, '#sudoku');
+    const profileBState = await privateState(page);
+    assert.equal(profileBState.grant.profile, fixture.oldProfile.id);
+    const profileBActive = profileBState.state.snapshot.rounds[profileBState.state.snapshot.level];
+    assert.ok(profileBActive?.values.some(Boolean), 'profile B must show its own preloaded synthetic archive after retry');
+    const profileBCache = await page.evaluate(({ profile }) => {
+      const key = Object.keys(localStorage).find(item => item.includes(profile) && item.endsWith('account:sudoku-star-garden-v6'));
+      return key ? JSON.parse(localStorage.getItem(key)) : null;
+    }, { profile: profileBState.grant.profile });
+    assert.equal(profileBCache?.epoch, profileBState.grant.epoch);
+    assert.equal(JSON.parse(profileBCache.local).rounds[profileBState.state.snapshot.level].id, profileBActive.id,
+      'profile B cache must hold profile B archive data');
 
-    const beforeResume = await privateState(page);
+    const beforeResume = profileBState;
     const active = beforeResume.state.snapshot.rounds[beforeResume.state.snapshot.level];
     assert.ok(active?.id && active.values.some(Boolean), 'synthetic existing archive must contain an in-progress Sudoku round');
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -372,14 +387,19 @@ try {
     const newGrant = await stalePage.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant') ?? 'null'));
     assert.equal(newGrant.profile, resumed.grant.profile);
     assert.ok(newGrant.epoch > cache.epoch);
-    assert.equal(await stalePage.locator('#private-shell').count(), 0,
-      'old-epoch local cache must not satisfy current profile loading');
+    assert.match(new URL(stalePage.url()).pathname, /join/,
+      'old-epoch local cache must not bypass the visible profile loading failure');
     await stalePage.unroute('**/game/play-state');
     await stalePage.locator('#confirm').click();
     await lobby(stalePage);
+    const refreshedEpochState = await privateState(stalePage);
+    assert.equal(refreshedEpochState.grant.epoch, newGrant.epoch);
+    assert.equal(refreshedEpochState.state.revision, resumed.state.revision);
+    assert.deepEqual(refreshedEpochState.state.snapshot, resumed.state.snapshot,
+      'current-epoch retry must load the authoritative profile B archive');
     await stale.close();
     await sourceContext.close();
-    return `Profile A (${source.grant.profile}) cache did not satisfy profile B (${resumed.grant.profile}) when B's first read failed. B's existing active round (${active.id}) resumed at unchanged revision ${resumed.state.revision}; true service-worker-controlled browser offline reload showed navigator.onLine=false. After synthetic epoch rotation, the prior-epoch cache was rejected and a fresh retry loaded the current epoch.`;
+    return `Profile A (${source.grant.profile}) cache did not satisfy profile B (${resumed.grant.profile}) when B's online first read failed; after retry, B's grant, cache key, epoch, active round, and SQLite snapshot agreed. B's active round (${active.id}) resumed at unchanged revision ${resumed.state.revision}; a service-worker-controlled browser offline reload restored its digit with navigator.onLine=false. After synthetic fixture epoch rotation, the old-epoch cache did not bypass the visible read failure; retry loaded the current epoch and authoritative B archive.`;
   });
 
   await check('initial quota failure keeps lobby unusable; retrying the same session opens it', async () => {
