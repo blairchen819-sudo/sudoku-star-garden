@@ -65,6 +65,35 @@ export function mapRendererEvent(event, { plan, item }) {
 }
 
 export const grantKey = 'synthetic-game-grant';
+
+// Read the family save and warm the play modules before leaving the password
+// dialog, so the lobby opens ready to play.
+export async function warmFamilyPlay(grant, report = () => {}) {
+  if (!grant?.account || !grant.token) return;
+  report(20, '正在读取家庭档案');
+  const { createAccountSync } = await import('/account-sync.js');
+  const key = profilePrefix(grant.profile) + 'account:sudoku-star-garden-v6';
+  const api = privateApi({ token: grant.token, timeout: 12_000 });
+  const accountSync = createAccountSync({
+    request(path, method, body) {
+      if (directFamily() && path === '/game/play-state' && method === 'PUT') body = { ...body, epoch: grant.epoch };
+      return api(path, method, body);
+    },
+    grant, key, beforeAdopt: () => {}, changed: () => {},
+  });
+  const ready = await accountSync.sync();
+  if (ready === false) throw new Error(accountSync.notice() || '家庭档案没有读完');
+  report(78, '正在准备游戏');
+  await new Promise(resolve => {
+    const link = document.createElement('link');
+    link.rel = 'modulepreload';
+    link.href = '/play/game.js';
+    link.onload = () => resolve();
+    link.onerror = () => resolve();
+    document.head.append(link);
+  });
+  report(100, '正在进入游戏');
+}
 export const pairedGrantKey = 'synthetic-paired-device';
 const pairedPrefix = grant => profilePrefix(grant.profile) + 'paired:' + grant.queue_scope + ':';
 export function clearGameGrant(grant, { discardQueue = true } = {}) {
@@ -110,8 +139,10 @@ const definiteStartRefusals = new Set([
 async function prepareOfflineShell() {
   const workers = navigator.serviceWorker;
   if (!workers) throw new Error('offline_shell_unavailable');
-  if (workers.controller?.scriptURL === new URL('/play/offline-worker.js', location.href).href) return;
   const registration = await workers.register('/play/offline-worker.js', { updateViaCache: 'none' });
+  // An already-controlling worker still has to be checked. Otherwise the page
+  // keeps the previous shell, including the login bar and the old tap handling.
+  void registration.update();
   const worker = registration.installing ?? registration.waiting ?? registration.active;
   if (!worker || worker.state === 'activated') return;
   await new Promise((resolve, reject) => {
@@ -296,38 +327,23 @@ async function launch(status) {
       }
     },
   });
-  try {
-    if (localGrantClosed(localStorage, grant) || Date.parse(grant.expires_at) <= Date.now()) {
-      throw Object.assign(new Error('consent_revoked'), { status: 403 });
-    }
-    if (grant.account && navigator.onLine) status.textContent = syncStatus;
-    recordLimits(await request('/game/limits'));
-  } catch (error) {
-    if ([401, 403].includes(error.status)) {
-      queue.discard();
-      clearGameGrant(grant);
-      if (grant.entry) {
-        returnToJoin();
-        return;
-      }
-      if (grant.account && error.message === 'session_revoked') {
-        clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch + 1 });
-        status.textContent = '会话已撤回，旧待送改动已丢弃。请返回家长私库。';
-        return;
-      }
-    }
-    if (!networkFailed(error) || !grantStorage.getItem(pauseKey)) {
-      status.textContent = grant.account && ![401, 403].includes(error.status) && !networkFailed(error)
-        ? syncFailure(error) : '无法确认游戏会话。请联网后刷新，或向家长重新申请。';
+  if (localGrantClosed(localStorage, grant) || Date.parse(grant.expires_at) <= Date.now()) {
+    queue.discard();
+    clearGameGrant(grant);
+    if (grant.entry) {
+      returnToJoin();
       return;
     }
-    setOffline(true);
+    document.getElementById('session-bar')?.removeAttribute('hidden');
+    status.textContent = '无法确认游戏会话。请联网后刷新，或向家长重新申请。';
+    return;
   }
+  // The lobby markup is already in the page. Show it while the game module and
+  // the family save load, instead of holding a status line in front of it.
+  shell.hidden = false;
+  const gameModule = import('/play/game.js');
   let shellReady = true;
-  if (!offline) {
-    try { await prepareOfflineShell(); }
-    catch { shellReady = false; }
-  }
+  if (!offline) void prepareOfflineShell().catch(() => { shellReady = false; });
   document.getElementById('paired-entry').hidden = !grant.paired;
   const rounds = new Map(JSON.parse(grantStorage.getItem(stateKey) ?? '[]'));
   const sudokuPreviews = new Map();
@@ -375,6 +391,9 @@ async function launch(status) {
       recordLimits(value);
     })
       .catch(error => {
+        if (error.message === 'session_revoked' && grant.account) {
+          clearProfileQueues(localStorage, grant.profile, { epoch: grant.epoch + 1 });
+        }
         if ([401, 403].includes(error.status)) revoke();
         else if (networkFailed(error)) setOffline(true);
         throw error;
@@ -382,6 +401,7 @@ async function launch(status) {
       .finally(() => { readingLimits = undefined; });
     return readingLimits;
   }
+  void refreshLimits().catch(() => {});
 
   let refreshingSlots;
   let slotsRefreshed = 0;
@@ -575,24 +595,36 @@ async function launch(status) {
         window.dispatchEvent(new Event('family-sync'));
       } });
     const cached = !offline && accountSync.storage.getItem(stableSaveKey);
-    if (!offline && !cached) {
-      status.textContent = syncStatus;
-      try {
-        await accountSync.sync();
-      } catch (error) {
-        if ([401, 403].includes(error.status)) { revoke(); return; }
-        if (!networkFailed(error) || !accountSync.storage.getItem(stableSaveKey)) throw error;
-        setOffline(true);
-      }
-    } else if (cached) {
+    if (cached) {
       try { expectResume(JSON.parse(cached)); } catch { /* A damaged cache is replaced by the sync below. */ }
+    }
+    if (!offline) {
+      if (!cached) status.textContent = syncStatus;
       void accountSync.sync().catch(error => {
         if ([401, 403].includes(error.status)) { revoke(); return; }
-        if (networkFailed(error)) setOffline(true);
-        else if (!closed()) status.textContent = syncFailure(error) + expiryNotice();
+        if (networkFailed(error)) {
+          if (!cached) {
+            document.getElementById('session-bar')?.removeAttribute('hidden');
+            status.textContent = '请联网加载此家庭档案。';
+            shell.hidden = shell.inert = true;
+          }
+          setOffline(true);
+          return;
+        }
+        if (!cached && !accountSync.storage.getItem(stableSaveKey)) {
+          document.getElementById('session-bar')?.removeAttribute('hidden');
+          status.textContent = syncFailure(error);
+          shell.hidden = shell.inert = true;
+          return;
+        }
+        if (!closed()) status.textContent = syncFailure(error) + expiryNotice();
       });
+    } else if (!cached) {
+      document.getElementById('session-bar')?.removeAttribute('hidden');
+      status.textContent = '请联网加载此家庭档案。';
+      shell.hidden = shell.inert = true;
+      return;
     }
-    if (offline && !accountSync.storage.getItem(stableSaveKey)) throw new Error('请联网加载此家庭档案。');
   }
   let saved;
   if (!grant.account) {
@@ -775,7 +807,7 @@ async function launch(status) {
         });
       };
       try {
-        if (accountSync) await accountSync.sync();
+        if (accountSync?.pending()) await accountSync.sync();
         if (await reserveHeld()) return null;
         if (offline) return '私库离线 · 今日离家额度不足，或此模式需要联网。';
         refusedStarts.delete(localId);
@@ -870,16 +902,20 @@ async function launch(status) {
   if (offline && accountSync) status.textContent = offlineStatus() + expiryNotice();
   else void flush();
   try {
-    await import('/play/game.js');
+    await gameModule;
     if (!closed()) shell.hidden = shell.inert = false;
   } catch (error) {
     if (!offline && !networkFailed(error)) throw error;
     assetUnavailable = true;
-    if (!closed()) status.textContent = '游戏资源暂不可用，请联网后刷新。';
+    if (!closed()) {
+      document.getElementById('session-bar')?.removeAttribute('hidden');
+      status.textContent = '游戏资源暂不可用，请联网后刷新。';
+    }
   }
 }
 
 const status = globalThis.document?.getElementById('private-status');
 if (status) launch(status).catch(error => {
+  document.getElementById('session-bar')?.removeAttribute('hidden');
   status.textContent = '无法进入私库游戏 · ' + (interruptedRequest(error) ? '连接超时，请联网后刷新。' : error.message);
 });

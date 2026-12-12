@@ -51,7 +51,11 @@
       <button type="button" class="key action" id="clear">清空</button><button type="button" class="key digit">0</button><button type="button" class="key action" id="backspace" aria-label="退格">⌫ 退格</button>
       <button type="button" class="key confirm" id="confirm">确认</button>
     </div>
-    <div class="wait" role="status"><span class="waitmark" aria-hidden="true">◌</span>正在确认…</div>
+    <div class="wait" role="status"><span class="waitmark" aria-hidden="true">◌</span><span id="wait-label">正在确认…</span>
+      <div class="load-track" id="load-track" hidden role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="读取家庭档案">
+        <div class="load-bar" id="load-bar"></div>
+      </div>
+    </div>
     <p class="access-note">密码只在本次输入时显示为圆点</p>
   </div>
 </dialog>

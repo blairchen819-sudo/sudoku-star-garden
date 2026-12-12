@@ -239,7 +239,59 @@ function save({ publishStars = true } = {}) {
   }
 }
 
-function refreshFromStorage() {
+function filledCells(round) {
+  return (round?.values ?? []).filter(Boolean).length;
+}
+
+function dinoNotBehind(current, incoming) {
+  const run = current?.run;
+  const next = incoming?.run;
+  if (!next) return true;
+  if (!run || run.id !== next.id) return false;
+  if ((run.questions?.length ?? 0) < (next.questions?.length ?? 0)) return false;
+  if (run.questions.length !== next.questions.length) return true;
+  if ((run.questions.at(-1)?.answers?.length ?? 0) < (next.questions.at(-1)?.answers?.length ?? 0)) return false;
+  const selected = run.questions.at(-1)?.selected ?? [];
+  const incomingSelected = next.questions.at(-1)?.selected ?? [];
+  if (incomingSelected.length > selected.length) return false;
+  return incomingSelected.every((index, position) => selected[position] === index);
+}
+
+// This page's own family save echoes back through family-sync. Keep a digit or
+// a selected card that the echo has not caught up with yet.
+function keepLocalPlay(updated) {
+  const here = game.rounds?.[game.level];
+  const there = updated.rounds?.[updated.level];
+  if (here && there) {
+    if (here.id !== there.id || game.level !== updated.level) return false;
+    const left = here.values ?? [];
+    const right = there.values ?? [];
+    if (left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (right[index] && right[index] !== left[index]) return false;
+    }
+    if (filledCells(here) < filledCells(there)) return false;
+  }
+  return dinoNotBehind(game.dino, updated.dino);
+}
+
+function localAhead(updated) {
+  if (!keepLocalPlay(updated)) return false;
+  const here = game.rounds?.[game.level];
+  const there = updated.rounds?.[updated.level];
+  if (here && there && filledCells(here) > filledCells(there)) return true;
+  const run = game.dino?.run;
+  const next = updated.dino?.run;
+  if (run && !next) return true;
+  if (!run || !next || run.id !== next.id) return false;
+  if ((run.questions?.length ?? 0) > (next.questions?.length ?? 0)) return true;
+  const question = run.questions.at(-1);
+  const incomingQuestion = next.questions.at(-1);
+  return (question?.answers?.length ?? 0) > (incomingQuestion?.answers?.length ?? 0) ||
+    (question?.selected?.length ?? 0) > (incomingQuestion?.selected?.length ?? 0);
+}
+
+function refreshFromStorage({ peer = false } = {}) {
   try {
     const { snapshot: incoming, legacy } = loadSnapshot();
     if (familySaved && legacy) {
@@ -254,6 +306,13 @@ function refreshFromStorage() {
         JSON.stringify(updated.rounds) !== JSON.stringify(game.rounds) ||
         JSON.stringify(updated.queuedRounds) !== JSON.stringify(game.queuedRounds) ||
         updated.completed.length !== game.completed.length;
+      if (!peer && localAhead(updated)) {
+        if (updated.protection?.settings) {
+          game = { ...game, protection: { ...game.protection, settings: updated.protection.settings } };
+        }
+        rawSave = incoming;
+        return true;
+      }
       if (!boardChanged) {
         game = updated;
         rawSave = incoming;
@@ -269,9 +328,9 @@ function refreshFromStorage() {
       if (validatedSameRound) {
         if (activeRound().award) pencil = false;
         render();
-        say(activeRound().award ? victoryMessage(activeRound()) : '已同步另一个页面的进度。');
+        if (peer) say(activeRound().award ? victoryMessage(activeRound()) : '已同步另一个页面的进度。');
       } else {
-        showActiveRound({ synced: true });
+        showActiveRound({ synced: peer });
       }
       renderLibrary();
       return false;
@@ -283,7 +342,7 @@ function refreshFromStorage() {
   return true;
 }
 
-function refreshFamilyView({ key, oldValue, newValue }) {
+function refreshFamilyView({ key, oldValue, newValue, peer = false }) {
   if (key === null || key === saveKey || (saveKeys.includes(key) && !saveStorage.getItem(saveKey))) {
     if (!privateGame && key === saveKey && newValue === null) {
       try {
@@ -292,7 +351,7 @@ function refreshFamilyView({ key, oldValue, newValue }) {
     }
     const previousRewards = JSON.stringify(game.rewards);
     const albumBefore = starSnapshot();
-    refreshFromStorage();
+    refreshFromStorage({ peer });
     if (JSON.stringify(game.rewards) !== previousRewards) refreshRewards();
     dinoView.refresh();
     lobbyView?.refresh();
@@ -308,7 +367,9 @@ function refreshFamilyView({ key, oldValue, newValue }) {
     retryOwedStars();
   }
 }
-window.addEventListener('storage', refreshFamilyView);
+window.addEventListener('storage', event => refreshFamilyView({
+  key: event.key, oldValue: event.oldValue, newValue: event.newValue, peer: true,
+}));
 window.addEventListener('family-sync', () => refreshFamilyView({ key: saveKey }));
 
 function say(message) {
@@ -974,15 +1035,20 @@ function applyMove(changed, message, eventType = "edit", changedCells = [selecte
   }
 }
 
-function enterNumber(number) {
-  if (!refreshFromStorage() || !editable()) return;
+function enterNumber(number, options) {
+  if (!refreshFromStorage() || !editable()) return false;
   const round = activeRound();
   if (pencil && round.values[selected]) {
     say('先擦除这格的数字，就能写笔记。');
-    return;
+    return false;
   }
   const marks = pencil ? round.marks[selected] ^ (1 << (number - 1)) : 0;
-  return applyMove(editCell(round, selected, pencil ? 0 : number, marks), pencil ? '笔记已更新。' : '数字填好了。',
+  const changed = editCell(round, selected, pencil ? 0 : number, marks);
+  if (options?.persist === false) {
+    if (changed) render();
+    return changed;
+  }
+  return applyMove(changed, pencil ? '笔记已更新。' : '数字填好了。',
     pencil ? (marks & (1 << (number - 1)) ? 'note_add' : 'note_remove') : 'edit');
 }
 
@@ -1049,7 +1115,6 @@ function startPrivateSudoku(roundId) {
   if (sudokuStarting) return Promise.resolve('正在开始上一道题，请稍等。');
   const blocked = sudokuBlock();
   if (blocked) return Promise.resolve(blocked);
-  say('正在开始这道题…');
   const promise = (async () => {
     const error = await privateGame.reserve(roundId, 'sudoku', { bankVersion: 'sudoku-catalog' });
     if (error) return error;
@@ -1097,10 +1162,40 @@ function queueBoardAction(action, canAct) {
   });
   if (!privateGame || activeRound().award || sudokuReservation(roundId)) return apply();
   if (!canAct()) return;
-  return startPrivateSudoku(roundId).then(error => {
-    if (!error) return apply();
-    if (ready && activeRound()?.id === roundId) say(error);
+  let snapshot = null;
+  const starting = startPrivateSudoku(roundId);
+  const painting = write(() => {
+    if (!refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award || get('sudoku').hidden) return false;
+    const shown = selected;
+    selected = index;
+    if (!canAct()) {
+      if (selected === index && shown !== index) {
+        selected = shown;
+        render();
+      }
+      return false;
+    }
+    const round = activeRound();
+    snapshot = { index, value: round.values[index], marks: round.marks[index] };
+    return action({ persist: false }) !== false;
   });
+  return Promise.all([starting, painting]).then(([error, drawn]) => write(() => {
+    const round = activeRound();
+    if (error) {
+      if (drawn && snapshot && round?.id === roundId) {
+        round.values[snapshot.index] = snapshot.value;
+        round.marks[snapshot.index] = snapshot.marks;
+        const last = round.undo.at(-1);
+        if (last?.index === snapshot.index && last.value === snapshot.value && last.marks === snapshot.marks) round.undo.pop();
+        render();
+      }
+      if (ready && round?.id === roundId) say(error);
+      return;
+    }
+    if (!drawn || !refreshFromStorage() || activeRound()?.id !== roundId || activeRound().award || get('sudoku').hidden) return;
+    selected = index;
+    if (sudokuReservation(roundId) || allowSudoku(activeRound())) applyMove(true, '数字填好了。', 'edit');
+  }));
 }
 
 function erase() {

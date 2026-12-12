@@ -116,7 +116,9 @@ export function createAccountSync({ request, key, grant, beforeAdopt, changed })
         ? { openings: [...(current.openings ?? []), snapshot], draft: null }
         : { draft: serialized === current.projection ? current.draft : snapshot };
       put({ ...current, ...changes, local: raw, projection: serialized });
-      void sync().catch(() => {});
+      // Clock-only saves keep the same projection. Uploading them makes every
+      // tap wait on the family save and then reload this page's own board.
+      if (sudokuOpening || serialized !== current.projection) void sync().catch(() => {});
     },
   };
   let pulling;

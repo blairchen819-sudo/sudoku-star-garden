@@ -36,6 +36,21 @@ test('public Edge rejects all LAN and legacy parent routes before Auth and DB', 
   }
 });
 
+test('loopback trial pages may call the family API', async () => {
+  const handle = publicGame({ allowedOrigin: origin, identity: () => assert.fail(), usingStore: () => assert.fail() });
+  const local = 'http://127.0.0.1:8765';
+  const response = await handle(new Request('https://api.test/functions/v1/family/game/check', {
+    method: 'OPTIONS', headers: { origin: local },
+  }));
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get('access-control-allow-origin'), local);
+  const blocked = await handle(new Request('https://api.test/functions/v1/family/game/check', {
+    method: 'OPTIONS', headers: { origin: 'http://127.0.0.1.evil.test' },
+  }));
+  assert.equal(blocked.status, 403);
+  assert.equal(await blocked.json().then(body => body.error), 'origin_denied');
+});
+
 test('guest and LAN/paired game grants do not authorize public gameplay', async () => {
   const handle = publicGame({
     allowedOrigin: origin, identity: () => assert.fail(),

@@ -1,6 +1,6 @@
 import config from './family-config.js';
 import { clearProfileQueues, localGrantClosed } from './client.js';
-import { grantKey } from './game-link.js';
+import { grantKey, warmFamilyPlay } from './game-link.js';
 import { showGuestArchive } from './guest-archive.js';
 
 // Old public Sites cached the garden shell at root. Drop that worker/cache so an
@@ -72,10 +72,41 @@ const waiting = () => dialog.classList.contains('waiting');
 
 function settle(message) {
   dialog.classList.remove('waiting');
+  const track = get('load-track');
+  if (track) track.hidden = true;
   value = '';
   draw();
   error.textContent = message;
   if (dialog.open) firstKey().focus();
+}
+
+function showArchiveProgress(percent, text) {
+  const track = get('load-track');
+  const bar = get('load-bar');
+  const label = get('wait-label');
+  if (label) label.textContent = text;
+  if (!track || !bar) return;
+  track.hidden = false;
+  const next = Math.max(0, Math.min(100, Math.round(percent)));
+  bar.style.width = next + '%';
+  track.setAttribute('aria-valuenow', String(next));
+}
+
+async function loadFamilyArchive(grant) {
+  let shown = 12;
+  showArchiveProgress(shown, '正在读取家庭档案');
+  const creep = setInterval(() => {
+    shown = Math.min(shown + 4, 68);
+    showArchiveProgress(shown, '正在读取家庭档案');
+  }, 250);
+  try {
+    await warmFamilyPlay(grant, (percent, text) => {
+      shown = Math.max(shown, percent);
+      showArchiveProgress(shown, text);
+    });
+  } finally {
+    clearInterval(creep);
+  }
 }
 
 function addDigit(digit) {
@@ -97,8 +128,18 @@ function open() {
     error.textContent = '家庭入口暂未开放，请联系家长。';
     return;
   }
-  if (currentGrant()) {
-    location.assign(target);
+  const savedGrant = currentGrant();
+  if (savedGrant) {
+    attempt++;
+    const mine = attempt;
+    error.textContent = '';
+    dialog.classList.add('waiting');
+    dialog.showModal();
+    loadFamilyArchive(savedGrant).then(() => {
+      if (mine === attempt) location.assign(target);
+    }).catch(() => {
+      if (mine === attempt) settle('家庭档案没有读完，请联网后再试。');
+    });
     return;
   }
   attempt++;
@@ -135,6 +176,19 @@ function refusal(failure) {
 
 async function confirm() {
   if (waiting()) return;
+  const savedGrant = currentGrant();
+  if (savedGrant && value.length === 0) {
+    dialog.classList.add('waiting');
+    error.textContent = '';
+    try {
+      await loadFamilyArchive(savedGrant);
+    } catch {
+      settle('家庭档案没有读完，请联网后再试。');
+      return;
+    }
+    location.assign(target);
+    return;
+  }
   if (value.length !== CODE_LENGTH) {
     error.textContent = `请先输入 ${CODE_LENGTH} 位数字。`;
     return;
@@ -161,6 +215,13 @@ async function confirm() {
     return;
   }
   value = '';
+  try {
+    await loadFamilyArchive(JSON.parse(sessionStorage.getItem(grantKey)));
+  } catch {
+    if (mine === attempt) settle('家庭档案没有读完，请联网后再试。');
+    return;
+  }
+  if (mine !== attempt) return;
   location.assign(target);
 }
 

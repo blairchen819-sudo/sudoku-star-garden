@@ -513,7 +513,8 @@ export function setupDino({ getDino, now, update, lockSettings }) {
 
   async function syncTimer() {
     refresh();
-    if (!getDino().run || ticking) return;
+    const run = getDino().run;
+    if (!run || ticking || now() < run.deadline) return;
     ticking = true;
     try {
       const error = await update(() => null, { checkpoint: false });

@@ -21,6 +21,18 @@ const parentRoutes = [
   ['POST', /^\/api\/profiles\/([\w.-]+)\/account-session$/, 'parent', null],
 ];
 const grantPattern = /^[a-f0-9]{64}$/;
+
+function loopbackOrigin(value) {
+  if (typeof value !== 'string' || value !== value.trim()) return false;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    return url.origin === value && (url.protocol === 'http:' || url.protocol === 'https:') &&
+      (host === '127.0.0.1' || host === 'localhost' || host === '::1');
+  } catch {
+    return false;
+  }
+}
 // Browsers send these POSTs without a body or Content-Type; hosted Deno still
 // exposes an empty stream. Every other route keeps requiring JSON.
 const bodyless = /^\/(?:profiles\/[\w.-]+\/account-session|game\/check|game\/rounds\/[\w.-]+\/attach)$/;
@@ -58,9 +70,11 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
   logError = _error => {}, familyEntryKey, familyEntryRootPublicId = '', legacyStarHold = () => false }) {
   const allowedRoutes = usingParentStore ? [...gameRoutes, ...parentRoutes] : gameRoutes;
   return async request => {
+    const requestOrigin = request.headers.get('origin');
+    const responseOrigin = loopbackOrigin(requestOrigin) ? requestOrigin : allowedOrigin;
     const headers = {
       'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-      'Access-Control-Allow-Origin': allowedOrigin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Origin': responseOrigin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-sudoku-game-grant, ' + PARENT_GRANT_HEADER +
         (testClock ? ', x-sudoku-test-clock' : ''), Vary: 'Origin',
     };
@@ -77,8 +91,8 @@ export function publicGame({ allowedOrigin, identity, usingStore, usingParentSto
       const route = allowedRoutes.find(([method, pattern]) =>
         (request.method === 'OPTIONS' || method === request.method) && pattern.test('/api' + path));
       requireThat(login || entry || entryStatus || unlock || parentGate || parentUnlock || route, 'route_not_found', 404);
-      const origin = request.headers.get('origin');
-      requireThat(!origin || origin === allowedOrigin, 'origin_denied', 403);
+      const origin = requestOrigin;
+      requireThat(!origin || origin === allowedOrigin || loopbackOrigin(origin), 'origin_denied', 403);
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
       // A cached v4 portal reads these public capabilities before login.
       if (path === '/policy' && !request.headers.has('authorization') && !request.headers.has('x-sudoku-game-grant')) {

@@ -48,6 +48,8 @@ dialog::backdrop { background: #171747a8; backdrop-filter: blur(4px); -webkit-ba
 .key:disabled { opacity: .55; cursor: wait; }
 .wait { display: none; text-align: center; color: var(--green); font-size: 14px; font-weight: 700; margin-top: 11px; }
 .waiting .wait { display: block; }
+.load-track { height: 10px; margin: 12px auto 0; max-width: 240px; background: #efeaf6; border-radius: 999px; overflow: hidden; }
+.load-bar { height: 100%; width: 0; background: var(--ink); border-radius: inherit; transition: width .25s ease; }
 .waiting .keys { opacity: .46; pointer-events: none; }
 .waitmark { display: inline-block; margin-right: 5px; }
 .access-note { text-align: center; font-size: 11px; color: #8586a1; margin: 13px 0 0; }

@@ -460,7 +460,12 @@ export function setupDino({ getDino, now, update, lockSettings, presented, activ
         button.type = 'button';
         button.textContent = value;
         button.setAttribute('aria-label', `${value}，第 ${index + 1} 张牌`);
-        button.addEventListener('click', () => play('pick', index));
+        button.addEventListener('click', () => {
+          if (button.disabled) return;
+          const pressed = button.getAttribute('aria-pressed') === 'true';
+          button.setAttribute('aria-pressed', String(!pressed));
+          play('pick', index);
+        });
         return button;
       }));
       renderedQuestion = questionId;
@@ -526,7 +531,8 @@ export function setupDino({ getDino, now, update, lockSettings, presented, activ
 
   async function syncTimer() {
     refresh();
-    if (!getDino().run || ticking) return;
+    const run = getDino().run;
+    if (!run || ticking || now() < run.deadline) return;
     ticking = true;
     try {
       const error = await update(() => null, { checkpoint: false });

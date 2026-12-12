@@ -8,11 +8,17 @@ const current = () => JSON.parse(sessionStorage.getItem(grantKey) ?? 'null');
 // Formal public entry is the root digit welcome. Never surface the legacy email
 // play form on /play/ first paint; bounce anonymous visitors back to /?next=.
 if (form) form.hidden = true;
-if (!current()) {
+const sessionBar = document.getElementById('session-bar');
+const grantNow = current();
+if (!grantNow) {
   const next = '/play/' + (/^#[a-z][a-z-]{0,31}$/.test(location.hash) ? location.hash : '');
   if (status) status.textContent = '请先在家庭登录页输入家庭密码。';
   location.replace('/?next=' + encodeURIComponent(next));
+} else if (grantNow.entry) {
+  if (sessionBar) sessionBar.hidden = true;
+  if (change) change.hidden = true;
 } else if (change) {
+  if (sessionBar) sessionBar.hidden = false;
   change.hidden = false;
 }
 
