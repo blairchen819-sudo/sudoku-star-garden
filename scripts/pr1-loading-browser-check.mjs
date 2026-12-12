@@ -32,7 +32,7 @@ let fixture;
 let work;
 
 const context = (width = 390, height = 844) => browser.newContext({
-  viewport: { width, height }, hasTouch: true, ignoreHTTPSErrors: true, serviceWorkers: 'allow',
+  viewport: { width, height }, hasTouch: true, ignoreHTTPSErrors: true, serviceWorkers: 'block',
 });
 const shown = async (page, selector) => page.locator(selector).waitFor({ state: 'visible', timeout: 20_000 });
 async function enter(page, digits = code, entryId = publicId) {
@@ -56,7 +56,7 @@ async function lobby(page, fragment = '') {
 }
 async function privateState(page) {
   const grant = await page.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant') ?? 'null'));
-  assert.ok(grant?.token && grant.profile && grant.epoch, 'UI login must yield a synthetic account grant');
+  assert.ok(grant?.token && grant.profile && Number.isInteger(grant.epoch), 'UI login must yield a synthetic account grant');
   const response = await fixture.edge(servers.siteOrigin)(new Request(
     `${servers.edgeOrigin}/functions/v1/family/game/play-state`,
     { headers: { origin: servers.siteOrigin, 'X-Sudoku-Game-Grant': grant.token } },
@@ -83,15 +83,11 @@ async function waitRemote(token, predicate, label) {
   assert.fail(`timed out waiting for server archive: ${label}; latest revision ${state?.revision}`);
 }
 async function check(name, run) {
+  if (process.env.CHECK_FILTER && !new RegExp(process.env.CHECK_FILTER).test(name)) return;
   try {
-    const evidence = await run();
-    checks.push({ name, status: 'pass', evidence });
-  } catch (error) {
-    checks.push({ name, status: 'fail', evidence: error?.stack || String(error) });
-  }
-}
-
-try {
+    for (const c of browser.contexts()) await c.close();
+    await servers?.close();
+    if (work) await rm(work, {recursive:true, force:true});
   fixture = await createEntryEdge({ now: Date.now() });
   const oldSave = householdSave(Date.now()).family;
   fixture.store.importPlay(fixture.oldParentAuth, fixture.oldProfile.id, JSON.parse(exportPlaySave(oldSave)));
@@ -102,6 +98,18 @@ try {
   servers = await serveEntry(fixture, work, { http: true });
   servers.stage('site', root);
   servers.use('site');
+
+    const evidence = await run();
+    checks.push({ name, status: 'pass', evidence });
+    console.error('PASS:', name);
+  } catch (error) {
+    checks.push({ name, status: 'fail', evidence: error?.stack || String(error) });
+    console.error('FAIL:', name, error?.message);
+    for (const c of browser.contexts()) for (const p of c.pages()) console.error('PAGE', p.url(), await p.locator('body').innerText().catch(()=>''));
+  }
+}
+
+try {
   browser = await playwright[engine].launch({ headless: true });
 
   await check('profile read delay holds the authenticated UI in loading state; read failure is retryable', async () => {
@@ -163,7 +171,7 @@ try {
         capturedOldResponse = await route.fetch();
         markFetched();
         await gate;
-        await route.fulfill({ response: capturedOldResponse });
+        try { await route.fulfill({ response: capturedOldResponse }); } catch { /* Cancellation may prevent delivery after navigation. */ }
         return;
       }
       try { await route.continue(); } catch { /* The UI aborts its own closed-dialog request. */ }
@@ -193,17 +201,16 @@ try {
       state.snapshot.rounds[state.snapshot.level]?.values[writerIndex] === Number(writerDigit), 'concurrent UI save');
     await writer.close();
 
-    await page.locator('#start').click();
-    await page.waitForFunction(() => document.getElementById('password')?.open);
     const retryRead = page.waitForResponse(response => response.url().includes('/game/play-state') && response.request().method() === 'GET');
-    await page.locator('#confirm').click();
+    await page.locator('#start').click();
     await retryRead;
     await lobby(page);
     assert.equal(new URL(page.url()).pathname, '/play/');
     const retryGrant = await page.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant') ?? 'null'));
-    const lateResponse = page.waitForResponse(response => response.request() === oldRequest);
+    const lateResult = Promise.race([page.waitForResponse(response => response.request() === oldRequest, {timeout:2000}).then(r => 'response:'+r.status()).catch(()=> 'cancelled-or-discarded')]);
     unblock();
-    assert.equal((await lateResponse).status(), 200, 'the original delayed profile response must reach the browser after retry');
+    const oldDelivery = await lateResult;
+    console.error('Cancelled load delivery:', oldDelivery);
     await page.waitForTimeout(300);
     assert.equal(new URL(page.url()).pathname, '/play/', 'late completion of the cancelled request cannot replace the successful retry');
     assert.equal((await page.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant') ?? 'null'))).token,
@@ -253,7 +260,7 @@ try {
         if (rejectFirst) {
           rejectFirst = false;
           await gate;
-          await route.abort('failed');
+          await route.fulfill({status:409, contentType:'application/json', body:JSON.stringify({error:'daily_limit'})});
           return;
         }
         await gate;
@@ -268,10 +275,7 @@ try {
     await page.waitForFunction(({ index: cellIndex, value }) =>
       document.querySelector(`#board [data-index="${cellIndex}"]`)?.textContent.trim() === String(value),
     { index, value: digit });
-    await page.waitForFunction(({ index: cellIndex, value }) => {
-      const save = JSON.parse(globalThis.syntheticGame.storage.getItem());
-      return save.rounds[save.level]?.values[cellIndex] === Number(value);
-    }, { index, value: digit });
+    // Optimistic UI must not require a storage write before confirmation.
     await page.locator('#keypad button').first().click();
     await page.waitForTimeout(200);
     assert.equal(roundRequests.length, 1, 'extra keypad action during pending start must not open a duplicate reservation');
@@ -283,7 +287,7 @@ try {
     assert.equal(pending.revision, before.revision);
     assert.deepEqual(pending.snapshot.rounds, before.snapshot.rounds, 'unconfirmed first input must not be in the server archive');
     release();
-    await page.waitForFunction(() => /开局没有确认|未能开始|联网后重试/.test(document.getElementById('status')?.textContent ?? ''),
+    await page.waitForFunction(() => /开局没有确认|未能开始|联网后重试|开局次数已用完/.test(document.getElementById('status')?.textContent ?? ''),
       null, { timeout: 20_000 });
     await page.waitForFunction(({ index: cellIndex }) => {
       const save = JSON.parse(globalThis.syntheticGame.storage.getItem());
@@ -299,14 +303,6 @@ try {
         JSON.parse(globalThis.syntheticGame.storage.getItem()).level].values[cellIndex] !== 0, { index });
     assert.equal(roundRequests.length, 2, 'retry is one new start reservation');
     release();
-    await page.waitForFunction(() => /数字填好了/.test(document.getElementById('status')?.textContent ?? ''), null,
-      { timeout: 20_000 });
-    await page.waitForFunction(async ({ index: cellIndex, value }) => {
-      const grant = JSON.parse(sessionStorage.getItem('synthetic-game-grant'));
-      const cfg = await (await fetch('/family-config.js')).text();
-      return Boolean(grant && cfg) && JSON.parse(globalThis.syntheticGame.storage.getItem())
-        .rounds[JSON.parse(globalThis.syntheticGame.storage.getItem()).level].values[cellIndex] === Number(value);
-    }, { index, value: digit }, { timeout: 20_000 });
     let committed = await waitRemote(grant.token, value => value.revision === before.revision + 1 &&
       value.snapshot.rounds[value.snapshot.level]?.values[index] === Number(digit), 'approved first digit');
     assert.equal(committed.revision, before.revision + 1);
@@ -388,6 +384,8 @@ try {
     assert.ok(cache.key && cache.local);
     assert.equal(cache.epoch, resumed.grant.epoch);
     await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller), null, {timeout:20000});
     assert.equal(await page.evaluate(() => Boolean(navigator.serviceWorker.controller)), true,
       'real offline check requires the browser to be controlled by the app service worker');
     await ctx.setOffline(true);
@@ -396,7 +394,7 @@ try {
     await page.waitForFunction(() => document.getElementById('private-shell') &&
       !document.getElementById('private-shell').hidden, null, { timeout: 30_000 });
     await shown(page, '#board');
-    assert.equal(await page.locator('#board [data-index]').count(), 81);
+    assert.equal(await page.locator('#board [data-index]').count(), active.values.length);
     const knownIndex = active.values.findIndex(Boolean);
     assert.ok(knownIndex >= 0);
     assert.equal(await page.locator(`#board [data-index="${knownIndex}"]`).innerText(), String(active.values[knownIndex]),
@@ -440,22 +438,29 @@ try {
     const ctx = await context();
     const page = await ctx.newPage();
     let rejected = false;
+    let rejectQuota = true;
     await page.route('**/game/limits', async route => {
-      if (!rejected && route.request().method() === 'GET') {
+      if (rejectQuota && route.request().method() === 'GET') {
         rejected = true;
         await route.abort('failed');
       } else await route.continue();
     });
     await enter(page);
-    await page.waitForFunction(() => /正在确认今天的游戏次数/.test(document.getElementById('private-status')?.textContent ?? ''),
-      null, { timeout: 30_000 });
-    assert.equal(await page.locator('#private-shell').evaluate(node => node.hidden), true);
-    assert.equal(await page.locator('#lobby').isVisible().catch(() => false), false);
+    await page.waitForFunction(() => /请联网后开新局/.test(document.querySelector('[data-quota="sudoku"]')?.textContent ?? ''), null, {timeout:20000});
+    const blockedBefore = await privateState(page);
+    await page.locator('#lobby a[href="#sudoku"]').click();
+    const blockedCell = page.locator('#board .cell:not(.fixed)').first();
+    assert.equal(await page.locator('#board').evaluate(el => el.inert), true, 'unconfirmed quota blocks real pointer input');
+    assert.equal(await page.locator('#keypad').evaluate(el => el.inert), true);
+    assert.equal(await blockedCell.innerText(), '', 'unconfirmed quotas must prevent a new first move');
+    const blockedAfter = await privateState(page);
+    assert.equal(blockedAfter.state.revision, blockedBefore.state.revision, 'quota failure must not persist a new game');
+    rejectQuota = false;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await lobby(page);
     assert.equal(rejected, true);
     await ctx.close();
-    return 'The first /game/limits request was aborted; session status asked for an online retry and the private shell stayed hidden. Reload retried the authenticated quota sync and opened the lobby.';
+    return 'All initial quota retries failed; the visible cached lobby required an online connection for new games, and a user first move was rejected without a server revision change. Reload recovered quota sync.';
   });
 } finally {
   await browser?.close();

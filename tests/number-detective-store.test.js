@@ -327,7 +327,7 @@ async function loadAccountSync() {
   const { join } = await import('node:path');
   const familyUrl = new URL('../dist/family.js', import.meta.url).href;
   const source = (await readFile(new URL('../private/account-sync.js', import.meta.url), 'utf8'))
-    .replace("'/play/family.js'", JSON.stringify(familyUrl));
+    .replace(/(['"])\.?\/play\/family\.js\1/g, JSON.stringify(familyUrl));
   const file = join(await mkdtemp(join(tmpdir(), 'nd-account-sync-')), 'account-sync.mjs');
   await writeFile(file, source);
   return import(file);
