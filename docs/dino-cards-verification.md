@@ -1,6 +1,6 @@
 # W2-261205-3DDD5267 恐龙图鉴与题库验收
 
-基线是公开第 8 版 `29e166a3f20a3e56ca5f480b47c2849909304b5a`。候选位于本工作树 `feat/sudoku-dino-cards`，静态目录仍为 `dist/`。Sites 绑定清单 `<Sites 项目 ID，不公开>` 与正式网址由 Peter 沿用同址发布。
+基线是公开第 8 版 `29e166a3f20a3e56ca5f480b47c2849909304b5a`。候选位于本工作树 `feat/sudoku-dino-cards`，静态目录仍为 `dist/`。Sites 绑定清单 `appgprj_6b1359f6f3688191a31ed013866a827e` 与正式网址由 Peter 沿用同址发布。
 
 ## 复跑
 

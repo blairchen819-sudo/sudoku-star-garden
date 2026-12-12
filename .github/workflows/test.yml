@@ -12,5 +12,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # 游戏无构建、无运行时依赖，单元测试只用 Node 自带的测试运行器，不需要 npm install。
+      # 单元测试只用 Node 自带的测试运行器，不需要 npm install。pg 只给本机私库脚本用。
       - run: npm test

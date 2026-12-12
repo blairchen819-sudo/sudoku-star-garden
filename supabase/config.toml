@@ -1,0 +1,45 @@
+project_id = "sudoku-direct-synthetic"
+
+[api]
+port = 54621
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+
+[api.tls]
+enabled = true
+
+[db]
+port = 54622
+shadow_port = 54620
+major_version = 17
+
+[db.seed]
+enabled = false
+
+[studio]
+enabled = false
+
+[inbucket]
+enabled = false
+
+[storage]
+enabled = false
+
+[realtime]
+enabled = false
+
+[analytics]
+enabled = false
+
+[auth]
+site_url = "http://127.0.0.1:54630"
+enable_signup = false
+enable_anonymous_sign_ins = false
+
+[edge_runtime]
+enabled = true
+policy = "per_worker"
+inspector_port = 8463
+
+[functions.family]
+verify_jwt = false

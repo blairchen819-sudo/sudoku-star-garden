@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 140" fill="none">
+  <title>带斑点的恐龙蛋和蛋窝</title>
+  <ellipse cx="80" cy="123" rx="56" ry="7" fill="#483828" opacity=".17"/>
+  <g stroke="#845334" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="80" cy="102" rx="54" ry="15" fill="#B97945"/>
+    <path d="M48 78c0-22 16-55 32-55 17 0 32 33 32 55 0 20-14 31-32 31-20 0-32-11-32-31z" fill="#FFE4A0"/>
+    <path d="M60 58c4-11 11-22 17-25" stroke="#FFF5CC" stroke-width="5"/>
+    <path d="M96 37c12 12 16 32 16 41 0 16-10 28-25 30 9-8 13-18 13-31 0-14-1-28-4-40z" fill="#F0B96B" stroke="none"/>
+    <g fill="#CF8B59" stroke="none">
+      <ellipse cx="70" cy="70" rx="4" ry="2.8" transform="rotate(-16 70 70)"/>
+      <ellipse cx="85" cy="56" rx="3.4" ry="2.8"/>
+      <ellipse cx="91" cy="78" rx="4.1" ry="3" transform="rotate(24 91 78)"/>
+      <ellipse cx="65" cy="87" rx="2.9" ry="2.2"/>
+      <ellipse cx="84" cy="91" rx="2.6" ry="2.2"/>
+    </g>
+    <path d="M28 99c15 10 31 13 51 13 21 0 38-3 53-13-4 15-22 23-52 23s-49-9-52-23z" fill="#D69A5B"/>
+    <path d="M40 103c11 5 20 7 31 7m22 4c10 0 12-1 23-5m-77 3c18 7 46 9 62 5" stroke="#9A633F" stroke-width="2.3"/>
+    <path d="M37 107 20 97m28 17-18 1m92-9 18-9m-25 16 16 2" stroke="#845334" stroke-width="2.6"/>
+  </g>
+</svg>
