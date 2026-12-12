@@ -151,22 +151,48 @@ try {
     const page = await ctx.newPage();
     let unblock;
     const gate = new Promise(resolve => { unblock = resolve; });
+    let markFetched;
+    const fetched = new Promise(resolve => { markFetched = resolve; });
     let delayed = true;
     let oldRequest;
+    let capturedOldResponse;
     await page.route('**/game/play-state', async route => {
       if (delayed && route.request().method() === 'GET') {
         delayed = false;
         oldRequest = route.request();
+        capturedOldResponse = await route.fetch();
+        markFetched();
         await gate;
+        await route.fulfill({ response: capturedOldResponse });
+        return;
       }
       try { await route.continue(); } catch { /* The UI aborts its own closed-dialog request. */ }
     });
     await enter(page);
     await page.locator('#wait-label').waitFor({ state: 'visible' });
+    await fetched;
     await page.locator('#close').click();
     assert.equal(await page.locator('#password').evaluate(node => node.open), false);
     await page.waitForTimeout(250);
     assert.match(new URL(page.url()).pathname, /join/);
+
+    // Change the synthetic archive through a second real UI session while the
+    // original response (an older revision) is held after its server read.
+    const writer = await context();
+    const writerPage = await writer.newPage();
+    await enter(writerPage);
+    await lobby(writerPage, '#sudoku');
+    const writerBefore = await privateState(writerPage);
+    const writerCell = writerPage.locator('#board .cell:not(.fixed)').first();
+    const writerIndex = Number(await writerCell.getAttribute('data-index'));
+    const writerDigit = await writerPage.locator('#keypad button').first().innerText();
+    await writerCell.click();
+    await writerPage.locator('#keypad button').first().click();
+    const writerGrant = writerBefore.grant;
+    const newer = await waitRemote(writerGrant.token, state => state.revision > writerBefore.state.revision &&
+      state.snapshot.rounds[state.snapshot.level]?.values[writerIndex] === Number(writerDigit), 'concurrent UI save');
+    await writer.close();
+
     await page.locator('#start').click();
     await page.waitForFunction(() => document.getElementById('password')?.open);
     const retryRead = page.waitForResponse(response => response.url().includes('/game/play-state') && response.request().method() === 'GET');
@@ -182,6 +208,14 @@ try {
     assert.equal(new URL(page.url()).pathname, '/play/', 'late completion of the cancelled request cannot replace the successful retry');
     assert.equal((await page.evaluate(() => JSON.parse(sessionStorage.getItem('synthetic-game-grant') ?? 'null'))).token,
       retryGrant.token, 'late completion must not replace the retry grant');
+    const finalCache = await page.evaluate(({ profile }) => {
+      const key = Object.keys(localStorage).find(item => item.includes(profile) && item.endsWith('account:sudoku-star-garden-v6'));
+      return key ? JSON.parse(localStorage.getItem(key)) : null;
+    }, { profile: retryGrant.profile });
+    assert.ok(finalCache.revision >= newer.revision, 'late older response must not roll the profile cache revision backward');
+    const finalLocal = JSON.parse(finalCache.local);
+    assert.equal(finalLocal.rounds[finalLocal.level].values[writerIndex], Number(writerDigit),
+      'late older response must not overwrite the concurrent UI save');
     await ctx.close();
 
     const timed = await context();
@@ -200,7 +234,7 @@ try {
     await timedPage.locator('#confirm').click();
     await lobby(timedPage);
     await timed.close();
-    return 'Close/reopen invalidated the old page attempt; retry navigated only after its own read. A 13-second GET timed out to the retry state and a new read recovered.';
+    return `The first GET returned an older fixture response captured before a second UI session saved revision ${newer.revision}. Closing and retrying loaded the newer archive; the old HTTP 200 was then released and did not replace the retry grant or cached digit. A 13-second GET timed out to the retry state and a new read recovered.`;
   });
 
   await check('first Sudoku digit is immediate; failed reservation restores it; approved save and undo read back', async () => {
